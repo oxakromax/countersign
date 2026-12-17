@@ -41,12 +41,8 @@ func PatternsMany(secrets [][]byte) []string {
 		}
 		for _, line := range strings.Split(raw, "\n") {
 			line = strings.TrimSuffix(line, "\r")
-			if len(line) >= 8 {
-				add(line, 8)
-			}
-			if trimmed := strings.TrimSpace(line); trimmed != line {
-				add(trimmed, 3)
-			}
+			add(line, 8)
+			add(strings.TrimSpace(line), 8)
 		}
 	}
 	out := make([]string, 0, len(seen))

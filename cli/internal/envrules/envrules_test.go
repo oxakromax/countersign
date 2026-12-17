@@ -57,3 +57,19 @@ func TestSanitizeInherited(t *testing.T) {
 		t.Fatal("no marcó PATH cambiado")
 	}
 }
+
+func TestPathWithoutAbsoluteEntriesIsDropped(t *testing.T) {
+	for _, path := range []string{"", ".", ":", "bin:./x"} {
+		clean, _, changed := SanitizeInherited([]string{"PATH=" + path, "A=1"})
+		if !changed || len(clean) != 1 || clean[0] != "A=1" {
+			t.Errorf("PATH=%q: %q, cambió=%v", path, clean, changed)
+		}
+	}
+}
+
+func TestRemovedNamesArePrintable(t *testing.T) {
+	_, removed, _ := SanitizeInherited([]string{"LD_\x1b[8m\nX=1"})
+	if len(removed) != 1 || removed[0] != "LD_?[8m?X" {
+		t.Errorf("nombres: %q", removed)
+	}
+}

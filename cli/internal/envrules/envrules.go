@@ -5,6 +5,7 @@ package envrules
 import (
 	"path/filepath"
 	"strings"
+	"unicode"
 )
 
 var dangerousExact = map[string]bool{
@@ -76,6 +77,16 @@ func IsDangerousName(name string) bool {
 	return false
 }
 
+// printable keeps an inherited name from writing control sequences to the terminal.
+func printable(name string) string {
+	return strings.Map(func(r rune) rune {
+		if unicode.IsPrint(r) {
+			return r
+		}
+		return '?'
+	}, name)
+}
+
 func sanitizePath(value string) (string, bool) {
 	parts := strings.Split(value, ":")
 	kept := make([]string, 0, len(parts))
@@ -105,7 +116,10 @@ func SanitizeInherited(environ []string) (clean []string, removed []string, path
 				newPath, changed := sanitizePath(value)
 				if changed {
 					pathChanged = true
-					clean = append(clean, "PATH="+newPath)
+					// An empty PATH would make some programs search the current directory.
+					if newPath != "" {
+						clean = append(clean, "PATH="+newPath)
+					}
 				} else {
 					clean = append(clean, kv)
 				}
@@ -120,7 +134,7 @@ func SanitizeInherited(environ []string) (clean []string, removed []string, path
 		if IsDangerousName(name) {
 			if !seenRemoved[name] {
 				seenRemoved[name] = true
-				removed = append(removed, name)
+				removed = append(removed, printable(name))
 			}
 			continue
 		}

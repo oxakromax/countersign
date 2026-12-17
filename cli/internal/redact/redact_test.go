@@ -2,6 +2,7 @@ package redact
 
 import (
 	"bytes"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -316,5 +317,17 @@ func TestMultipleSecretsMultilineAndShort(t *testing.T) {
 	}
 	if MaxBufferedMany(secrets) < 19 {
 		t.Fatalf("max buffer inesperado: %d", MaxBufferedMany(secrets))
+	}
+}
+
+func TestShortIndentedLinesAreNotPatterns(t *testing.T) {
+	got := PatternsMany([][]byte{[]byte("{\n  abc\n    clave-falsa-larga\n}")})
+	for _, p := range got {
+		if p == "abc" {
+			t.Fatal("una línea corta no debe ocultarse por separado")
+		}
+	}
+	if !slices.Contains(got, "clave-falsa-larga") {
+		t.Fatalf("falta la línea larga sin sangría: %q", got)
 	}
 }
