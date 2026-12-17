@@ -1,7 +1,7 @@
 # Diseño de la app vistobueno
 
 Dirección aprobada el 17 de diciembre de 2026. Maqueta: [`diseno/pantallas.html`](diseno/pantallas.html) (tema claro y oscuro,
-texto al 100, 150 y 200 %). Si la maqueta y `PROTOCOLO.md` difieren, manda el protocolo.
+texto al 100, 150 y 200 %). Si la maqueta y `PROTOCOLO.md` difieren, manda el protocolo; si la maqueta y las reglas de abajo difieren, mandan las reglas.
 
 App Android (Flutter, Material 3) para una sola persona. Un agente de IA en su PC pide datos o permiso; la persona
 responde desde el celular con su huella. Se usa de pie, con una mano y en pocos segundos, a menudo desde una notificación.
