@@ -113,7 +113,7 @@ Autenticación sobre `LP("vistobueno/v1/response", mailbox, id, requestHash, B)`
   exactamente esas dos. Rechaza motivo, comando o carpeta que no sean UTF-8 válido.
 - Calcula el SHA-256 del ejecutable al pedir y otra vez justo antes de ejecutar. Si cambió, no ejecuta (código 123).
 - Quita del entorno heredado las variables que hacen cargar código ajeno (`LD_PRELOAD`, `BASH_ENV`, `NODE_OPTIONS` y las demás
-  que tampoco se aceptan como destino) y las entradas vacías o relativas de `PATH`. Dice en stderr qué nombres quitó.
+  que tampoco se aceptan como destino, salvo `PATH`, `NODE_ENV` y `PNPM_HOME`) y las entradas vacías o relativas de `PATH`. Dice en stderr qué nombres quitó.
 - Nunca usa un shell. Los valores llegan solo como variables de entorno del hijo.
 
 ## Credenciales guardadas
