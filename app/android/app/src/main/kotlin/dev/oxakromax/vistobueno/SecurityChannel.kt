@@ -18,6 +18,7 @@ class SecurityChannel(
     }
 
     fun unregister() {
+        hardware.cancelApproval()
         channel.setMethodCallHandler(null)
     }
 
@@ -50,13 +51,66 @@ class SecurityChannel(
                 }
             }
 
-            "signApproval" -> {
-                val data = call.argument<ByteArray>("data")
+            "beginApproval" -> {
                 val summary = call.argument<String>("summary")
-                if (data == null || summary == null) {
+                if (summary == null) {
                     result.success(mapOf("ok" to false, "code" to "error"))
                 } else {
-                    hardware.signApproval(data, summary, result)
+                    hardware.beginApproval(summary, result)
+                }
+            }
+
+            "completeApproval" -> {
+                val data = call.argument<ByteArray>("data")
+                if (data == null) {
+                    result.success(mapOf("ok" to false, "code" to "error"))
+                } else {
+                    hardware.completeApproval(data, result)
+                }
+            }
+
+            "cancelApproval" -> {
+                hardware.cancelApproval()
+                result.success(null)
+            }
+
+            "encryptCredential" -> {
+                val value = call.argument<ByteArray>("value")
+                val aad = call.argument<ByteArray>("aad")
+                val prompt = call.argument<String>("prompt") ?: ""
+                if (value == null || aad == null) {
+                    result.error("error", null, null)
+                } else {
+                    hardware.encryptCredential(value, aad, prompt, result)
+                }
+            }
+
+            "decryptCredential" -> {
+                val ciphertext = call.argument<String>("ciphertext")
+                val aad = call.argument<ByteArray>("aad")
+                val prompt = call.argument<String>("prompt") ?: ""
+                if (ciphertext == null || aad == null) {
+                    result.error("error", null, null)
+                } else {
+                    hardware.decryptCredential(ciphertext, aad, prompt, result)
+                }
+            }
+
+            "reencryptCredential" -> {
+                val ciphertext = call.argument<String>("ciphertext")
+                val oldAad = call.argument<ByteArray>("oldAad")
+                val newAad = call.argument<ByteArray>("newAad")
+                val prompt = call.argument<String>("prompt") ?: ""
+                if (ciphertext == null || oldAad == null || newAad == null) {
+                    result.error("error", null, null)
+                } else {
+                    hardware.reencryptCredential(
+                        ciphertext,
+                        oldAad,
+                        newAad,
+                        prompt,
+                        result,
+                    )
                 }
             }
 

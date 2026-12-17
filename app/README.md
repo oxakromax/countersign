@@ -1,7 +1,9 @@
 # vistobueno (Android)
 
-Celular de [vistobueno](../docs/PROTOCOLO.md): escanea el QR del PC, recibe solicitudes de
-secreto o aprobación y las responde con huella. Hecho con Flutter y Material 3 (claro y oscuro).
+Celular de [vistobueno](../docs/PROTOCOLO.md): escanea el QR del PC, recibe solicitudes con
+campos (`secret` o `text`, de 0 a 8) o aprobaciones simples y las responde con huella. El
+diseño aprobado está en [../docs/DISENO.md](../docs/DISENO.md); la app usa Material 3 con los
+colores y medidas de `lib/ui/theme.dart`, claro y oscuro según el sistema.
 
 ## Compilar y probar
 
@@ -22,6 +24,13 @@ flutter build apk --debug
 flutter build apk --release
 ```
 
+Las capturas de las pantallas (claro, oscuro y texto al 200 %) se generan con las pruebas
+golden en `test/goldens/` usando las fuentes locales. Para regenerarlas:
+
+```sh
+flutter test --update-goldens test/golden_test.dart
+```
+
 La compilación release firma con la clave de depuración **solo** si falta
 `android/key.properties`, mostrando un aviso en la salida. Para firmar en serio, crea
 `android/key.properties` con `storeFile`, `storePassword`, `keyAlias` y `keyPassword`
@@ -33,20 +42,38 @@ La compilación release firma con la clave de depuración **solo** si falta
   biometría fuerte en cada uso (`AUTH_BIOMETRIC_STRONG`, timeout 0), se invalida al cambiar
   la huella, prefiere StrongBox y cae a TEE solo si falla. Se comprueba
   `KeyInfo.securityLevel`; una clave solo de software nunca se acepta para emparejar.
-- Las aprobaciones se firman con `BiometricPrompt(CryptoObject(Signature))`; el diálogo
-  muestra un resumen de lo que se aprueba. Rechazar no pide huella. No existe una ruta de
-  aprobación sin biometría.
-- `S` y los datos del emparejamiento se guardan cifrados con AES-GCM usando una clave no
-  exportable de Android Keystore. `allowBackup="false"` y las reglas de copia excluyen todo.
-- Toda la app usa `FLAG_SECURE`. El campo del secreto está oculto, sin autocorrección,
-  sugerencias, autocompletado ni aprendizaje del teclado; se limpia (junto con los buffers)
-  al enviar, cancelar, vencer o pasar a segundo plano.
+- Las aprobaciones usan una sola huella en el orden del protocolo: `initSign` →
+  `BiometricPrompt` con `CryptoObject(Signature)` → descifrar credenciales si hace falta →
+  cifrar la respuesta → `update` y `sign`. El diálogo muestra un resumen de lo aprobado.
+  Rechazar no pide huella ni espera a ver el comando.
+- Las credenciales guardadas viven por emparejamiento en el estado cifrado con AES-GCM, y
+  sus valores se cifran además con una clave AES-256-GCM propia de Android Keystore, no
+  exportable, con `setUserAuthenticationParameters(10, AUTH_BIOMETRIC_STRONG)` e
+  invalidación al cambiar las huellas. Guardar, reemplazar, renombrar y usar exigen huella
+  (si el descifrado pide autenticación de nuevo se muestra una segunda huella; nunca se
+  relaja la clave). Desemparejar borra las credenciales del PC y, al quedar sin PCs, las
+  llaves. Los valores nunca se muestran después de guardados.
+- `S`, los emparejamientos, credenciales cifradas y los `id` respondidos se guardan con una
+  clave AES-GCM de Android Keystore. `allowBackup="false"` y las reglas de copia excluyen
+  todo.
+- Toda la app usa `FLAG_SECURE`. Los campos `secret` están ocultos, sin autocorrección,
+  sugerencias, autocompletado ni aprendizaje del teclado, con botón de mostrar mientras se
+  mantiene pulsado; se limpian (junto con los buffers) al enviar, cancelar, vencer, rechazar
+  o pasar a segundo plano. «Guardar en este celular» empieza apagado.
 - Solo HTTPS; en builds debug también se permite `http://localhost` y `http://127.0.0.1`
   (validado en Dart y en `network_security_config`).
 - El protocolo está en `lib/protocol/` en Dart puro (`cryptography` para X25519, Ed25519,
   HKDF, AES-GCM y HMAC; `pointycastle` solo para verificar firmas P-256 DER en vectores y en
-  la comprobación de respuestas). Los rechazos fallan cerrado y los `id` respondidos se
-  recuerdan hasta que vencen.
+  la comprobación de respuestas). Los rechazos fallan cerrado, se validan las reglas de
+  `inputs` y los `id` respondidos se recuerdan hasta que vencen.
+- Todo texto ajeno se escapa con `escapeUntrusted`: controles y bidireccionales se ven como
+  `[U+XXXX]`, y los caracteres invisibles del comando se señalan indicando el argumento.
+
+## Tipografías
+
+Roboto (Regular, Medium, Bold) y Roboto Mono (Regular, Bold) están incluidas como archivos
+locales en `assets/fonts/`, con sus licencias `LICENSE-Roboto.txt` y
+`LICENSE-RobotoMono.txt`. La app no descarga fuentes en tiempo de ejecución.
 
 ## Push opcional (FCM)
 
@@ -67,12 +94,14 @@ pendiente» y al tocarla abre la solicitud.
 
 ## Estructura
 
-- `lib/protocol/`: codificación estricta, LP, claves, QR, apertura/creación de solicitudes
-  y respuestas, `AnsweredIds`.
+- `lib/protocol/`: codificación estricta, LP, claves, QR, `inputs`, apertura/creación de
+  solicitudes y respuestas con lista de valores, `AnsweredIds`.
 - `lib/services/`: canal Kotlin de seguridad, cliente HTTP del Worker, push.
-- `lib/state/`: estado guardado cifrado y `AppController`.
-- `lib/ui/`: pantallas Emparejar, Inicio, Solicitud y Ajustes.
-- `android/app/src/main/kotlin/dev/oxakromax/vistobueno/`: `HardwareKeyStore.kt`,
-  `SecureStore.kt`, `SecurityChannel.kt`, `MainActivity.kt`.
+- `lib/state/`: estado guardado cifrado (emparejamientos y credenciales) y `AppController`.
+- `lib/ui/`: tema único (`theme.dart`), navegación (`shell.dart`) y pantallas Solicitudes,
+  Solicitud, Credenciales, PC y Emparejar, más estados reutilizables.
+- `android/app/src/main/kotlin/dev/oxakromax/vistobueno/`: `HardwareKeyStore.kt`
+  (`phSig` y clave de credenciales), `SecureStore.kt`, `SecurityChannel.kt`, `MainActivity.kt`.
 - `test/`: vectores de `../protocolo/vectores.json`, rechazos, texto no confiable,
-  controlador y pantallas con cliente y firma simulados.
+  controlador con credenciales, pantallas con cliente y firma simulados, desbordes al 200 %
+  y pruebas golden.

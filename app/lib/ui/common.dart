@@ -1,6 +1,9 @@
 import 'package:flutter/material.dart';
 
 import '../text/untrusted.dart';
+import 'theme.dart';
+
+export '../text/untrusted.dart' show escapeUntrusted;
 
 class UntrustedText extends StatelessWidget {
   const UntrustedText(this.text, {super.key, this.style, this.textAlign});
@@ -43,53 +46,153 @@ String spokenRemaining(int seconds) {
   return parts.join(' y ');
 }
 
-class MessageCard extends StatelessWidget {
-  const MessageCard({
+const List<String> _monthsEs = <String>[
+  'ene',
+  'feb',
+  'mar',
+  'abr',
+  'may',
+  'jun',
+  'jul',
+  'ago',
+  'sep',
+  'oct',
+  'nov',
+  'dic',
+];
+
+String formatShortDate(int seconds) {
+  final date = DateTime.fromMillisecondsSinceEpoch(seconds * 1000).toLocal();
+  return '${date.day} ${_monthsEs[date.month - 1]}';
+}
+
+String programDisplayName(String program) {
+  if (program.isEmpty) {
+    return 'sin comando';
+  }
+  final normalized = program.replaceAll('\\', '/');
+  final parts = normalized.split('/');
+  for (var i = parts.length - 1; i >= 0; i--) {
+    if (parts[i].isNotEmpty) {
+      return parts[i];
+    }
+  }
+  return program;
+}
+
+String formatLastConnection(int? lastConnectedAt, int nowSeconds) {
+  if (lastConnectedAt == null) {
+    return 'Sin conexión todavía';
+  }
+  final diff = nowSeconds - lastConnectedAt;
+  if (diff < 60) {
+    return 'hace un momento';
+  }
+  if (diff < 3600) {
+    final minutes = diff ~/ 60;
+    return 'hace $minutes ${minutes == 1 ? 'minuto' : 'minutos'}';
+  }
+  final hours = diff ~/ 3600;
+  return 'hace $hours ${hours == 1 ? 'hora' : 'horas'}';
+}
+
+class VbIconButton extends StatelessWidget {
+  const VbIconButton({
     super.key,
     required this.icon,
-    required this.title,
-    required this.message,
-    this.action,
-    this.liveRegion = false,
-    this.tone,
+    required this.label,
+    required this.onPressed,
   });
 
   final IconData icon;
-  final String title;
-  final String message;
-  final Widget? action;
-  final bool liveRegion;
-  final Color? tone;
+  final String label;
+  final VoidCallback? onPressed;
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final color = tone ?? scheme.primary;
-    final content = Card(
-      color: tone?.withValues(alpha: 0.10),
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Wrap(
-              crossAxisAlignment: WrapCrossAlignment.center,
-              spacing: 8,
-              runSpacing: 4,
+    return SizedBox(
+      width: VbSpace.iconTarget,
+      height: VbSpace.iconTarget,
+      child: IconButton(
+        icon: Icon(icon, size: VbSpace.iconSize),
+        tooltip: label,
+        onPressed: onPressed,
+        padding: EdgeInsets.zero,
+        constraints: const BoxConstraints(
+          minWidth: VbSpace.iconTarget,
+          minHeight: VbSpace.iconTarget,
+        ),
+      ),
+    );
+  }
+}
+
+class WarningNotice extends StatelessWidget {
+  const WarningNotice({
+    super.key,
+    required this.icon,
+    required this.message,
+    this.title,
+    this.action,
+    this.liveRegion = false,
+    this.rounded = true,
+  });
+
+  final IconData icon;
+  final String? title;
+  final String message;
+  final Widget? action;
+  final bool liveRegion;
+  final bool rounded;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = VbColors.of(context);
+    final content = Container(
+      decoration: BoxDecoration(
+        color: colors.warningBackground,
+        border: Border.all(color: colors.warningBorder),
+        borderRadius: rounded
+            ? BorderRadius.circular(VbSpace.radiusField)
+            : BorderRadius.zero,
+      ),
+      padding: const EdgeInsets.all(VbSpace.s14),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          ExcludeSemantics(
+            child: Icon(
+              icon,
+              color: colors.warningText,
+              size: VbSpace.iconSize,
+            ),
+          ),
+          const SizedBox(width: VbSpace.s12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Icon(icon, color: color, semanticLabel: title),
+                if (title != null)
+                  Text(
+                    title!,
+                    style: VbType.label.copyWith(
+                      color: colors.warningText,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                if (title != null) const SizedBox(height: VbSpace.s2),
                 Text(
-                  title,
-                  style: Theme.of(context).textTheme.titleMedium
-                      ?.copyWith(color: color, fontWeight: FontWeight.w700),
+                  message,
+                  style: VbType.secondary.copyWith(color: colors.warningText),
                 ),
+                if (action != null) ...[
+                  const SizedBox(height: VbSpace.s10),
+                  action!,
+                ],
               ],
             ),
-            const SizedBox(height: 8),
-            Text(message, softWrap: true),
-            if (action != null) ...[const SizedBox(height: 12), action!],
-          ],
-        ),
+          ),
+        ],
       ),
     );
     if (liveRegion) {
@@ -99,21 +202,67 @@ class MessageCard extends StatelessWidget {
   }
 }
 
-class SectionTitle extends StatelessWidget {
-  const SectionTitle(this.text, {super.key});
+class VbCard extends StatelessWidget {
+  const VbCard({
+    super.key,
+    required this.child,
+    this.padding = const EdgeInsets.all(VbSpace.cardPadding),
+    this.onTap,
+    this.semanticLabel,
+  });
+
+  final Widget child;
+  final EdgeInsetsGeometry padding;
+  final VoidCallback? onTap;
+  final String? semanticLabel;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = VbColors.of(context);
+    final container = Container(
+      decoration: BoxDecoration(
+        color: colors.surface,
+        border: Border.all(color: colors.line),
+        borderRadius: BorderRadius.circular(VbSpace.radiusCard),
+      ),
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(VbSpace.radiusCard),
+          onTap: onTap,
+          child: Padding(padding: padding, child: child),
+        ),
+      ),
+    );
+    if (semanticLabel != null) {
+      return Semantics(
+        button: onTap != null,
+        label: semanticLabel,
+        child: container,
+      );
+    }
+    return container;
+  }
+}
+
+class VbSectionLabel extends StatelessWidget {
+  const VbSectionLabel(this.text, {super.key});
 
   final String text;
 
   @override
   Widget build(BuildContext context) {
+    final colors = VbColors.of(context);
     return Padding(
-      padding: const EdgeInsets.only(top: 16, bottom: 8),
+      padding: const EdgeInsets.only(bottom: VbSpace.s6),
       child: Semantics(
         header: true,
         child: Text(
           text,
-          style: Theme.of(context).textTheme.titleLarge
-              ?.copyWith(fontWeight: FontWeight.w700),
+          style: VbType.secondary.copyWith(
+            color: colors.secondary,
+            fontWeight: FontWeight.w500,
+          ),
         ),
       ),
     );

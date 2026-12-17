@@ -6,9 +6,31 @@ import 'package:flutter/material.dart';
 
 import '../protocol/protocol.dart';
 import '../state/app_controller.dart';
+import '../state/stored_state.dart';
 import '../text/untrusted.dart';
 import 'common.dart';
-import 'pair_screen.dart';
+import 'state_views.dart';
+import 'theme.dart';
+
+enum _RequestState { active, approved, rejected, expired, alreadyAnswered }
+
+enum _InputMode { none, saved, typed }
+
+class _InputEntry {
+  _InputEntry({
+    required this.input,
+    required this.controller,
+    required this.mode,
+    required this.selectedCredential,
+  });
+
+  final RequestInput input;
+  final TextEditingController controller;
+  _InputMode mode;
+  String? selectedCredential;
+  bool save = false;
+  bool revealed = false;
+}
 
 class RequestScreen extends StatefulWidget {
   const RequestScreen({
@@ -26,44 +48,99 @@ class RequestScreen extends StatefulWidget {
 
 class _RequestScreenState extends State<RequestScreen>
     with WidgetsBindingObserver {
-  final TextEditingController _secretController = TextEditingController();
+  final ScrollController _scrollController = ScrollController();
+  final GlobalKey _scrollViewportKey = GlobalKey();
+  final GlobalKey _commandKey = GlobalKey();
+  final List<_InputEntry> _entries = <_InputEntry>[];
+  final List<Uint8List> _activeTypedBuffers = <Uint8List>[];
+
   Timer? _ticker;
-  Uint8List? _activeSecretBytes;
+  Timer? _offlineTimer;
+  late _RequestState _state;
   bool _busy = false;
-  bool _expired = false;
-  bool _answered = false;
+  bool _expiredFlag = false;
+  bool _answeredFlag = false;
+  bool _offline = false;
+  bool _commandSeen = false;
+  bool _commandCheckScheduled = false;
   bool _messageIsError = false;
   String? _message;
-  String? _doneDecision;
+  String? _doneLabel;
 
   AppController get controller => widget.controller;
   PendingRequest get request => widget.request;
+  RequestPayload get payload => request.payload;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    _scrollController.addListener(_checkCommandSeen);
+    _offline = controller.offline;
+    _commandSeen = payload.command.isEmpty;
+    _initEntries();
     final now = controller.nowSeconds();
     if (now >= request.expiresAt) {
-      _expired = true;
-    }
-    if (controller.isAnswered(request.mailbox, request.id)) {
-      _answered = true;
+      _expiredFlag = true;
+      _state = _RequestState.expired;
+    } else if (controller.isAnswered(request.mailbox, request.id)) {
+      _answeredFlag = true;
+      _state = _RequestState.alreadyAnswered;
+    } else {
+      _state = _RequestState.active;
     }
     _ticker = Timer.periodic(const Duration(seconds: 1), (_) => _tick());
+    if (_state == _RequestState.active && _offline) {
+      _startOfflineRetry();
+    }
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) {
         unawaited(controller.checkSecurityStatus());
+        _scheduleCommandCheck();
       }
     });
+  }
+
+  void _initEntries() {
+    final credentials = controller.credentialsFor(request.mailbox);
+    for (final input in payload.inputs) {
+      StoredCredential? requested;
+      if (input.saved.isNotEmpty) {
+        for (final credential in credentials) {
+          if (credential.name == input.saved) {
+            requested = credential;
+            break;
+          }
+        }
+      }
+      final pairKnown =
+          requested != null && requested.hasPair(request.program, input.name);
+      _entries.add(
+        _InputEntry(
+          input: input,
+          controller: TextEditingController(),
+          mode: requested != null
+              ? (pairKnown ? _InputMode.saved : _InputMode.none)
+              : _InputMode.typed,
+          selectedCredential: requested != null && pairKnown
+              ? requested.name
+              : null,
+        ),
+      );
+    }
   }
 
   @override
   void dispose() {
     _ticker?.cancel();
+    _offlineTimer?.cancel();
+    _scrollController.removeListener(_checkCommandSeen);
+    _scrollController.dispose();
     WidgetsBinding.instance.removeObserver(this);
-    _clearSecret();
-    _secretController.dispose();
+    _clearAllFields();
+    for (final entry in _entries) {
+      entry.controller.dispose();
+    }
     super.dispose();
   }
 
@@ -73,26 +150,44 @@ class _RequestScreenState extends State<RequestScreen>
         state == AppLifecycleState.hidden ||
         state == AppLifecycleState.paused ||
         state == AppLifecycleState.detached) {
-      _clearSecret();
+      _clearAllFields();
     } else if (state == AppLifecycleState.resumed && mounted) {
       unawaited(controller.checkSecurityStatus());
       setState(() {});
     }
   }
 
-  void _zeroActiveSecret() {
-    final bytes = _activeSecretBytes;
-    if (bytes != null) {
-      bytes.fillRange(0, bytes.length, 0);
-      _activeSecretBytes = null;
+  void _clearAllFields() {
+    for (final entry in _entries) {
+      if (entry.controller.text.isNotEmpty) {
+        entry.controller.clear();
+      }
+      entry.revealed = false;
     }
+    for (final bytes in _activeTypedBuffers) {
+      bytes.fillRange(0, bytes.length, 0);
+    }
+    _activeTypedBuffers.clear();
   }
 
-  void _clearSecret() {
-    if (_secretController.text.isNotEmpty) {
-      _secretController.clear();
-    }
-    _zeroActiveSecret();
+  void _startOfflineRetry() {
+    _offlineTimer?.cancel();
+    _offlineTimer = Timer.periodic(controller.pollInterval, (_) async {
+      if (!mounted || !_offline) {
+        return;
+      }
+      await controller.refresh();
+      if (!mounted) {
+        return;
+      }
+      if (!controller.offline) {
+        _offlineTimer?.cancel();
+        _offlineTimer = null;
+        setState(() {
+          _offline = false;
+        });
+      }
+    });
   }
 
   void _tick() {
@@ -101,15 +196,19 @@ class _RequestScreenState extends State<RequestScreen>
     }
     final now = controller.nowSeconds();
     var changed = false;
-    if (!_expired && now >= request.expiresAt) {
-      _expired = true;
-      _clearSecret();
-      changed = true;
-    }
-    if (!_answered && controller.isAnswered(request.mailbox, request.id)) {
-      _answered = true;
-      _clearSecret();
-      changed = true;
+    if (_state == _RequestState.active) {
+      if (!_expiredFlag && now >= request.expiresAt) {
+        _expiredFlag = true;
+        _state = _RequestState.expired;
+        _clearAllFields();
+        changed = true;
+      } else if (!_answeredFlag &&
+          controller.isAnswered(request.mailbox, request.id)) {
+        _answeredFlag = true;
+        _state = _RequestState.alreadyAnswered;
+        _clearAllFields();
+        changed = true;
+      }
     }
     if (changed) {
       _ticker?.cancel();
@@ -118,51 +217,153 @@ class _RequestScreenState extends State<RequestScreen>
     setState(() {});
   }
 
+  void _scheduleCommandCheck() {
+    if (_commandSeen ||
+        payload.command.isEmpty ||
+        _commandCheckScheduled ||
+        _state != _RequestState.active) {
+      return;
+    }
+    _commandCheckScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _commandCheckScheduled = false;
+      if (!mounted || _commandSeen || _state != _RequestState.active) {
+        return;
+      }
+      _checkCommandSeen();
+    });
+  }
+
+  void _checkCommandSeen() {
+    if (_commandSeen ||
+        payload.command.isEmpty ||
+        _state != _RequestState.active ||
+        !mounted) {
+      return;
+    }
+    final commandContext = _commandKey.currentContext;
+    final viewportContext = _scrollViewportKey.currentContext;
+    if (commandContext == null || viewportContext == null) {
+      _scheduleCommandCheck();
+      return;
+    }
+    final commandBox = commandContext.findRenderObject() as RenderBox?;
+    final viewportBox = viewportContext.findRenderObject() as RenderBox?;
+    if (commandBox == null ||
+        viewportBox == null ||
+        !commandBox.hasSize ||
+        !viewportBox.hasSize) {
+      _scheduleCommandCheck();
+      return;
+    }
+    final commandBottom = commandBox
+        .localToGlobal(Offset(0, commandBox.size.height))
+        .dy;
+    final viewportBottom = viewportBox
+        .localToGlobal(Offset(0, viewportBox.size.height))
+        .dy;
+    if (commandBottom <= viewportBottom + VbSpace.s2) {
+      setState(() {
+        _commandSeen = true;
+      });
+    }
+  }
+
+  bool _entryComplete(_InputEntry entry) {
+    switch (entry.mode) {
+      case _InputMode.saved:
+        final selected = entry.selectedCredential;
+        return selected != null &&
+            controller
+                .credentialsFor(request.mailbox)
+                .any((credential) => credential.name == selected);
+      case _InputMode.typed:
+        return entry.controller.text.isNotEmpty;
+      case _InputMode.none:
+        return false;
+    }
+  }
+
+  String _entryTitle(_InputEntry entry) {
+    final input = entry.input;
+    return input.label.isEmpty ? input.name : input.label;
+  }
+
+  List<String> _missingFieldTitles() {
+    return <String>[
+      for (final entry in _entries)
+        if (!_entryComplete(entry)) escapeUntrusted(_entryTitle(entry)),
+    ];
+  }
+
+  String? _actionHint({required bool offline, required bool commandReady}) {
+    if (offline) {
+      return 'Podrás responder cuando vuelva la conexión.';
+    }
+    final missing = _missingFieldTitles();
+    String? fieldsHint;
+    if (missing.isNotEmpty) {
+      if (missing.length == 1) {
+        fieldsHint = 'Falta 1 de ${_entries.length} datos: ${missing.single}';
+      } else {
+        fieldsHint =
+            'Faltan ${missing.length} de ${_entries.length} datos: ${missing.join(', ')}';
+      }
+    }
+    if (!commandReady) {
+      const scrollHint = 'Desplázate para ver todo el comando';
+      return fieldsHint == null ? scrollHint : '$fieldsHint. $scrollHint';
+    }
+    return fieldsHint;
+  }
+
   Future<void> _approve() async {
-    if (_busy) {
+    if (_busy || _state != _RequestState.active) {
+      return;
+    }
+    final offline = _offline || controller.offline;
+    if (offline) {
       return;
     }
     final now = controller.nowSeconds();
     if (now >= request.expiresAt) {
-      _clearSecret();
       _ticker?.cancel();
       _ticker = null;
       setState(() {
-        _expired = true;
-        _message = 'Esta solicitud venció.';
-        _messageIsError = true;
+        _state = _RequestState.expired;
+        _expiredFlag = true;
+        _clearAllFields();
       });
       return;
     }
-    if (_answered || controller.isAnswered(request.mailbox, request.id)) {
-      _clearSecret();
+    if (_answeredFlag || controller.isAnswered(request.mailbox, request.id)) {
+      _ticker?.cancel();
+      _ticker = null;
       setState(() {
-        _answered = true;
+        _state = _RequestState.alreadyAnswered;
+        _answeredFlag = true;
+        _clearAllFields();
       });
       return;
     }
-    Uint8List? secretBytes;
-    if (request.payload.kind == kindSecret) {
-      if (_secretController.text.isEmpty) {
-        setState(() {
-          _message = 'Escribe el secreto.';
-          _messageIsError = true;
-        });
+    if (!_commandSeen || _entries.any((entry) => !_entryComplete(entry))) {
+      return;
+    }
+    final choices = <ApprovalInputChoice>[];
+    final buffers = <Uint8List>[];
+    for (final entry in _entries) {
+      if (entry.mode == _InputMode.saved) {
+        choices.add(ApprovalInputChoice.saved(entry.selectedCredential!));
+      } else if (entry.mode == _InputMode.typed) {
+        final bytes = Uint8List.fromList(utf8.encode(entry.controller.text));
+        buffers.add(bytes);
+        _activeTypedBuffers.add(bytes);
+        entry.controller.clear();
+        entry.revealed = false;
+        choices.add(ApprovalInputChoice.typed(bytes, save: entry.save));
+      } else {
         return;
       }
-      secretBytes = Uint8List.fromList(utf8.encode(_secretController.text));
-      if (secretBytes.length > maxSecretBytes) {
-        secretBytes.fillRange(0, secretBytes.length, 0);
-        setState(() {
-          _message = 'El secreto es demasiado largo (máximo 16384 bytes).';
-          _messageIsError = true;
-        });
-        return;
-      }
-      _secretController.clear();
-      _activeSecretBytes = secretBytes;
-    } else {
-      _clearSecret();
     }
     setState(() {
       _busy = true;
@@ -172,18 +373,16 @@ class _RequestScreenState extends State<RequestScreen>
     try {
       final result = await controller.approve(
         request: request,
-        secretBytes: secretBytes,
+        choices: payload.inputs.isEmpty ? null : choices,
       );
       if (!mounted) {
         return;
       }
       _handleResult(result, approving: true);
     } finally {
-      if (secretBytes != null) {
-        secretBytes.fillRange(0, secretBytes.length, 0);
-        if (identical(_activeSecretBytes, secretBytes)) {
-          _activeSecretBytes = null;
-        }
+      for (final bytes in buffers) {
+        bytes.fillRange(0, bytes.length, 0);
+        _activeTypedBuffers.remove(bytes);
       }
       if (mounted) {
         setState(() {
@@ -194,29 +393,35 @@ class _RequestScreenState extends State<RequestScreen>
   }
 
   Future<void> _deny() async {
-    if (_busy) {
+    if (_busy || _state != _RequestState.active) {
+      return;
+    }
+    final offline = _offline || controller.offline;
+    if (offline) {
       return;
     }
     final now = controller.nowSeconds();
     if (now >= request.expiresAt) {
-      _clearSecret();
       _ticker?.cancel();
       _ticker = null;
       setState(() {
-        _expired = true;
-        _message = 'Esta solicitud venció.';
-        _messageIsError = true;
+        _state = _RequestState.expired;
+        _expiredFlag = true;
+        _clearAllFields();
       });
       return;
     }
-    if (_answered || controller.isAnswered(request.mailbox, request.id)) {
-      _clearSecret();
+    if (_answeredFlag || controller.isAnswered(request.mailbox, request.id)) {
+      _ticker?.cancel();
+      _ticker = null;
       setState(() {
-        _answered = true;
+        _state = _RequestState.alreadyAnswered;
+        _answeredFlag = true;
+        _clearAllFields();
       });
       return;
     }
-    _clearSecret();
+    _clearAllFields();
     setState(() {
       _busy = true;
       _message = null;
@@ -245,35 +450,36 @@ class _RequestScreenState extends State<RequestScreen>
       case SubmitOutcome.sent:
         _ticker?.cancel();
         _ticker = null;
-        _clearSecret();
+        _clearAllFields();
         setState(() {
-          _answered = true;
-          _doneDecision = approving ? 'Aprobada' : 'Rechazada';
-          _message = approving ? 'Solicitud aprobada.' : 'Solicitud rechazada.';
-          _messageIsError = false;
+          _state = approving ? _RequestState.approved : _RequestState.rejected;
+          _doneLabel = approving ? 'Aprobada' : 'Rechazada';
+          _message = null;
         });
       case SubmitOutcome.alreadyAnswered:
         _ticker?.cancel();
         _ticker = null;
-        _clearSecret();
+        _clearAllFields();
         setState(() {
-          _answered = true;
-          _doneDecision = null;
-          _message = 'Esta solicitud ya fue respondida.';
-          _messageIsError = false;
+          _state = _RequestState.alreadyAnswered;
+          _answeredFlag = true;
+          _doneLabel = null;
+          _message = null;
         });
       case SubmitOutcome.expired:
         _ticker?.cancel();
         _ticker = null;
-        _clearSecret();
+        _clearAllFields();
         setState(() {
-          _expired = true;
-          _message = 'Esta solicitud venció.';
-          _messageIsError = true;
+          _state = _RequestState.expired;
+          _expiredFlag = true;
+          _message = null;
         });
       case SubmitOutcome.cancelled:
         setState(() {
-          _message = 'Aprobación cancelada.';
+          _message = approving
+              ? 'Aprobación cancelada. No se envió nada.'
+              : 'Rechazo cancelado.';
           _messageIsError = false;
         });
       case SubmitOutcome.biometricUnavailable:
@@ -290,10 +496,9 @@ class _RequestScreenState extends State<RequestScreen>
       case SubmitOutcome.requiresRepair:
         _ticker?.cancel();
         _ticker = null;
-        _clearSecret();
+        _clearAllFields();
         setState(() {
-          _message = 'La huella cambió. Vuelve a emparejar tu PC.';
-          _messageIsError = true;
+          _message = null;
         });
       case SubmitOutcome.invalidInput:
         setState(() {
@@ -301,8 +506,10 @@ class _RequestScreenState extends State<RequestScreen>
           _messageIsError = true;
         });
       case SubmitOutcome.offline:
+        _startOfflineRetry();
         setState(() {
-          _message = 'Sin conexión. No se pudo enviar la respuesta.';
+          _offline = true;
+          _message = 'Sin conexión. Reintentando.';
           _messageIsError = true;
         });
       case SubmitOutcome.failed:
@@ -313,18 +520,63 @@ class _RequestScreenState extends State<RequestScreen>
     }
   }
 
-  void _goRepair() {
-    _clearSecret();
-    Navigator.of(context).pushReplacement(
-      MaterialPageRoute<void>(
-        builder: (_) => PairScreen(
-          controller: controller,
-          requiresRepairMessage:
-              'La huella de este teléfono cambió. Por seguridad se borraron los '
-              'emparejamientos; vuelve a emparejar tu PC.',
-        ),
-      ),
-    );
+  void _selectOption(_InputEntry entry, String? credentialName) {
+    setState(() {
+      if (credentialName != null) {
+        entry.mode = _InputMode.saved;
+        entry.selectedCredential = credentialName;
+        if (entry.controller.text.isNotEmpty) {
+          entry.controller.clear();
+        }
+        entry.revealed = false;
+        entry.save = false;
+      } else {
+        entry.mode = _InputMode.typed;
+        entry.selectedCredential = null;
+        entry.revealed = false;
+        entry.save = false;
+      }
+    });
+  }
+
+  List<String> _invisibleArgumentLabels() {
+    final labels = <String>[];
+    final command = payload.command;
+    if (command.isEmpty) {
+      return labels;
+    }
+    if (command.first.runes.any(needsVisibleEscape)) {
+      labels.add('el ejecutable');
+    }
+    for (var i = 1; i < command.length; i++) {
+      if (command[i].runes.any(needsVisibleEscape)) {
+        labels.add('el argumento $i');
+      }
+    }
+    return labels;
+  }
+
+  String _invisibleMessage(List<String> labels) {
+    if (labels.isEmpty) {
+      return '';
+    }
+    final plural = labels.length > 1;
+    if (plural) {
+      final last = labels.removeLast();
+      return 'Están marcados en ${labels.join(', ')} y $last.';
+    }
+    return 'Está marcado en ${labels.single}.';
+  }
+
+  String _inputModeLabel(PendingRequest request) {
+    final count = payload.inputs.length;
+    if (count == 0) {
+      return payload.command.isEmpty ? 'pide permiso' : 'pide permiso';
+    }
+    if (count == 1) {
+      return 'pide un dato';
+    }
+    return 'pide $count datos';
   }
 
   @override
@@ -332,315 +584,792 @@ class _RequestScreenState extends State<RequestScreen>
     return ListenableBuilder(
       listenable: controller,
       builder: (context, _) {
+        final colors = VbColors.of(context);
+        if (controller.requiresRepair) {
+          return Scaffold(
+            appBar: AppBar(title: const Text('Solicitud')),
+            body: RepairView(controller: controller),
+          );
+        }
         final now = controller.nowSeconds();
-        final isExpired = _expired || now >= request.expiresAt;
-        final isAnswered =
-            _answered || controller.isAnswered(request.mailbox, request.id);
-        final requiresRepair = controller.requiresRepair;
-        final unavailable = controller.biometricUnavailable;
+        if (_state == _RequestState.active) {
+          if (now >= request.expiresAt) {
+            _state = _RequestState.expired;
+            _expiredFlag = true;
+            _clearAllFields();
+          } else if (controller.isAnswered(request.mailbox, request.id)) {
+            _state = _RequestState.alreadyAnswered;
+            _answeredFlag = true;
+            _clearAllFields();
+          }
+        }
+        if (_state != _RequestState.active) {
+          return _buildTerminal(context);
+        }
         final remaining = request.expiresAt - now;
-        final payload = request.payload;
-        final canDeny = !_busy && !isExpired && !isAnswered && !requiresRepair;
-        final canApprove = canDeny && !unavailable;
-        return Scaffold(
-          appBar: AppBar(title: const Text('Solicitud')),
-          body: SingleChildScrollView(
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                if (requiresRepair) ...[
-                  MessageCard(
-                    icon: Icons.warning_amber_rounded,
-                    title: 'Vuelve a emparejar',
-                    message:
-                        'La huella de este teléfono cambió. Por seguridad '
-                        'se borraron los emparejamientos; vuelve a emparejar tu PC.',
-                    tone: Theme.of(context).colorScheme.error,
-                    action: FilledButton.icon(
-                      key: const ValueKey('request-repair-button'),
-                      onPressed: _goRepair,
-                      icon: const Icon(Icons.qr_code_scanner),
-                      label: const Text('Emparejar de nuevo'),
-                    ),
-                  ),
-                ] else ...[
-                  if (isExpired)
-                    const MessageCard(
-                      icon: Icons.timer_off_outlined,
-                      title: 'Solicitud vencida',
-                      message:
-                          'Esta solicitud venció y ya no se puede responder.',
-                      tone: Color(0xFFB3261E),
-                      liveRegion: true,
-                    ),
-                  if (isAnswered) ...[
-                    const SizedBox(height: 4),
-                    MessageCard(
-                      icon: Icons.task_alt,
-                      title: 'Solicitud ya respondida',
-                      message: _doneDecision == null
-                          ? 'Ya respondiste esta solicitud.'
-                          : 'Ya respondiste esta solicitud: $_doneDecision.',
-                      liveRegion: true,
-                    ),
-                  ],
-                  if (!isExpired && !isAnswered)
-                    Card(
-                      child: Padding(
-                        padding: const EdgeInsets.all(16),
-                        child: Semantics(
-                          label:
-                              'Tiempo restante: ${spokenRemaining(remaining)}',
-                          child: Row(
-                            children: [
-                              Icon(
-                                Icons.timer_outlined,
-                                color: Theme.of(context).colorScheme.primary,
-                              ),
-                              const SizedBox(width: 8),
-                              Expanded(
-                                child: Text(
-                                  'Tiempo restante: ${formatRemaining(remaining)}',
-                                  key: const ValueKey('request-countdown'),
-                                  style: Theme.of(context).textTheme.titleMedium
-                                      ?.copyWith(fontWeight: FontWeight.w700),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
-                  if (unavailable && !isExpired && !isAnswered) ...[
-                    const SizedBox(height: 12),
-                    MessageCard(
-                      icon: Icons.fingerprint,
-                      title: 'Huella no disponible',
-                      message:
-                          'Puedes rechazar la solicitud, pero para aprobar '
-                          'necesitas configurar una huella en el teléfono.',
-                      tone: Theme.of(context).colorScheme.tertiary,
-                      liveRegion: true,
-                    ),
-                  ],
-                  const SizedBox(height: 12),
-                  Card(
-                    child: Padding(
-                      padding: const EdgeInsets.all(16),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            payload.kind == kindSecret
-                                ? 'Solicitud de secreto'
-                                : 'Solicitud de aprobación',
-                            style: Theme.of(context).textTheme.titleLarge
-                                ?.copyWith(fontWeight: FontWeight.w700),
-                          ),
-                          const SizedBox(height: 12),
-                          if (payload.kind == kindSecret)
-                            _DetailField(
-                              label: 'Variable',
-                              child: payload.label.isEmpty
-                                  ? const Text('(sin etiqueta)')
-                                  : UntrustedText(
-                                      payload.label,
-                                      style: const TextStyle(
-                                        fontFamily: 'monospace',
-                                      ),
-                                    ),
-                            ),
-                          _DetailField(
-                            label: 'Quién pide',
-                            child: UntrustedText(payload.requester),
-                          ),
-                          _DetailField(
-                            label: 'Motivo',
-                            child: UntrustedText(
-                              payload.reason.isEmpty
-                                  ? '(sin motivo)'
-                                  : payload.reason,
-                            ),
-                          ),
-                          _DetailField(
-                            label: 'Comando completo',
-                            child: CommandArguments(arguments: payload.command),
-                          ),
-                          _DetailField(
-                            label: 'Carpeta',
-                            child: UntrustedText(
-                              payload.cwd,
-                              style: const TextStyle(fontFamily: 'monospace'),
-                            ),
-                          ),
-                          _DetailField(
-                            label: 'Equipo',
-                            child: UntrustedText(payload.host),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                  if (!isExpired && !isAnswered) ...[
-                    if (payload.kind == kindSecret) ...[
-                      const SizedBox(height: 16),
-                      TextField(
-                        key: const ValueKey('secret-field'),
-                        controller: _secretController,
-                        obscureText: true,
-                        enableSuggestions: false,
-                        autocorrect: false,
-                        enableIMEPersonalizedLearning: false,
-                        smartDashesType: SmartDashesType.disabled,
-                        smartQuotesType: SmartQuotesType.disabled,
-                        spellCheckConfiguration:
-                            const SpellCheckConfiguration.disabled(),
-                        autofillHints: null,
-                        keyboardType: TextInputType.text,
-                        textInputAction: TextInputAction.done,
-                        onSubmitted: (_) {
-                          unawaited(_approve());
-                        },
-                        decoration: const InputDecoration(
-                          labelText: 'Secreto',
-                          helperText:
-                              'Oculto al escribir. No se guarda ni se '
-                              'aprende en el teclado.',
-                          helperMaxLines: 3,
-                          border: OutlineInputBorder(),
-                        ),
-                      ),
-                    ],
-                    const SizedBox(height: 16),
-                    if (_busy)
-                      const Padding(
-                        padding: EdgeInsets.only(bottom: 12),
-                        child: LinearProgressIndicator(),
-                      ),
-                    Wrap(
-                      spacing: 12,
-                      runSpacing: 8,
-                      alignment: WrapAlignment.end,
-                      children: [
-                        OutlinedButton.icon(
-                          key: const ValueKey('deny-button'),
-                          onPressed: canDeny ? () => unawaited(_deny()) : null,
-                          icon: const Icon(Icons.close),
-                          label: const Text('Rechazar'),
-                        ),
-                        FilledButton.icon(
-                          key: const ValueKey('approve-button'),
-                          onPressed: canApprove
-                              ? () => unawaited(_approve())
-                              : null,
-                          icon: const Icon(Icons.fingerprint),
-                          label: const Text('Aprobar'),
-                        ),
-                      ],
-                    ),
-                    if (_message != null) ...[
-                      const SizedBox(height: 12),
-                      Semantics(
-                        liveRegion: true,
-                        child: Text(
-                          _message!,
-                          style: TextStyle(
-                            color: _messageIsError
-                                ? Theme.of(context).colorScheme.error
-                                : Theme.of(context).colorScheme.primary,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ],
-                ],
-              ],
+        final offline = _offline || controller.offline;
+        final unavailable = controller.biometricUnavailable;
+        final commandReady = payload.command.isEmpty || _commandSeen;
+        final fieldsReady = _entries.every(_entryComplete);
+        final canDeny = !_busy && !offline;
+        final canApprove =
+            canDeny && !unavailable && commandReady && fieldsReady;
+        final hint = _actionHint(offline: offline, commandReady: commandReady);
+        final invisibleLabels = _invisibleArgumentLabels();
+        final largeText = MediaQuery.textScalerOf(context).scale(14) > 18;
+        final countdown = Semantics(
+          label: 'Tiempo restante: ${spokenRemaining(remaining)}',
+          child: Text(
+            'Vence en ${formatRemaining(remaining)}',
+            key: const ValueKey('request-countdown'),
+            style: VbType.secondary.copyWith(
+              color: colors.secondary,
+              fontFamily: VbType.mono,
+              fontWeight: FontWeight.w500,
             ),
+          ),
+        );
+        if (!_commandSeen && payload.command.isNotEmpty) {
+          _scheduleCommandCheck();
+        }
+        return Scaffold(
+          appBar: AppBar(
+            leading: VbIconButton(
+              icon: Icons.arrow_back,
+              label: 'Volver',
+              onPressed: () => Navigator.of(context).maybePop(),
+            ),
+            automaticallyImplyLeading: false,
+            title: const Text('Solicitud'),
+            actions: [
+              if (!largeText)
+                Padding(
+                  padding: const EdgeInsets.only(right: VbSpace.s20),
+                  child: Center(child: countdown),
+                ),
+            ],
+          ),
+          body: Column(
+            children: [
+              if (offline)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: VbSpace.s4),
+                  child: WarningNotice(
+                    icon: Icons.cloud_off,
+                    message: 'Sin conexión. Reintentando.',
+                    rounded: false,
+                    liveRegion: true,
+                  ),
+                ),
+              if (unavailable && !offline)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(
+                    VbSpace.screenPadding,
+                    0,
+                    VbSpace.screenPadding,
+                    VbSpace.s8,
+                  ),
+                  child: const WarningNotice(
+                    icon: Icons.fingerprint,
+                    title: 'Huella no disponible',
+                    message:
+                        'Puedes rechazar la solicitud, pero para aprobar '
+                        'necesitas configurar una huella en el teléfono.',
+                    liveRegion: true,
+                  ),
+                ),
+              Expanded(
+                child: SingleChildScrollView(
+                  key: _scrollViewportKey,
+                  controller: _scrollController,
+                  padding: const EdgeInsets.fromLTRB(
+                    VbSpace.screenPadding,
+                    VbSpace.s4,
+                    VbSpace.screenPadding,
+                    VbSpace.s24,
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      if (largeText)
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: VbSpace.s8),
+                          child: Align(
+                            alignment: Alignment.centerRight,
+                            child: countdown,
+                          ),
+                        ),
+                      _buildWhoAndReason(context),
+                      if (payload.command.isEmpty)
+                        _buildNoCommand(context)
+                      else ...[
+                        if (invisibleLabels.isNotEmpty) ...[
+                          WarningNotice(
+                            key: const ValueKey('invisible-warning'),
+                            icon: Icons.warning_amber_rounded,
+                            title: invisibleLabels.length == 1
+                                ? 'Hay un carácter invisible'
+                                : 'Hay caracteres invisibles',
+                            message: _invisibleMessage(
+                              List<String>.of(invisibleLabels),
+                            ),
+                          ),
+                          const SizedBox(height: VbSpace.s12),
+                        ],
+                        const VbSectionLabel('Si apruebas, se ejecuta'),
+                        _buildCommand(context),
+                        const SizedBox(height: VbSpace.s20),
+                      ],
+                      for (final entry in _entries) ...[
+                        _buildInputSection(context, entry),
+                        const SizedBox(height: VbSpace.s20),
+                      ],
+                      if (_message != null && _state == _RequestState.active)
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: VbSpace.s8),
+                          child: Semantics(
+                            liveRegion: true,
+                            child: Text(
+                              _message!,
+                              style: VbType.secondary.copyWith(
+                                color: _messageIsError
+                                    ? colors.bad
+                                    : colors.primary,
+                                fontWeight: FontWeight.w500,
+                              ),
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+              _buildActionBar(
+                hint: hint,
+                canApprove: canApprove,
+                canDeny: canDeny,
+              ),
+            ],
           ),
         );
       },
     );
   }
-}
 
-class _DetailField extends StatelessWidget {
-  const _DetailField({required this.label, required this.child});
+  Widget _buildTerminal(BuildContext context) {
+    final colors = VbColors.of(context);
+    final requester = escapeUntrusted(payload.requester);
+    final host = escapeUntrusted(payload.host);
+    Widget body;
+    switch (_state) {
+      case _RequestState.approved:
+        body = TerminalStateView(
+          icon: Icons.check,
+          title: 'Aprobaste la solicitud',
+          paragraphs: [
+            'Tu respuesta se envió a $host. La app no sabe si el comando '
+                'funcionó: eso se ve en el PC.',
+          ],
+          onBack: () => Navigator.of(context).maybePop(),
+        );
+      case _RequestState.rejected:
+        body = TerminalStateView(
+          icon: Icons.close,
+          title: 'Rechazaste la solicitud',
+          paragraphs: [
+            'Tu respuesta se envió a $host. No se ejecutó el comando.',
+          ],
+          onBack: () => Navigator.of(context).maybePop(),
+        );
+      case _RequestState.expired:
+        body = TerminalStateView(
+          icon: Icons.access_time,
+          title: 'La solicitud venció',
+          paragraphs: [
+            'No se envió nada y el comando no se ejecutó. Lo que escribiste se borró.',
+            'Para seguir, pídele a $requester que la envíe de nuevo.',
+          ],
+          onBack: () => Navigator.of(context).maybePop(),
+        );
+      case _RequestState.alreadyAnswered:
+        body = TerminalStateView(
+          icon: Icons.info_outline,
+          title: 'Esta solicitud ya fue respondida',
+          paragraphs: [
+            _doneLabel == null
+                ? 'Ya respondiste esta solicitud; no se envió nada más.'
+                : 'Ya respondiste esta solicitud: $_doneLabel.',
+          ],
+          onBack: () => Navigator.of(context).maybePop(),
+        );
+      case _RequestState.active:
+        body = const SizedBox.shrink();
+    }
+    return Scaffold(
+      appBar: AppBar(
+        leading: VbIconButton(
+          icon: Icons.arrow_back,
+          label: 'Volver',
+          onPressed: () => Navigator.of(context).maybePop(),
+        ),
+        automaticallyImplyLeading: false,
+        title: const Text('Solicitud'),
+      ),
+      body: DefaultTextStyle(
+        style: TextStyle(color: colors.text),
+        child: body,
+      ),
+    );
+  }
 
-  final String label;
-  final Widget child;
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 14),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            label,
-            style: Theme.of(context).textTheme.labelLarge
-                ?.copyWith(fontWeight: FontWeight.w700),
+  Widget _buildWhoAndReason(BuildContext context) {
+    final colors = VbColors.of(context);
+    final requester = payload.requester;
+    final host = payload.host;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text.rich(
+          TextSpan(
+            children: [
+              TextSpan(
+                text: escapeUntrusted(requester),
+                style: VbType.secondary.copyWith(
+                  color: colors.text,
+                  fontWeight: FontWeight.w500,
+                ),
+              ),
+              TextSpan(
+                text: ' en ',
+                style: VbType.secondary.copyWith(color: colors.secondary),
+              ),
+              TextSpan(
+                text: escapeUntrusted(host),
+                style: VbType.secondary.copyWith(
+                  color: colors.text,
+                  fontWeight: FontWeight.w500,
+                ),
+              ),
+              TextSpan(
+                text: ' ${_inputModeLabel(request)}',
+                style: VbType.secondary.copyWith(color: colors.secondary),
+              ),
+            ],
           ),
-          const SizedBox(height: 4),
-          child,
+        ),
+        const SizedBox(height: VbSpace.s4),
+        UntrustedText(
+          payload.reason.isEmpty ? '(sin motivo)' : payload.reason,
+          style: VbType.reason.copyWith(color: colors.text),
+        ),
+        const SizedBox(height: VbSpace.s4),
+        Text(
+          'Motivo escrito por ${escapeUntrusted(requester)}, sin verificar',
+          style: VbType.secondary.copyWith(color: colors.secondary),
+        ),
+        const SizedBox(height: VbSpace.s20),
+      ],
+    );
+  }
+
+  Widget _buildNoCommand(BuildContext context) {
+    final colors = VbColors.of(context);
+    final requester = escapeUntrusted(payload.requester);
+    return Padding(
+      padding: const EdgeInsets.only(bottom: VbSpace.s20),
+      child: VbCard(
+        key: const ValueKey('no-command-note'),
+        child: Text(
+          'Esta solicitud no incluye un comando. Apruebas solo la pregunta: '
+          'la app no puede comprobar qué hará $requester después.',
+          style: VbType.body.copyWith(color: colors.text),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildCommand(BuildContext context) {
+    final colors = VbColors.of(context);
+    final command = payload.command;
+    final executable = command.isEmpty ? '' : command.first;
+    final args = command.length > 1 ? command.sublist(1) : const <String>[];
+    return VbCard(
+      key: _commandKey,
+      padding: EdgeInsets.zero,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(
+              VbSpace.s14,
+              VbSpace.s12,
+              VbSpace.s14,
+              VbSpace.s12,
+            ),
+            child: Semantics(
+              label:
+                  'Ejecutable: '
+                  '${executable.isEmpty ? '(vacío)' : escapeUntrusted(executable)}',
+              child: ExcludeSemantics(
+                child: UntrustedText(
+                  executable.isEmpty ? '(vacío)' : executable,
+                  key: const ValueKey('command-executable'),
+                  style: VbType.monoBold.copyWith(color: colors.text),
+                ),
+              ),
+            ),
+          ),
+          if (args.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: VbSpace.s14),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  for (var i = 0; i < args.length; i++)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: VbSpace.s6),
+                      child: Container(
+                        key: ValueKey('command-arg-${i + 1}'),
+                        padding: const EdgeInsets.fromLTRB(
+                          VbSpace.s12,
+                          VbSpace.s4,
+                          VbSpace.s4,
+                          VbSpace.s4,
+                        ),
+                        decoration: BoxDecoration(
+                          border: Border(
+                            left: BorderSide(
+                              color: colors.line,
+                              width: VbSpace.borderSelected,
+                            ),
+                          ),
+                        ),
+                        child: Semantics(
+                          label:
+                              'Argumento ${i + 1}: '
+                              '${args[i].isEmpty ? '(vacío)' : escapeUntrusted(args[i])}',
+                          child: ExcludeSemantics(
+                            child: UntrustedText(
+                              args[i].isEmpty ? '(vacío)' : args[i],
+                              style: VbType.monoBody.copyWith(
+                                color: colors.text,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          Container(
+            padding: const EdgeInsets.fromLTRB(
+              VbSpace.s14,
+              VbSpace.s10,
+              VbSpace.s14,
+              VbSpace.s12,
+            ),
+            decoration: BoxDecoration(
+              border: Border(top: BorderSide(color: colors.line)),
+            ),
+            child: UntrustedText(
+              'en ${payload.cwd.isEmpty ? '(sin carpeta)' : payload.cwd}',
+              style: VbType.monoFooter.copyWith(color: colors.secondary),
+            ),
+          ),
         ],
+      ),
+    );
+  }
+
+  Widget _buildInputSection(BuildContext context, _InputEntry entry) {
+    final colors = VbColors.of(context);
+    final input = entry.input;
+    final credentials = controller.credentialsFor(request.mailbox);
+    StoredCredential? requested;
+    if (input.saved.isNotEmpty) {
+      for (final credential in credentials) {
+        if (credential.name == input.saved) {
+          requested = credential;
+          break;
+        }
+      }
+    }
+    StoredCredential? selected;
+    if (entry.selectedCredential != null) {
+      for (final credential in credentials) {
+        if (credential.name == entry.selectedCredential) {
+          selected = credential;
+          break;
+        }
+      }
+    }
+    final program = request.program;
+    StoredCredential? warningCredential;
+    if (entry.mode == _InputMode.saved &&
+        selected != null &&
+        !selected.hasPair(program, input.name)) {
+      warningCredential = selected;
+    } else if (entry.mode == _InputMode.none &&
+        requested != null &&
+        !requested.hasPair(program, input.name)) {
+      warningCredential = requested;
+    }
+    final others = credentials
+        .where(
+          (credential) =>
+              requested == null || credential.name != requested.name,
+        )
+        .toList(growable: false);
+    final showOptions = requested != null || others.isNotEmpty;
+    final programName = programDisplayName(program);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Wrap(
+          crossAxisAlignment: WrapCrossAlignment.center,
+          spacing: VbSpace.s8,
+          runSpacing: VbSpace.s2,
+          children: [
+            UntrustedText(
+              input.label.isEmpty ? input.name : input.label,
+              style: VbType.label.copyWith(
+                color: colors.text,
+                fontWeight: FontWeight.w500,
+              ),
+            ),
+            if (input.label.isNotEmpty)
+              UntrustedText(
+                input.name,
+                style: VbType.monoSmall.copyWith(color: colors.secondary),
+              ),
+          ],
+        ),
+        const SizedBox(height: VbSpace.s6),
+        if (warningCredential != null) ...[
+          WarningNotice(
+            key: ValueKey('new-pair-warning-${input.name}'),
+            icon: Icons.warning_amber_rounded,
+            title: 'Primera vez con este programa',
+            message: program.isEmpty
+                ? '${escapeUntrusted(warningCredential.name)} nunca se ha usado '
+                      'en una solicitud sin comando. Ese comando recibirá el valor '
+                      'completo.'
+                : '${escapeUntrusted(warningCredential.name)} nunca se ha usado '
+                      'con ${escapeUntrusted(program)}. Ese programa recibirá el '
+                      'valor completo.',
+          ),
+          const SizedBox(height: VbSpace.s10),
+        ],
+        if (showOptions) ...[
+          if (requested != null)
+            _OptionRow(
+              key: ValueKey('opt-saved-${input.name}'),
+              selected:
+                  entry.mode == _InputMode.saved &&
+                  entry.selectedCredential == requested.name,
+              label: requested.hasPair(program, input.name)
+                  ? 'Usar ${requested.name}'
+                  : 'Usar ${requested.name} con $programName',
+              subtitle: requested.hasPair(program, input.name)
+                  ? 'Guardada en este celular'
+                  : (requested.lastUsedProgram != null &&
+                            requested.lastUsedProgram!.isNotEmpty
+                        ? 'Antes: ${escapeUntrusted(requested.lastUsedProgram!)}'
+                        : 'Guardada en este celular'),
+              onTap: () => _selectOption(entry, requested!.name),
+            ),
+          for (final credential in others)
+            _OptionRow(
+              key: ValueKey('opt-cred-${input.name}-${credential.name}'),
+              selected:
+                  entry.mode == _InputMode.saved &&
+                  entry.selectedCredential == credential.name,
+              label: credential.hasPair(program, input.name)
+                  ? 'Usar ${credential.name}'
+                  : 'Usar ${credential.name} con $programName',
+              subtitle: 'Guardada en este celular',
+              onTap: () => _selectOption(entry, credential.name),
+            ),
+          _OptionRow(
+            key: ValueKey('opt-write-${input.name}'),
+            selected: entry.mode == _InputMode.typed,
+            label: requested != null || others.isNotEmpty
+                ? 'Escribir otro valor'
+                : 'Escribir un valor',
+            onTap: () => _selectOption(entry, null),
+          ),
+          const SizedBox(height: VbSpace.s10),
+        ],
+        if (entry.mode == _InputMode.typed) ...[
+          TextField(
+            key: ValueKey('input-field-${input.name}'),
+            controller: entry.controller,
+            obscureText: input.type == inputTypeSecret && !entry.revealed,
+            enableSuggestions: false,
+            autocorrect: false,
+            enableIMEPersonalizedLearning: false,
+            smartDashesType: SmartDashesType.disabled,
+            smartQuotesType: SmartQuotesType.disabled,
+            spellCheckConfiguration: const SpellCheckConfiguration.disabled(),
+            autofillHints: null,
+            keyboardType: TextInputType.text,
+            textInputAction: TextInputAction.done,
+            onChanged: (_) => setState(() {}),
+            onSubmitted: (_) => unawaited(_approve()),
+            decoration: InputDecoration(
+              hintText: input.type == inputTypeSecret
+                  ? 'Escribe o pega el secreto'
+                  : 'Escribe o pega el valor',
+              suffixIconConstraints: const BoxConstraints(
+                minWidth: VbSpace.iconTarget,
+                minHeight: VbSpace.iconTarget,
+              ),
+              suffixIcon: input.type == inputTypeSecret
+                  ? Semantics(
+                      button: true,
+                      label: 'Mantén pulsado para mostrar el valor',
+                      child: Listener(
+                        key: ValueKey('reveal-${input.name}'),
+                        onPointerDown: (_) {
+                          setState(() {
+                            entry.revealed = true;
+                          });
+                        },
+                        onPointerUp: (_) {
+                          setState(() {
+                            entry.revealed = false;
+                          });
+                        },
+                        onPointerCancel: (_) {
+                          setState(() {
+                            entry.revealed = false;
+                          });
+                        },
+                        child: SizedBox(
+                          width: VbSpace.iconTarget,
+                          height: VbSpace.iconTarget,
+                          child: Icon(
+                            entry.revealed
+                                ? Icons.visibility_off
+                                : Icons.visibility,
+                            color: colors.secondary,
+                            size: VbSpace.iconSize,
+                          ),
+                        ),
+                      ),
+                    )
+                  : null,
+            ),
+          ),
+          if (input.saved.isNotEmpty) ...[
+            const SizedBox(height: VbSpace.s4),
+            _SaveToggle(
+              key: ValueKey('save-${input.name}'),
+              value: entry.save,
+              onChanged: (value) {
+                setState(() {
+                  entry.save = value;
+                });
+              },
+            ),
+          ],
+        ],
+      ],
+    );
+  }
+
+  Widget _buildActionBar({
+    required String? hint,
+    required bool canApprove,
+    required bool canDeny,
+  }) {
+    final colors = VbColors.of(context);
+    return Container(
+      decoration: BoxDecoration(
+        color: colors.background,
+        border: Border(top: BorderSide(color: colors.line)),
+      ),
+      padding: const EdgeInsets.fromLTRB(
+        VbSpace.screenPadding,
+        VbSpace.s12,
+        VbSpace.screenPadding,
+        VbSpace.s28,
+      ),
+      child: SafeArea(
+        top: false,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (hint != null)
+              Padding(
+                padding: const EdgeInsets.only(bottom: VbSpace.s10),
+                child: Semantics(
+                  liveRegion: true,
+                  child: Text(
+                    hint,
+                    key: const ValueKey('approval-hint'),
+                    style: VbType.secondary.copyWith(color: colors.secondary),
+                  ),
+                ),
+              )
+            else if (_busy)
+              const SizedBox(height: VbSpace.s10),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                Expanded(
+                  child: OutlinedButton(
+                    key: const ValueKey('deny-button'),
+                    style: OutlinedButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: VbSpace.s8,
+                        vertical: VbSpace.s12,
+                      ),
+                    ),
+                    onPressed: canDeny ? () => unawaited(_deny()) : null,
+                    child: const Text(
+                      'Rechazar',
+                      textAlign: TextAlign.center,
+                      softWrap: true,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: VbSpace.s12),
+                Expanded(
+                  child: FilledButton(
+                    key: const ValueKey('approve-button'),
+                    style: FilledButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: VbSpace.s8,
+                        vertical: VbSpace.s12,
+                      ),
+                    ),
+                    onPressed: canApprove ? () => unawaited(_approve()) : null,
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Icon(
+                          Icons.fingerprint,
+                          size: VbSpace.iconSize,
+                          color: canApprove
+                              ? colors.onPrimary
+                              : colors.secondary,
+                        ),
+                        const SizedBox(width: VbSpace.s6),
+                        Flexible(
+                          child: Text(
+                            'Aprobar',
+                            textAlign: TextAlign.center,
+                            softWrap: true,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
       ),
     );
   }
 }
 
-class CommandArguments extends StatelessWidget {
-  const CommandArguments({super.key, required this.arguments});
+class _OptionRow extends StatelessWidget {
+  const _OptionRow({
+    super.key,
+    required this.selected,
+    required this.label,
+    this.subtitle,
+    required this.onTap,
+  });
 
-  final List<String> arguments;
+  final bool selected;
+  final String label;
+  final String? subtitle;
+  final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
-    if (arguments.isEmpty) {
-      return const Text('(sin argumentos)');
-    }
-    final scheme = Theme.of(context).colorScheme;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        for (var index = 0; index < arguments.length; index++)
-          Padding(
-            padding: const EdgeInsets.only(bottom: 8),
-            child: Semantics(
-              label:
-                  'Argumento ${index + 1}: '
-                  '${escapeUntrusted(arguments[index])}',
-              child: Container(
-                key: ValueKey('command-arg-$index'),
+    final colors = VbColors.of(context);
+    return Padding(
+      padding: const EdgeInsets.only(bottom: VbSpace.s8),
+      child: Semantics(
+        button: true,
+        selected: selected,
+        label: subtitle == null ? label : '$label. $subtitle',
+        child: Material(
+          color: selected ? colors.selection : colors.surface,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(VbSpace.radiusField),
+            side: BorderSide(
+              color: selected ? colors.primary : colors.controlBorder,
+              width: selected ? VbSpace.borderSelected : VbSpace.border,
+            ),
+          ),
+          child: InkWell(
+            borderRadius: BorderRadius.circular(VbSpace.radiusField),
+            onTap: onTap,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(
+                minHeight: VbSpace.optionMinHeight,
+              ),
+              child: Padding(
                 padding: const EdgeInsets.symmetric(
-                  horizontal: 10,
-                  vertical: 8,
-                ),
-                decoration: BoxDecoration(
-                  color: scheme.surfaceContainerHighest,
-                  borderRadius: BorderRadius.circular(8),
-                  border: Border.all(color: scheme.outlineVariant),
+                  horizontal: VbSpace.s14,
+                  vertical: VbSpace.s8,
                 ),
                 child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     ExcludeSemantics(
-                      child: Text(
-                        '${index + 1}',
-                        style: TextStyle(
-                          fontFamily: 'monospace',
-                          fontWeight: FontWeight.w700,
-                          color: scheme.primary,
+                      child: Container(
+                        width: VbSpace.radioOuter,
+                        height: VbSpace.radioOuter,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: selected ? colors.primary : Colors.transparent,
+                          border: Border.all(
+                            color: selected
+                                ? colors.primary
+                                : colors.controlBorder,
+                            width: VbSpace.borderSelected,
+                          ),
                         ),
+                        child: selected
+                            ? Center(
+                                child: Container(
+                                  width: VbSpace.radioInner,
+                                  height: VbSpace.radioInner,
+                                  decoration: BoxDecoration(
+                                    shape: BoxShape.circle,
+                                    color: colors.onPrimary,
+                                  ),
+                                ),
+                              )
+                            : null,
                       ),
                     ),
-                    const SizedBox(width: 10),
+                    const SizedBox(width: VbSpace.s12),
                     Expanded(
-                      child: UntrustedText(
-                        arguments[index].isEmpty ? '(vacío)' : arguments[index],
-                        style: const TextStyle(fontFamily: 'monospace'),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          UntrustedText(
+                            label,
+                            style: VbType.body.copyWith(color: colors.text),
+                          ),
+                          if (subtitle != null)
+                            UntrustedText(
+                              subtitle!,
+                              style: VbType.secondary.copyWith(
+                                color: colors.secondary,
+                              ),
+                            ),
+                        ],
                       ),
                     ),
                   ],
@@ -648,7 +1377,42 @@ class CommandArguments extends StatelessWidget {
               ),
             ),
           ),
-      ],
+        ),
+      ),
+    );
+  }
+}
+
+class _SaveToggle extends StatelessWidget {
+  const _SaveToggle({super.key, required this.value, required this.onChanged});
+
+  final bool value;
+  final ValueChanged<bool> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = VbColors.of(context);
+    return Semantics(
+      toggled: value,
+      label: 'Guardar en este celular',
+      child: InkWell(
+        borderRadius: BorderRadius.circular(VbSpace.radiusField),
+        onTap: () => onChanged(!value),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: VbSpace.iconTarget),
+          child: Row(
+            children: [
+              Expanded(
+                child: Text(
+                  'Guardar en este celular',
+                  style: VbType.body.copyWith(color: colors.text),
+                ),
+              ),
+              Switch(value: value, onChanged: onChanged),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }

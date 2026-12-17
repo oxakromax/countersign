@@ -263,15 +263,101 @@ List<String> _requireStringList(Map<String, dynamic> map, String key) {
   return List<String>.unmodifiable(out);
 }
 
+final RegExp _inputNamePattern = RegExp(r'^[A-Za-z_][A-Za-z0-9_]{0,63}$');
+final RegExp _credentialNamePattern = RegExp(r'^[a-z0-9][a-z0-9._-]{0,63}$');
+
+bool isValidCredentialName(String name) =>
+    _credentialNamePattern.hasMatch(name);
+
+class RequestInput {
+  const RequestInput({
+    required this.name,
+    required this.label,
+    required this.type,
+    required this.saved,
+  });
+
+  final String name;
+  final String label;
+  final String type;
+  final String saved;
+
+  Map<String, dynamic> toJson() => <String, dynamic>{
+    'name': name,
+    'label': label,
+    'type': type,
+    'saved': saved,
+  };
+
+  factory RequestInput.fromMap(Map<String, dynamic> map) {
+    return RequestInput(
+      name: _requireString(map, 'name'),
+      label: _requireString(map, 'label'),
+      type: _requireString(map, 'type'),
+      saved: _requireString(map, 'saved'),
+    );
+  }
+
+  bool isValid() {
+    if (!_inputNamePattern.hasMatch(name)) {
+      return false;
+    }
+    if (type != inputTypeSecret && type != inputTypeText) {
+      return false;
+    }
+    if (label.runes.length > 80) {
+      return false;
+    }
+    if (saved.isNotEmpty && !_credentialNamePattern.hasMatch(saved)) {
+      return false;
+    }
+    return true;
+  }
+}
+
+List<RequestInput>? parseValidInputs(List<RequestInput> inputs) {
+  if (inputs.length > maxInputs) {
+    return null;
+  }
+  final seen = <String>{};
+  for (final input in inputs) {
+    if (!input.isValid() || !seen.add(input.name)) {
+      return null;
+    }
+  }
+  return inputs;
+}
+
+List<RequestInput> _requireInputList(Map<String, dynamic> map, String key) {
+  final value = map[key];
+  if (value is! List) {
+    throw const ProtocolException();
+  }
+  final out = <RequestInput>[];
+  for (final item in value) {
+    if (item is! Map) {
+      throw const ProtocolException();
+    }
+    final itemMap = <String, dynamic>{};
+    for (final entry in item.entries) {
+      if (entry.key is! String) {
+        throw const ProtocolException();
+      }
+      itemMap[entry.key as String] = entry.value;
+    }
+    out.add(RequestInput.fromMap(itemMap));
+  }
+  return out;
+}
+
 /// Contenido firmado de una solicitud (P).
 class RequestPayload {
   const RequestPayload({
     required this.v,
     required this.id,
-    required this.kind,
-    required this.label,
     required this.reason,
     required this.command,
+    required this.inputs,
     required this.cwd,
     required this.host,
     required this.requester,
@@ -282,10 +368,9 @@ class RequestPayload {
 
   final int v;
   final String id;
-  final String kind;
-  final String label;
   final String reason;
   final List<String> command;
+  final List<RequestInput> inputs;
   final String cwd;
   final String host;
   final String requester;
@@ -296,10 +381,9 @@ class RequestPayload {
   Map<String, dynamic> toJson() => <String, dynamic>{
     'v': v,
     'id': id,
-    'kind': kind,
-    'label': label,
     'reason': reason,
     'command': command,
+    'inputs': inputs.map((input) => input.toJson()).toList(),
     'cwd': cwd,
     'host': host,
     'requester': requester,
@@ -312,35 +396,33 @@ class RequestPayload {
     final map = _asStringMap(decodeJsonStrict(bytes));
     final v = _requireInt(map, 'v');
     final id = _requireString(map, 'id');
-    final kind = _requireString(map, 'kind');
-    final label = _requireString(map, 'label');
     final reason = _requireString(map, 'reason');
     final command = _requireStringList(map, 'command');
+    final inputs = _requireInputList(map, 'inputs');
     final cwd = _requireString(map, 'cwd');
     final host = _requireString(map, 'host');
     final requester = _requireString(map, 'requester');
     final createdAt = _requireInt(map, 'createdAt');
     final expiresAt = _requireInt(map, 'expiresAt');
     final ephPub = _requireString(map, 'ephPub');
-    if (kind != kindSecret && kind != kindApproval) {
+    if (parseValidInputs(inputs) == null) {
       throw const ProtocolException();
     }
-    if (kind == kindApproval) {
-      if (ephPub.isNotEmpty || label.isNotEmpty) {
+    if (inputs.isEmpty) {
+      if (ephPub.isNotEmpty) {
         throw const ProtocolException();
       }
     } else {
-      if (b64Decode(ephPub).length != 32) {
+      if (ephPub.isEmpty || b64Decode(ephPub).length != 32) {
         throw const ProtocolException();
       }
     }
     return RequestPayload(
       v: v,
       id: id,
-      kind: kind,
-      label: label,
       reason: reason,
       command: command,
+      inputs: List<RequestInput>.unmodifiable(inputs),
       cwd: cwd,
       host: host,
       requester: requester,
@@ -691,13 +773,23 @@ class WireResponse {
   };
 }
 
+String _goJsonEncodeStrings(List<String> values) {
+  // Go encoding/json escapa HTML y separadores U+2028/U+2029 por defecto.
+  return jsonEncode(values)
+      .replaceAll('<', '\\u003c')
+      .replaceAll('>', '\\u003e')
+      .replaceAll('&', '\\u0026')
+      .replaceAll('\u2028', '\\u2028')
+      .replaceAll('\u2029', '\\u2029');
+}
+
 /// Prepara el cuerpo de una aprobación. La firma ES256 se pide después a la
 /// biometría; aquí nunca se firma.
 Future<PreparedApproval> prepareApproval({
   required String mailbox,
   required DecryptedRequest request,
   required int decidedAt,
-  Uint8List? secret,
+  List<String>? values,
   Uint8List? ephemeralSeed,
   Uint8List? nonce,
 }) async {
@@ -705,15 +797,15 @@ Future<PreparedApproval> prepareApproval({
   final String ephPubField;
   final String nonceField;
   final String ctField;
-  if (payload.kind == kindApproval) {
-    if (secret != null) {
+  if (payload.inputs.isEmpty) {
+    if (values != null && values.isNotEmpty) {
       throw const ProtocolException();
     }
     ephPubField = '';
     nonceField = '';
     ctField = '';
-  } else if (payload.kind == kindSecret) {
-    if (secret == null || secret.length > maxSecretBytes) {
+  } else {
+    if (values == null || values.length != payload.inputs.length) {
       throw const ProtocolException();
     }
     final pcEph = b64Decode(payload.ephPub);
@@ -747,7 +839,12 @@ Future<PreparedApproval> prepareApproval({
         salt: request.requestHash,
         info: lp([utf8Bytes('${protocolPrefix}secret'), pcEph, phoneEphPub]),
       );
-      padded = padSecret(secret);
+      final valuesBytes = utf8Bytes(_goJsonEncodeStrings(values));
+      if (valuesBytes.length > maxValuesBytes) {
+        throw const ProtocolException();
+      }
+      padded = padSecret(valuesBytes);
+      zeroBytes(valuesBytes);
       final nonceBytes = nonce ?? randomBytes(12);
       if (nonceBytes.length != 12) {
         throw const ProtocolException();
@@ -771,8 +868,6 @@ Future<PreparedApproval> prepareApproval({
       zeroBytes(keyMaterial);
       zeroBytes(padded);
     }
-  } else {
-    throw const ProtocolException();
   }
   final bodyBytes = utf8Bytes(
     jsonEncode(<String, dynamic>{
@@ -848,10 +943,10 @@ Future<WireResponse> buildDeny({
 }
 
 class VerifiedResponse {
-  const VerifiedResponse({required this.decision, required this.secret});
+  const VerifiedResponse({required this.decision, required this.values});
 
   final String decision;
-  final Uint8List? secret;
+  final List<String>? values;
 }
 
 Future<bool> _verifyP256DerSignature({
@@ -1006,15 +1101,15 @@ Future<VerifiedResponse> verifyResponse({
   required Keys keys,
   required Uint8List phoneSpki,
   required String mailbox,
-  required String kind,
   required String id,
   required Uint8List requestHash,
   required int expiresAt,
+  required List<RequestInput> inputs,
   required WireResponse response,
   required int nowSeconds,
   Uint8List? pcEphemeralPrivateKey,
 }) async {
-  if ((kind != kindSecret && kind != kindApproval) || nowSeconds >= expiresAt) {
+  if (parseValidInputs(inputs) == null || nowSeconds >= expiresAt) {
     throw const ProtocolException();
   }
   final bodyBytes = b64Decode(response.body);
@@ -1055,11 +1150,11 @@ Future<VerifiedResponse> verifyResponse({
       decision != allowedDecision) {
     throw const ProtocolException();
   }
-  if (decision == decisionDeny || kind == kindApproval) {
+  if (decision == decisionDeny || inputs.isEmpty) {
     if (ephPub.isNotEmpty || nonce.isNotEmpty || ct.isNotEmpty) {
       throw const ProtocolException();
     }
-    return VerifiedResponse(decision: decision, secret: null);
+    return VerifiedResponse(decision: decision, values: null);
   }
   final phoneEph = b64Decode(ephPub);
   final nonceBytes = b64Decode(nonce);
@@ -1096,7 +1191,26 @@ Future<VerifiedResponse> verifyResponse({
       cipherTextAndTag: ctBytes,
       aad: secretAad(mailbox, id),
     );
-    return VerifiedResponse(decision: decision, secret: unpadSecret(plain));
+    final raw = unpadSecret(plain);
+    try {
+      final decoded = decodeJsonStrict(raw);
+      if (decoded is! List || decoded.length != inputs.length) {
+        throw const ProtocolException();
+      }
+      final values = <String>[];
+      for (final item in decoded) {
+        if (item is! String) {
+          throw const ProtocolException();
+        }
+        values.add(item);
+      }
+      return VerifiedResponse(
+        decision: decision,
+        values: List<String>.unmodifiable(values),
+      );
+    } finally {
+      zeroBytes(raw);
+    }
   } catch (error) {
     if (error is ProtocolException) {
       rethrow;

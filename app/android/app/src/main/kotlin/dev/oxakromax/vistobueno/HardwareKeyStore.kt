@@ -8,6 +8,8 @@ import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyInfo
 import android.security.keystore.KeyPermanentlyInvalidatedException
 import android.security.keystore.KeyProperties
+import android.security.keystore.UserNotAuthenticatedException
+import android.util.Base64
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
 import androidx.core.content.ContextCompat
@@ -21,17 +23,26 @@ import java.security.Signature
 import java.security.spec.ECGenParameterSpec
 import java.util.concurrent.Executor
 import java.util.concurrent.atomic.AtomicBoolean
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
 
 class HardwareKeyException(val code: String) : Exception(code)
 
 /**
- * Clave phSig EC P-256 en Android Keystore, con protección hardware (StrongBox
- * o TEE), autenticación biométrica fuerte por uso y firma mediante
- * BiometricPrompt + CryptoObject.
+ * Claves de Android Keystore y biometría:
+ * - phSig EC P-256 (firma de aprobaciones) con protección hardware, StrongBox o
+ *   TEE, autenticación fuerte en cada uso e invalidación al cambiar huellas.
+ * - Clave AES-256-GCM propia para credenciales guardadas, no exportable, con
+ *   autenticación fuerte reciente (10 s) e invalidación al cambiar huellas.
  */
 class HardwareKeyStore(private val activity: FragmentActivity) {
     private val mainHandler = Handler(Looper.getMainLooper())
     private val mainExecutor: Executor = ContextCompat.getMainExecutor(activity)
+
+    @Volatile
+    private var activeSignature: Signature? = null
 
     private fun keyStore(): KeyStore =
         KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
@@ -104,25 +115,31 @@ class HardwareKeyStore(private val activity: FragmentActivity) {
             }
         }
 
+        // Sin phSig válido no hay credenciales usables: se estrena clave de credenciales.
+        deleteCredentialKey()
+        cancelApproval()
+
         val canUseStrongBox = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P &&
             activity.packageManager.hasSystemFeature(PackageManager.FEATURE_STRONGBOX_KEYSTORE)
         if (canUseStrongBox) {
             try {
                 return generateKey(strongBox = true)
             } catch (_: Exception) {
-                deleteKey()
+                deleteKey(ALIAS)
             }
         }
         try {
             return generateKey(strongBox = false)
         } catch (_: Exception) {
-            deleteKey()
+            deleteKey(ALIAS)
             throw HardwareKeyException("noHardware")
         }
     }
 
     fun deletePhoneKey() {
-        deleteKey()
+        cancelApproval()
+        deleteKey(ALIAS)
+        deleteCredentialKey()
     }
 
     fun deviceName(): String {
@@ -136,12 +153,14 @@ class HardwareKeyStore(private val activity: FragmentActivity) {
         }
     }
 
-    fun signApproval(
-        data: ByteArray,
-        summary: String,
-        result: MethodChannel.Result,
-    ) {
+    /**
+     * Paso 1 de la aprobación: initSign → BiometricPrompt con
+     * CryptoObject(Signature). Deja la firma autorizada en memoria hasta que
+     * Dart descifre credenciales, cifre la respuesta y pida completeApproval.
+     */
+    fun beginApproval(summary: String, result: MethodChannel.Result) {
         val once = OnceResult(result)
+        activeSignature = null
         val store = keyStore()
         val privateKey = try {
             store.getKey(ALIAS, null) as? PrivateKey
@@ -182,27 +201,12 @@ class HardwareKeyStore(private val activity: FragmentActivity) {
                     once.finish(failure("error"))
                     return
                 }
-                try {
-                    authorized.update(data)
-                    val signed = authorized.sign()
-                    if (signed == null || signed.isEmpty()) {
-                        once.finish(failure("error"))
-                    } else {
-                        once.finish(
-                            mapOf(
-                                "ok" to true,
-                                "signature" to signed,
-                            ),
-                        )
-                    }
-                } catch (_: KeyPermanentlyInvalidatedException) {
-                    once.finish(failure("changed"))
-                } catch (_: Exception) {
-                    once.finish(failure("error"))
-                }
+                activeSignature = authorized
+                once.finish(mapOf("ok" to true))
             }
 
             override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+                activeSignature = null
                 once.finish(failure(mapError(errorCode)))
             }
 
@@ -225,12 +229,228 @@ class HardwareKeyStore(private val activity: FragmentActivity) {
                 try {
                     prompt.authenticate(info, BiometricPrompt.CryptoObject(signature))
                 } catch (_: Exception) {
+                    activeSignature = null
                     once.finish(failure("error"))
                 }
             }
         } catch (_: Exception) {
+            activeSignature = null
             once.finish(failure("error"))
         }
+    }
+
+    fun completeApproval(data: ByteArray, result: MethodChannel.Result) {
+        val once = OnceResult(result)
+        val signature = activeSignature
+        activeSignature = null
+        if (signature == null) {
+            once.finish(failure("no_auth"))
+            return
+        }
+        try {
+            signature.update(data)
+            val signed = signature.sign()
+            if (signed == null || signed.isEmpty()) {
+                once.finish(failure("error"))
+            } else {
+                once.finish(
+                    mapOf(
+                        "ok" to true,
+                        "signature" to signed,
+                    ),
+                )
+            }
+        } catch (_: KeyPermanentlyInvalidatedException) {
+            once.finish(failure("changed"))
+        } catch (_: Exception) {
+            once.finish(failure("error"))
+        }
+    }
+
+    fun cancelApproval() {
+        activeSignature = null
+    }
+
+    fun encryptCredential(
+        value: ByteArray,
+        aad: ByteArray,
+        prompt: String,
+        result: MethodChannel.Result,
+    ) {
+        val once = OnceResult(result)
+        runWithCredentialAuth(prompt, once, {
+            encryptWithCredentialKey(value, aad)
+        }, { cipherText ->
+            once.success(cipherText)
+        })
+    }
+
+    fun decryptCredential(
+        ciphertext: String,
+        aad: ByteArray,
+        prompt: String,
+        result: MethodChannel.Result,
+    ) {
+        val once = OnceResult(result)
+        runWithCredentialAuth(prompt, once, {
+            decryptWithCredentialKey(ciphertext, aad)
+        }, { clear ->
+            once.success(clear)
+        })
+    }
+
+    fun reencryptCredential(
+        ciphertext: String,
+        oldAad: ByteArray,
+        newAad: ByteArray,
+        prompt: String,
+        result: MethodChannel.Result,
+    ) {
+        val once = OnceResult(result)
+        runWithCredentialAuth(prompt, once, {
+            val clear = decryptWithCredentialKey(ciphertext, oldAad)
+            try {
+                encryptWithCredentialKey(clear, newAad)
+            } finally {
+                clear.fill(0)
+            }
+        }, { newCipherText ->
+            once.success(newCipherText)
+        })
+    }
+
+    private fun <T> runWithCredentialAuth(
+        prompt: String,
+        once: OnceResult,
+        operation: () -> T,
+        onSuccess: (T) -> Unit,
+    ) {
+        try {
+            onSuccess(operation())
+            return
+        } catch (_: UserNotAuthenticatedException) {
+            // La clave de credenciales no tiene una huella reciente: segunda huella.
+        } catch (_: KeyPermanentlyInvalidatedException) {
+            once.error("changed")
+            return
+        } catch (_: Exception) {
+            once.error("error")
+            return
+        }
+        promptCredentialAuth(prompt, once) {
+            try {
+                onSuccess(operation())
+            } catch (_: KeyPermanentlyInvalidatedException) {
+                once.error("changed")
+            } catch (_: UserNotAuthenticatedException) {
+                once.error("unavailable")
+            } catch (_: Exception) {
+                once.error("error")
+            }
+        }
+    }
+
+    private fun promptCredentialAuth(
+        prompt: String,
+        once: OnceResult,
+        onAuthenticated: () -> Unit,
+    ) {
+        val callback = object : BiometricPrompt.AuthenticationCallback() {
+            override fun onAuthenticationSucceeded(
+                authResult: BiometricPrompt.AuthenticationResult,
+            ) {
+                onAuthenticated()
+            }
+
+            override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+                once.error(mapError(errorCode))
+            }
+
+            override fun onAuthenticationFailed() {
+                // El diálogo sigue abierto.
+            }
+        }
+        val biometricPrompt = BiometricPrompt(activity, mainExecutor, callback)
+        val info = BiometricPrompt.PromptInfo.Builder()
+            .setTitle(prompt.ifBlank { "Credencial guardada" })
+            .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG)
+            .setNegativeButtonText("Cancelar")
+            .build()
+        mainHandler.post {
+            try {
+                biometricPrompt.authenticate(info)
+            } catch (_: Exception) {
+                once.error("error")
+            }
+        }
+    }
+
+    private fun encryptWithCredentialKey(value: ByteArray, aad: ByteArray): String {
+        val cipher = Cipher.getInstance(AES_TRANSFORMATION)
+        cipher.init(Cipher.ENCRYPT_MODE, credentialKey())
+        cipher.updateAAD(aad)
+        val iv = cipher.iv
+        val cipherText = cipher.doFinal(value)
+        return Base64.encodeToString(iv, Base64.NO_WRAP) +
+            "." +
+            Base64.encodeToString(cipherText, Base64.NO_WRAP)
+    }
+
+    private fun decryptWithCredentialKey(ciphertext: String, aad: ByteArray): ByteArray {
+        val parts = ciphertext.split(".")
+        if (parts.size != 2) {
+            throw IllegalArgumentException("bad cipher")
+        }
+        val iv = Base64.decode(parts[0], Base64.NO_WRAP)
+        val encrypted = Base64.decode(parts[1], Base64.NO_WRAP)
+        if (iv.size != 12 || encrypted.isEmpty()) {
+            throw IllegalArgumentException("bad cipher")
+        }
+        val cipher = Cipher.getInstance(AES_TRANSFORMATION)
+        cipher.init(
+            Cipher.DECRYPT_MODE,
+            credentialKey(),
+            GCMParameterSpec(128, iv),
+        )
+        cipher.updateAAD(aad)
+        return cipher.doFinal(encrypted)
+    }
+
+    private fun credentialKey(): SecretKey {
+        val store = keyStore()
+        val existing = store.getKey(CREDENTIAL_ALIAS, null)
+        if (existing is SecretKey) {
+            return existing
+        }
+        val generator = KeyGenerator.getInstance(
+            KeyProperties.KEY_ALGORITHM_AES,
+            ANDROID_KEYSTORE,
+        )
+        val builder = KeyGenParameterSpec.Builder(
+            CREDENTIAL_ALIAS,
+            KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT,
+        )
+            .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+            .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+            .setKeySize(256)
+            .setUserAuthenticationRequired(true)
+            .setInvalidatedByBiometricEnrollment(true)
+            .setRandomizedEncryptionRequired(true)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            builder.setUserAuthenticationParameters(
+                10,
+                KeyProperties.AUTH_BIOMETRIC_STRONG,
+            )
+        } else {
+            @Suppress("DEPRECATION")
+            builder.setUserAuthenticationValidityDurationSeconds(10)
+        }
+        generator.init(builder.build())
+        return generator.generateKey()
+    }
+
+    private fun deleteCredentialKey() {
+        deleteKey(CREDENTIAL_ALIAS)
     }
 
     private fun generateKey(strongBox: Boolean): Map<String, Any> {
@@ -267,7 +487,7 @@ class HardwareKeyStore(private val activity: FragmentActivity) {
             KeyProperties.SECURITY_LEVEL_SOFTWARE
         }
         if (!isHardwareLevel(level)) {
-            deleteKey()
+            deleteKey(ALIAS)
             throw HardwareKeyException("noHardware")
         }
         return mapOf(
@@ -276,11 +496,11 @@ class HardwareKeyStore(private val activity: FragmentActivity) {
         )
     }
 
-    private fun deleteKey() {
+    private fun deleteKey(alias: String) {
         try {
             val store = keyStore()
-            if (store.containsAlias(ALIAS)) {
-                store.deleteEntry(ALIAS)
+            if (store.containsAlias(alias)) {
+                store.deleteEntry(alias)
             }
         } catch (_: Exception) {
             // Nada que borrar.
@@ -356,11 +576,23 @@ class HardwareKeyStore(private val activity: FragmentActivity) {
                 }
             }
         }
+
+        fun success(value: Any?) = finish(value)
+
+        fun error(code: String) {
+            if (replied.compareAndSet(false, true)) {
+                Handler(Looper.getMainLooper()).post {
+                    delegate.error(code, null, null)
+                }
+            }
+        }
     }
 
     companion object {
         private const val ANDROID_KEYSTORE = "AndroidKeyStore"
         private const val ALIAS = "vistobueno_phSig_v1"
+        private const val CREDENTIAL_ALIAS = "vistobueno_credentials_v1"
         private const val SIGNATURE_ALGORITHM = "SHA256withECDSA"
+        private const val AES_TRANSFORMATION = "AES/GCM/NoPadding"
     }
 }

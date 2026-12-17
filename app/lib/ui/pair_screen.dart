@@ -6,6 +6,7 @@ import 'package:mobile_scanner/mobile_scanner.dart';
 import '../protocol/protocol.dart';
 import '../state/app_controller.dart';
 import 'common.dart';
+import 'theme.dart';
 
 typedef QrScannerBuilder = Widget Function(
   BuildContext context,
@@ -31,8 +32,11 @@ class PairScreen extends StatefulWidget {
 class _PairScreenState extends State<PairScreen> {
   bool _busy = false;
   String? _errorMessage;
+  String? _infoMessage;
   PairingResult? _result;
   bool _scanning = true;
+
+  AppController get controller => widget.controller;
 
   Future<void> _onDetected(String raw) async {
     if (_busy || _result != null || !_scanning) {
@@ -42,13 +46,14 @@ class _PairScreenState extends State<PairScreen> {
       _busy = true;
       _scanning = false;
       _errorMessage = null;
+      _infoMessage = null;
     });
     try {
       final invite = await parsePairingQr(
         raw,
-        allowLocalHttp: widget.controller.debugAllowsLocalHttp,
+        allowLocalHttp: controller.debugAllowsLocalHttp,
       );
-      final result = await widget.controller.pairWithInvite(invite);
+      final result = await controller.pairWithInvite(invite);
       if (!mounted) {
         return;
       }
@@ -99,9 +104,38 @@ class _PairScreenState extends State<PairScreen> {
   void _retry() {
     setState(() {
       _errorMessage = null;
+      _infoMessage = null;
       _scanning = true;
       _busy = false;
     });
+  }
+
+  Future<void> _noMatch() async {
+    final result = _result;
+    if (result == null || _busy) {
+      return;
+    }
+    setState(() {
+      _busy = true;
+    });
+    await controller.unpair(result.pairing);
+    if (!mounted) {
+      return;
+    }
+    setState(() {
+      _busy = false;
+      _result = null;
+      _scanning = true;
+      _errorMessage = null;
+      _infoMessage = 'Se borró el emparejamiento de este teléfono.';
+    });
+    if (Navigator.of(context).canPop()) {
+      Navigator.of(context).maybePop();
+    }
+  }
+
+  void _confirmed() {
+    Navigator.of(context).maybePop();
   }
 
   Widget _buildScanner(BuildContext context) {
@@ -120,154 +154,200 @@ class _PairScreenState extends State<PairScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final colors = VbColors.of(context);
     final result = _result;
     return Scaffold(
-      appBar: AppBar(title: const Text('Emparejar PC')),
-      body: SingleChildScrollView(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            if (widget.requiresRepairMessage != null) ...[
-              MessageCard(
-                icon: Icons.warning_amber_rounded,
-                title: 'Vuelve a emparejar',
-                message: widget.requiresRepairMessage!,
-                tone: Theme.of(context).colorScheme.error,
-              ),
-              const SizedBox(height: 12),
-            ],
-            if (result != null)
-              _PairingSuccess(result: result)
-            else ...[
-              Text(
-                'Apunta la cámara al código QR que muestra tu PC.',
-                style: Theme.of(context).textTheme.bodyLarge,
-              ),
-              const SizedBox(height: 12),
-              if (_errorMessage != null) ...[
-                MessageCard(
-                  icon: Icons.error_outline,
-                  title: 'No se pudo emparejar',
-                  message: _errorMessage!,
-                  tone: Theme.of(context).colorScheme.error,
-                  liveRegion: true,
-                ),
-                const SizedBox(height: 12),
-              ],
-              if (_busy)
-                Semantics(
-                  label: 'Emparejando con el PC',
-                  child: const Padding(
-                    padding: EdgeInsets.symmetric(vertical: 24),
-                    child: Column(
-                      children: [
-                        CircularProgressIndicator(),
-                        SizedBox(height: 12),
-                        Text('Emparejando con el PC…'),
-                      ],
-                    ),
-                  ),
-                )
-              else if (_scanning) ...[
-                Container(
-                  clipBehavior: Clip.antiAlias,
-                  decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(16),
-                    border: Border.all(
-                      color: Theme.of(context).colorScheme.outline,
-                    ),
-                  ),
-                  child: AspectRatio(
-                    aspectRatio: 1,
-                    child: Semantics(
-                      label: 'Cámara para escanear el código QR del PC',
-                      child: _buildScanner(context),
-                    ),
-                  ),
-                ),
-              ] else
-                FilledButton.icon(
-                  onPressed: _retry,
-                  icon: const Icon(Icons.qr_code_scanner),
-                  label: const Text('Intentar de nuevo'),
-                ),
-            ],
-          ],
+      appBar: AppBar(
+        leading: VbIconButton(
+          icon: Icons.arrow_back,
+          label: 'Volver',
+          onPressed: () => Navigator.of(context).maybePop(),
         ),
+        automaticallyImplyLeading: false,
+        title: const Text('Emparejar'),
       ),
+      body: result != null
+          ? _buildSuccess(context, result)
+          : SingleChildScrollView(
+              padding: const EdgeInsets.all(VbSpace.screenPadding),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (widget.requiresRepairMessage != null) ...[
+                    WarningNotice(
+                      icon: Icons.warning_amber_rounded,
+                      title: 'Vuelve a emparejar',
+                      message: widget.requiresRepairMessage!,
+                    ),
+                    const SizedBox(height: VbSpace.s12),
+                  ],
+                  if (_infoMessage != null) ...[
+                    VbCard(
+                      child: Text(
+                        _infoMessage!,
+                        style: VbType.body.copyWith(color: colors.text),
+                      ),
+                    ),
+                    const SizedBox(height: VbSpace.s12),
+                  ],
+                  if (_errorMessage != null) ...[
+                    WarningNotice(
+                      key: const ValueKey('pair-error'),
+                      icon: Icons.error_outline,
+                      title: 'No se pudo emparejar',
+                      message: _errorMessage!,
+                      liveRegion: true,
+                    ),
+                    const SizedBox(height: VbSpace.s12),
+                  ],
+                  Text(
+                    'Apunta la cámara al código QR que muestra tu PC.',
+                    style: VbType.body.copyWith(color: colors.text),
+                  ),
+                  const SizedBox(height: VbSpace.s12),
+                  if (_busy)
+                    Semantics(
+                      label: 'Emparejando con el PC',
+                      child: const Padding(
+                        padding: EdgeInsets.symmetric(vertical: VbSpace.s24),
+                        child: Column(
+                          children: [
+                            CircularProgressIndicator(),
+                            SizedBox(height: VbSpace.s12),
+                            Text('Emparejando con el PC…'),
+                          ],
+                        ),
+                      ),
+                    )
+                  else if (_scanning)
+                    Container(
+                      clipBehavior: Clip.antiAlias,
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(VbSpace.radiusCard),
+                        border: Border.all(color: colors.line),
+                      ),
+                      child: AspectRatio(
+                        aspectRatio: 1,
+                        child: Semantics(
+                          label: 'Cámara para escanear el código QR del PC',
+                          child: _buildScanner(context),
+                        ),
+                      ),
+                    )
+                  else
+                    OutlinedButton.icon(
+                      onPressed: _retry,
+                      icon: const Icon(Icons.qr_code_scanner),
+                      label: const Text('Intentar de nuevo'),
+                    ),
+                ],
+              ),
+            ),
     );
   }
-}
 
-class _PairingSuccess extends StatelessWidget {
-  const _PairingSuccess({required this.result});
-
-  final PairingResult result;
-
-  @override
-  Widget build(BuildContext context) {
-    final digits = result.sas.split('').join(' ');
+  Widget _buildSuccess(BuildContext context, PairingResult result) {
+    final colors = VbColors.of(context);
+    final spacedDigits = result.sas.split('').join(' ');
+    final spacedCode = result.sas.length == 6
+        ? '${result.sas.substring(0, 3)} ${result.sas.substring(3)}'
+        : result.sas;
+    final pcName = escapeUntrusted(result.pcName);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        MessageCard(
-          icon: Icons.check_circle_outline,
-          title: 'PC emparejado',
-          message:
-              'Comprueba que el código coincide con el que muestra tu PC '
-              'y confirma el emparejamiento en el PC.',
-          tone: Theme.of(context).colorScheme.primary,
-        ),
-        const SizedBox(height: 12),
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(20),
+        Expanded(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.symmetric(
+              horizontal: VbSpace.s28,
+              vertical: VbSpace.s16,
+            ),
             child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Text(
-                  'Computadora',
-                  style: Theme.of(context).textTheme.labelLarge,
-                ),
-                const SizedBox(height: 4),
-                UntrustedText(
-                  result.pcName,
-                  style: Theme.of(context).textTheme.titleLarge,
-                ),
-                const SizedBox(height: 20),
-                Text(
-                  'Código de comparación',
-                  style: Theme.of(context).textTheme.labelLarge,
-                ),
-                const SizedBox(height: 8),
+                const SizedBox(height: VbSpace.s24),
                 Semantics(
-                  label:
-                      'Código de comparación: '
-                      '${result.sas.split('').join(' ')}',
+                  header: true,
+                  child: Text(
+                    'Compara este código con el de tu PC',
+                    style: VbType.reason.copyWith(color: colors.text),
+                  ),
+                ),
+                const SizedBox(height: VbSpace.s16),
+                Semantics(
+                  label: 'Código de comparación: $spacedDigits',
                   child: ExcludeSemantics(
                     child: Text(
-                      digits,
+                      spacedCode,
                       key: const ValueKey('pairing-sas'),
-                      style: Theme.of(context).textTheme.displaySmall?.copyWith(
-                        fontWeight: FontWeight.w700,
-                        letterSpacing: 2,
-                      ),
+                      style: VbType.sas.copyWith(color: colors.text),
                       textDirection: TextDirection.ltr,
+                    ),
+                  ),
+                ),
+                const SizedBox(height: VbSpace.s20),
+                Text(
+                  'Si es idéntico, confírmalo en $pcName. Si cambia un solo '
+                  'número, elige «No coincide»: alguien puede estar en medio.',
+                  style: VbType.body.copyWith(color: colors.secondary),
+                ),
+              ],
+            ),
+          ),
+        ),
+        Container(
+          decoration: BoxDecoration(
+            color: colors.background,
+            border: Border(top: BorderSide(color: colors.line)),
+          ),
+          padding: const EdgeInsets.fromLTRB(
+            VbSpace.screenPadding,
+            VbSpace.s12,
+            VbSpace.screenPadding,
+            VbSpace.s28,
+          ),
+          child: SafeArea(
+            top: false,
+            child: Row(
+              children: [
+                Expanded(
+                  child: OutlinedButton(
+                    key: const ValueKey('pair-no-match-button'),
+                    style: OutlinedButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: VbSpace.s8,
+                        vertical: VbSpace.s12,
+                      ),
+                    ),
+                    onPressed: _busy ? null : () => unawaited(_noMatch()),
+                    child: const Text(
+                      'No coincide',
+                      textAlign: TextAlign.center,
+                      softWrap: true,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: VbSpace.s12),
+                Expanded(
+                  child: FilledButton(
+                    key: const ValueKey('pair-confirmed-button'),
+                    style: FilledButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: VbSpace.s8,
+                        vertical: VbSpace.s12,
+                      ),
+                    ),
+                    onPressed: _busy ? null : _confirmed,
+                    child: const Text(
+                      'Ya confirmé en el PC',
+                      textAlign: TextAlign.center,
+                      softWrap: true,
                     ),
                   ),
                 ),
               ],
             ),
           ),
-        ),
-        const SizedBox(height: 16),
-        FilledButton(
-          key: const ValueKey('pairing-done-button'),
-          onPressed: () {
-            Navigator.of(context).pop(result);
-          },
-          child: const Text('Listo'),
         ),
       ],
     );
@@ -325,7 +405,7 @@ class _CameraQrScannerState extends State<_CameraQrScanner> {
           color: Colors.black,
           child: Center(
             child: Padding(
-              padding: EdgeInsets.all(16),
+              padding: EdgeInsets.all(VbSpace.s16),
               child: Text(
                 'No se pudo abrir la cámara. Revisa el permiso de cámara.',
                 textAlign: TextAlign.center,

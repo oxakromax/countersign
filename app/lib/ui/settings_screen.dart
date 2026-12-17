@@ -4,6 +4,8 @@ import '../state/app_controller.dart';
 import '../state/stored_state.dart';
 import 'common.dart';
 import 'pair_screen.dart';
+import 'state_views.dart';
+import 'theme.dart';
 
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({super.key, required this.controller});
@@ -20,13 +22,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   Future<void> _openPairing() async {
     await Navigator.of(context).push<void>(
       MaterialPageRoute<void>(
-        builder: (_) => PairScreen(
-          controller: controller,
-          requiresRepairMessage: controller.requiresRepair
-              ? 'La huella de este teléfono cambió. Por seguridad se borraron los '
-                    'emparejamientos; vuelve a emparejar tu PC.'
-              : null,
-        ),
+        builder: (_) => PairScreen(controller: controller),
       ),
     );
   }
@@ -39,8 +35,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
           scrollable: true,
           title: const Text('¿Desemparejar este PC?'),
           content: const Text(
-            'Se borrarán los datos de emparejamiento en este teléfono y tendrás '
-            'que volver a escanear el QR para usar este PC.',
+            'Se borrarán los datos de emparejamiento y las credenciales '
+            'guardadas de este PC en este teléfono. Tendrás que volver a '
+            'escanear el QR para usar este PC.',
           ),
           actions: [
             TextButton(
@@ -77,83 +74,112 @@ class _SettingsScreenState extends State<SettingsScreen> {
     return ListenableBuilder(
       listenable: controller,
       builder: (context, _) {
+        final colors = VbColors.of(context);
         return Scaffold(
-          appBar: AppBar(title: const Text('Ajustes')),
-          body: ListView(
-            padding: const EdgeInsets.all(16),
-            children: [
-              const MessageCard(
-                icon: Icons.shield_outlined,
-                title: 'Seguridad',
-                message:
-                    'Las aprobaciones usan tu huella y una clave guardada '
-                    'en el hardware del teléfono. Los secretos no se guardan '
-                    'en el teléfono.',
-              ),
-              const SectionTitle('PC emparejados'),
-              if (controller.pairings.isEmpty)
-                MessageCard(
-                  icon: Icons.computer,
-                  title: 'No hay PCs emparejados',
-                  message: 'Empareja un PC escaneando su código QR.',
-                  action: FilledButton.icon(
-                    onPressed: _openPairing,
-                    icon: const Icon(Icons.qr_code_scanner),
-                    label: const Text('Emparejar PC'),
-                  ),
-                )
-              else
-                for (final pairing in controller.pairings)
-                  Card(
-                    key: ValueKey('pairing-${pairing.mailbox}'),
-                    child: Padding(
-                      padding: const EdgeInsets.all(16),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Row(
-                            children: [
-                              const Icon(Icons.computer),
-                              const SizedBox(width: 12),
-                              Expanded(
-                                child: UntrustedText(
-                                  pairing.pcName,
-                                  style: Theme.of(context)
-                                      .textTheme
-                                      .titleMedium,
-                                ),
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 4),
-                          UntrustedText(
-                            Uri.tryParse(pairing.workerUrl)?.host ?? '',
-                            style: Theme.of(context).textTheme.bodySmall,
-                          ),
-                          const SizedBox(height: 12),
-                          OutlinedButton.icon(
-                            key: ValueKey('unpair-${pairing.mailbox}'),
-                            onPressed: () => _confirmUnpair(pairing),
-                            icon: const Icon(Icons.link_off),
-                            label: const Text('Desemparejar'),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-              if (controller.pairings.isNotEmpty) ...[
-                const SizedBox(height: 12),
-                Align(
-                  alignment: Alignment.centerLeft,
-                  child: FilledButton.tonalIcon(
-                    onPressed: _openPairing,
-                    icon: const Icon(Icons.add),
-                    label: const Text('Emparejar otro PC'),
-                  ),
-                ),
-              ],
-            ],
+          appBar: AppBar(
+            title: Text(
+              controller.requiresRepair ? 'Vuelve a emparejar' : 'PC',
+            ),
           ),
+          body: controller.requiresRepair
+              ? RepairView(controller: controller)
+              : ListView(
+                  padding: const EdgeInsets.all(VbSpace.screenPadding),
+                  children: [
+                    Text(
+                      'Los datos de cada emparejamiento y sus credenciales '
+                      'viven solo en este celular.',
+                      style: VbType.secondary.copyWith(color: colors.secondary),
+                    ),
+                    const SizedBox(height: VbSpace.s16),
+                    if (controller.pairings.isEmpty)
+                      VbCard(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              children: [
+                                Icon(Icons.computer, color: colors.text),
+                                const SizedBox(width: VbSpace.s12),
+                                Expanded(
+                                  child: Text(
+                                    'No hay PCs emparejados',
+                                    style: VbType.title.copyWith(
+                                      color: colors.text,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: VbSpace.s8),
+                            Text(
+                              'Empareja un PC escaneando su código QR.',
+                              style: VbType.body.copyWith(
+                                color: colors.secondary,
+                              ),
+                            ),
+                            const SizedBox(height: VbSpace.s16),
+                            FilledButton.icon(
+                              onPressed: _openPairing,
+                              icon: const Icon(Icons.qr_code_scanner),
+                              label: const Text('Emparejar PC'),
+                            ),
+                          ],
+                        ),
+                      )
+                    else ...[
+                      for (final pairing in controller.pairings)
+                        Padding(
+                          key: ValueKey('pairing-${pairing.mailbox}'),
+                          padding: const EdgeInsets.only(bottom: VbSpace.s12),
+                          child: VbCard(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Row(
+                                  children: [
+                                    Icon(Icons.computer, color: colors.text),
+                                    const SizedBox(width: VbSpace.s12),
+                                    Expanded(
+                                      child: UntrustedText(
+                                        pairing.pcName,
+                                        style: VbType.title.copyWith(
+                                          color: colors.text,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                                const SizedBox(height: VbSpace.s4),
+                                UntrustedText(
+                                  Uri.tryParse(pairing.workerUrl)?.host ?? '',
+                                  style: VbType.secondary.copyWith(
+                                    color: colors.secondary,
+                                  ),
+                                ),
+                                const SizedBox(height: VbSpace.s12),
+                                OutlinedButton.icon(
+                                  key: ValueKey('unpair-${pairing.mailbox}'),
+                                  onPressed: () => _confirmUnpair(pairing),
+                                  icon: const Icon(Icons.link_off),
+                                  label: const Text('Desemparejar'),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      const SizedBox(height: VbSpace.s8),
+                      Align(
+                        alignment: Alignment.centerLeft,
+                        child: FilledButton.tonalIcon(
+                          onPressed: _openPairing,
+                          icon: const Icon(Icons.add),
+                          label: const Text('Emparejar otro PC'),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
         );
       },
     );

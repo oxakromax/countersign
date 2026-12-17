@@ -1,11 +1,13 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
 
 import 'services/push_service.dart';
 import 'state/app_controller.dart';
-import 'ui/home_screen.dart';
 import 'ui/request_screen.dart';
+import 'ui/shell.dart';
+import 'ui/theme.dart';
 
 class VistobuenoApp extends StatefulWidget {
   const VistobuenoApp({super.key, required this.controller});
@@ -63,26 +65,17 @@ class _VistobuenoAppState extends State<VistobuenoApp> {
 
   @override
   Widget build(BuildContext context) {
-    const seed = Color(0xFF0B6E4F);
-    final lightTheme = ThemeData(
-      useMaterial3: true,
-      colorScheme: ColorScheme.fromSeed(seedColor: seed),
-    );
-    final darkTheme = ThemeData(
-      useMaterial3: true,
-      colorScheme: ColorScheme.fromSeed(
-        seedColor: seed,
-        brightness: Brightness.dark,
-      ),
-    );
     return MaterialApp(
       title: 'vistobueno',
       debugShowCheckedModeBanner: false,
       navigatorKey: _navigatorKey,
       scaffoldMessengerKey: _messengerKey,
-      theme: lightTheme,
-      darkTheme: darkTheme,
+      theme: buildVbTheme(Brightness.light),
+      darkTheme: buildVbTheme(Brightness.dark),
       themeMode: ThemeMode.system,
+      locale: const Locale('es', 'CL'),
+      supportedLocales: const [Locale('es', 'CL'), Locale('es')],
+      localizationsDelegates: GlobalMaterialLocalizations.delegates,
       home: ListenableBuilder(
         listenable: controller,
         builder: (context, _) {
@@ -96,7 +89,7 @@ class _VistobuenoAppState extends State<VistobuenoApp> {
               ),
             );
           }
-          return HomeScreen(controller: controller);
+          return MainShell(controller: controller);
         },
       ),
     );

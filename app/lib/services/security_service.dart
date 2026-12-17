@@ -38,17 +38,43 @@ class SignOutcome {
   bool get succeeded => signature != null;
 }
 
+class AuthOutcome {
+  const AuthOutcome.success() : errorCode = null;
+  const AuthOutcome.failure(String this.errorCode);
+
+  final String? errorCode;
+
+  bool get succeeded => errorCode == null;
+}
+
 /// Interfaz del canal Kotlin de seguridad. En pruebas se sustituye por una
 /// implementación falsa; la app real nunca aprueba sin pasar por aquí.
 abstract class SecurityService {
   Future<SecurityStatus> status();
   Future<PhoneKey> ensurePhoneKey();
   Future<void> deletePhoneKey();
-  Future<SignOutcome> signApproval({
-    required Uint8List data,
-    required String summary,
-  });
   Future<String> deviceName();
+
+  Future<AuthOutcome> authorizeApproval({required String summary});
+  Future<SignOutcome> completeApproval({required Uint8List data});
+  Future<void> cancelApproval();
+
+  Future<String> encryptCredential({
+    required Uint8List value,
+    required Uint8List aad,
+    required String prompt,
+  });
+  Future<Uint8List> decryptCredential({
+    required String ciphertext,
+    required Uint8List aad,
+    required String prompt,
+  });
+  Future<String> reencryptCredential({
+    required String ciphertext,
+    required Uint8List oldAad,
+    required Uint8List newAad,
+    required String prompt,
+  });
 
   Future<String?> readSecure(String key);
   Future<void> writeSecure(String key, String value);
@@ -121,14 +147,27 @@ class MethodChannelSecurityService implements SecurityService {
   }
 
   @override
-  Future<SignOutcome> signApproval({
-    required Uint8List data,
-    required String summary,
-  }) async {
+  Future<AuthOutcome> authorizeApproval({required String summary}) async {
     try {
-      final raw = await _channel.invokeMethod<Object?>('signApproval', {
-        'data': data,
+      final raw = await _channel.invokeMethod<Object?>('beginApproval', {
         'summary': summary,
+      });
+      final map = _asMap(raw);
+      if (map['ok'] == true) {
+        return const AuthOutcome.success();
+      }
+      final code = map['code'];
+      return AuthOutcome.failure(code is String ? code : 'error');
+    } on PlatformException catch (error) {
+      return AuthOutcome.failure(error.code);
+    }
+  }
+
+  @override
+  Future<SignOutcome> completeApproval({required Uint8List data}) async {
+    try {
+      final raw = await _channel.invokeMethod<Object?>('completeApproval', {
+        'data': data,
       });
       final map = _asMap(raw);
       if (map['ok'] == true) {
@@ -146,8 +185,85 @@ class MethodChannelSecurityService implements SecurityService {
       }
       final code = map['code'];
       return SignOutcome.failure(code is String ? code : 'error');
+    } on PlatformException catch (error) {
+      return SignOutcome.failure(error.code);
+    }
+  }
+
+  @override
+  Future<void> cancelApproval() async {
+    try {
+      await _channel.invokeMethod<void>('cancelApproval');
     } on PlatformException {
-      return const SignOutcome.failure('error');
+      // La firma pendiente ya no existe.
+    }
+  }
+
+  @override
+  Future<String> encryptCredential({
+    required Uint8List value,
+    required Uint8List aad,
+    required String prompt,
+  }) async {
+    try {
+      final raw = await _channel.invokeMethod<Object?>('encryptCredential', {
+        'value': value,
+        'aad': aad,
+        'prompt': prompt,
+      });
+      if (raw is! String || raw.isEmpty) {
+        throw const SecurityException('badResponse');
+      }
+      return raw;
+    } on PlatformException catch (error) {
+      throw SecurityException(error.code);
+    }
+  }
+
+  @override
+  Future<Uint8List> decryptCredential({
+    required String ciphertext,
+    required Uint8List aad,
+    required String prompt,
+  }) async {
+    try {
+      final raw = await _channel.invokeMethod<Object?>('decryptCredential', {
+        'ciphertext': ciphertext,
+        'aad': aad,
+        'prompt': prompt,
+      });
+      if (raw is Uint8List) {
+        return raw;
+      }
+      if (raw is List) {
+        return Uint8List.fromList(raw.cast<int>());
+      }
+      throw const SecurityException('badResponse');
+    } on PlatformException catch (error) {
+      throw SecurityException(error.code);
+    }
+  }
+
+  @override
+  Future<String> reencryptCredential({
+    required String ciphertext,
+    required Uint8List oldAad,
+    required Uint8List newAad,
+    required String prompt,
+  }) async {
+    try {
+      final raw = await _channel.invokeMethod<Object?>('reencryptCredential', {
+        'ciphertext': ciphertext,
+        'oldAad': oldAad,
+        'newAad': newAad,
+        'prompt': prompt,
+      });
+      if (raw is! String || raw.isEmpty) {
+        throw const SecurityException('badResponse');
+      }
+      return raw;
+    } on PlatformException catch (error) {
+      throw SecurityException(error.code);
     }
   }
 

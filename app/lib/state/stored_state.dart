@@ -3,6 +3,124 @@ import 'dart:typed_data';
 
 import '../protocol/protocol.dart';
 
+class CredentialPair {
+  const CredentialPair({required this.program, required this.field});
+
+  final String program;
+  final String field;
+
+  Map<String, dynamic> toJson() => <String, dynamic>{
+    'program': program,
+    'field': field,
+  };
+
+  static CredentialPair fromJson(Map<String, dynamic> map) {
+    final program = map['program'];
+    final field = map['field'];
+    if (program is! String || field is! String) {
+      throw const ProtocolException();
+    }
+    return CredentialPair(program: program, field: field);
+  }
+}
+
+class StoredCredential {
+  const StoredCredential({
+    required this.name,
+    required this.cipher,
+    required this.savedAt,
+    this.lastUsedAt,
+    this.lastUsedProgram,
+    this.pairs = const <CredentialPair>[],
+  });
+
+  final String name;
+  final String cipher;
+  final int savedAt;
+  final int? lastUsedAt;
+  final String? lastUsedProgram;
+  final List<CredentialPair> pairs;
+
+  bool hasPair(String program, String field) {
+    return pairs.any((pair) => pair.program == program && pair.field == field);
+  }
+
+  StoredCredential copyWith({
+    String? name,
+    String? cipher,
+    int? savedAt,
+    int? lastUsedAt,
+    bool clearLastUsed = false,
+    String? lastUsedProgram,
+    List<CredentialPair>? pairs,
+  }) {
+    return StoredCredential(
+      name: name ?? this.name,
+      cipher: cipher ?? this.cipher,
+      savedAt: savedAt ?? this.savedAt,
+      lastUsedAt: clearLastUsed ? null : (lastUsedAt ?? this.lastUsedAt),
+      lastUsedProgram: clearLastUsed
+          ? null
+          : (lastUsedProgram ?? this.lastUsedProgram),
+      pairs: pairs ?? this.pairs,
+    );
+  }
+
+  Map<String, dynamic> toJson() => <String, dynamic>{
+    'name': name,
+    'cipher': cipher,
+    'savedAt': savedAt,
+    'lastUsedAt': lastUsedAt,
+    'lastUsedProgram': lastUsedProgram,
+    'pairs': pairs.map((pair) => pair.toJson()).toList(),
+  };
+
+  static StoredCredential fromJson(Map<String, dynamic> map) {
+    final name = map['name'];
+    final cipher = map['cipher'];
+    final savedAt = map['savedAt'];
+    final lastUsedAt = map['lastUsedAt'];
+    final lastUsedProgram = map['lastUsedProgram'];
+    final rawPairs = map['pairs'];
+    if (name is! String ||
+        !isValidCredentialName(name) ||
+        cipher is! String ||
+        cipher.isEmpty ||
+        savedAt is! int ||
+        (lastUsedAt != null && lastUsedAt is! int) ||
+        (lastUsedProgram != null && lastUsedProgram is! String) ||
+        rawPairs is! List) {
+      throw const ProtocolException();
+    }
+    final pairs = <CredentialPair>[];
+    final seen = <String>{};
+    for (final item in rawPairs) {
+      if (item is! Map) {
+        throw const ProtocolException();
+      }
+      final itemMap = <String, dynamic>{};
+      for (final entry in item.entries) {
+        if (entry.key is! String) {
+          throw const ProtocolException();
+        }
+        itemMap[entry.key as String] = entry.value;
+      }
+      final pair = CredentialPair.fromJson(itemMap);
+      if (seen.add('${pair.program}\u0000${pair.field}')) {
+        pairs.add(pair);
+      }
+    }
+    return StoredCredential(
+      name: name,
+      cipher: cipher,
+      savedAt: savedAt,
+      lastUsedAt: lastUsedAt as int?,
+      lastUsedProgram: lastUsedProgram as String?,
+      pairs: List<CredentialPair>.unmodifiable(pairs),
+    );
+  }
+}
+
 class StoredPairing {
   const StoredPairing({
     required this.mailbox,
@@ -10,6 +128,7 @@ class StoredPairing {
     required this.pcName,
     required this.pcSigPub,
     required this.pairSecret,
+    this.credentials = const <StoredCredential>[],
   });
 
   final String mailbox;
@@ -17,6 +136,7 @@ class StoredPairing {
   final String pcName;
   final String pcSigPub;
   final String pairSecret;
+  final List<StoredCredential> credentials;
 
   Uri get baseUrl => Uri.parse(workerUrl);
 
@@ -26,12 +146,35 @@ class StoredPairing {
     return deriveKeysFromSecret(b64Decode(pairSecret), mailbox);
   }
 
+  StoredCredential? credentialByName(String name) {
+    for (final credential in credentials) {
+      if (credential.name == name) {
+        return credential;
+      }
+    }
+    return null;
+  }
+
+  StoredPairing copyWith({List<StoredCredential>? credentials}) {
+    return StoredPairing(
+      mailbox: mailbox,
+      workerUrl: workerUrl,
+      pcName: pcName,
+      pcSigPub: pcSigPub,
+      pairSecret: pairSecret,
+      credentials: credentials ?? this.credentials,
+    );
+  }
+
   Map<String, dynamic> toJson() => <String, dynamic>{
     'mailbox': mailbox,
     'workerUrl': workerUrl,
     'pcName': pcName,
     'pcSigPub': pcSigPub,
     'pairSecret': pairSecret,
+    'credentials': credentials
+        .map((credential) => credential.toJson())
+        .toList(),
   };
 
   static StoredPairing fromJson(Map<String, dynamic> map) {
@@ -40,11 +183,13 @@ class StoredPairing {
     final pcName = map['pcName'];
     final pcSigPub = map['pcSigPub'];
     final pairSecret = map['pairSecret'];
+    final rawCredentials = map['credentials'] ?? <dynamic>[];
     if (mailbox is! String ||
         workerUrl is! String ||
         pcName is! String ||
         pcSigPub is! String ||
-        pairSecret is! String) {
+        pairSecret is! String ||
+        rawCredentials is! List) {
       throw const ProtocolException();
     }
     if (b64Decode(mailbox).length != 16 ||
@@ -56,12 +201,32 @@ class StoredPairing {
     if (uri == null || uri.host.isEmpty) {
       throw const ProtocolException();
     }
+    final credentials = <StoredCredential>[];
+    final names = <String>{};
+    for (final item in rawCredentials) {
+      if (item is! Map) {
+        throw const ProtocolException();
+      }
+      final itemMap = <String, dynamic>{};
+      for (final entry in item.entries) {
+        if (entry.key is! String) {
+          throw const ProtocolException();
+        }
+        itemMap[entry.key as String] = entry.value;
+      }
+      final credential = StoredCredential.fromJson(itemMap);
+      if (!names.add(credential.name)) {
+        throw const ProtocolException();
+      }
+      credentials.add(credential);
+    }
     return StoredPairing(
       mailbox: mailbox,
       workerUrl: workerUrl,
       pcName: pcName,
       pcSigPub: pcSigPub,
       pairSecret: pairSecret,
+      credentials: List<StoredCredential>.unmodifiable(credentials),
     );
   }
 }

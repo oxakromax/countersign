@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 
@@ -20,6 +21,8 @@ class PendingRequest {
   String get key => '$mailbox/$id';
   RequestPayload get payload => request.payload;
   int get expiresAt => request.expiresAt;
+
+  String get program => payload.command.isNotEmpty ? payload.command.first : '';
 }
 
 class PairingResult {
@@ -38,6 +41,27 @@ class PairingException implements Exception {
   const PairingException(this.code);
 
   final String code;
+}
+
+class CredentialException implements Exception {
+  const CredentialException(this.code);
+
+  final String code;
+}
+
+class ApprovalInputChoice {
+  const ApprovalInputChoice.saved(String this.credentialName)
+    : typedValue = null,
+      save = false;
+
+  const ApprovalInputChoice.typed(
+    Uint8List this.typedValue, {
+    this.save = false,
+  }) : credentialName = null;
+
+  final String? credentialName;
+  final Uint8List? typedValue;
+  final bool save;
 }
 
 enum SubmitOutcome {
@@ -60,17 +84,38 @@ class SubmitResult {
   final String? message;
 }
 
+/// AAD local para cifrar cada credencial con su nombre y su emparejamiento.
+Uint8List credentialAad(String mailbox, String credentialName) => lp([
+  utf8Bytes('${protocolPrefix}credential'),
+  utf8Bytes(mailbox),
+  utf8Bytes(credentialName),
+]);
+
 String buildApprovalSummary(PendingRequest pending) {
   final payload = pending.payload;
   final requester = escapeUntrusted(payload.requester);
   final host = escapeUntrusted(payload.host);
   final reason = escapeUntrusted(payload.reason);
-  final action = payload.kind == kindSecret
-      ? 'Entregar el secreto ${payload.label.isEmpty ? '(sin etiqueta)' : escapeUntrusted(payload.label)}'
-      : 'Aprobar el comando';
+  final command = payload.command.map(escapeUntrusted).join(' ');
+  final action = payload.inputs.isEmpty
+      ? 'Aprobar la solicitud'
+      : 'Entregar ${payload.inputs.length} '
+            '${payload.inputs.length == 1 ? 'dato' : 'datos'}: '
+            '${payload.inputs.map((input) {
+              final title = input.label.isEmpty ? input.name : '${input.label} (${input.name})';
+              return escapeUntrusted(title);
+            }).join(', ')}';
   return 'Para $requester en $host\n'
       'Acción: $action\n'
-      'Motivo: $reason';
+      'Motivo: $reason\n'
+      'Comando: ${command.isEmpty ? '(sin comando)' : command}';
+}
+
+class _PendingCredentialSave {
+  const _PendingCredentialSave({required this.name, required this.cipher});
+
+  final String name;
+  final String cipher;
 }
 
 class AppController extends ChangeNotifier {
@@ -111,6 +156,7 @@ class AppController extends ChangeNotifier {
   bool _disposed = false;
   SecurityStatus? _securityStatus;
   Future<void>? _initializeFuture;
+  int? _lastConnectedAt;
 
   bool get isInitialized => _initialized;
   bool get isLoading => _loading;
@@ -118,6 +164,7 @@ class AppController extends ChangeNotifier {
   bool get hasSyncError => _syncError;
   bool get requiresRepair => _requiresRepair;
   SecurityStatus? get securityStatus => _securityStatus;
+  int? get lastConnectedAt => _lastConnectedAt;
   bool get debugAllowsLocalHttp => _allowLocalHttp;
   List<StoredPairing> get pairings =>
       List<StoredPairing>.unmodifiable(_pairings);
@@ -257,7 +304,7 @@ class AppController extends ChangeNotifier {
     try {
       await security.deletePhoneKey();
     } catch (_) {
-      // La clave inválida ya no sirve; se regenerará al emparejar.
+      // Las claves inválidas ya no sirven; se regenerarán al emparejar.
     }
     _notify();
   }
@@ -354,6 +401,9 @@ class AppController extends ChangeNotifier {
       _pending = list;
       _offline = hadOffline;
       _syncError = hadError;
+      if (!hadOffline && !hadError) {
+        _lastConnectedAt = now;
+      }
     } finally {
       _refreshing = false;
       _notify();
@@ -480,7 +530,7 @@ class AppController extends ChangeNotifier {
       try {
         await security.deletePhoneKey();
       } catch (_) {
-        // La clave se regenerará al emparejar de nuevo.
+        // Las claves se regenerarán al emparejar de nuevo.
       }
     }
     _notify();
@@ -546,8 +596,9 @@ class AppController extends ChangeNotifier {
 
   Future<SubmitResult> _upload(
     PendingRequest request,
-    WireResponse wire,
-  ) async {
+    WireResponse wire, {
+    void Function()? applyOnSent,
+  }) async {
     Keys keys;
     try {
       keys = await request.pairing.deriveKeys();
@@ -565,6 +616,7 @@ class AppController extends ChangeNotifier {
       switch (result) {
         case ResponseUploadResult.sent:
           _markAnswered(request);
+          applyOnSent?.call();
           await _persistSafe();
           _notify();
           return const SubmitResult(SubmitOutcome.sent);
@@ -597,10 +649,353 @@ class AppController extends ChangeNotifier {
     }
   }
 
+  // ------------------------------------------------------------------
+  // Credenciales guardadas (por emparejamiento)
+  // ------------------------------------------------------------------
+
+  StoredPairing? pairingForMailbox(String mailbox) {
+    for (final pairing in _pairings) {
+      if (pairing.mailbox == mailbox) {
+        return pairing;
+      }
+    }
+    return null;
+  }
+
+  List<StoredCredential> credentialsFor(String mailbox) {
+    return pairingForMailbox(mailbox)?.credentials ??
+        const <StoredCredential>[];
+  }
+
+  bool hasCredential(String mailbox, String name) {
+    return pairingForMailbox(mailbox)?.credentialByName(name) != null;
+  }
+
+  bool isCredentialNameAvailable(
+    String mailbox,
+    String name, {
+    String? except,
+  }) {
+    if (!isValidCredentialName(name)) {
+      return false;
+    }
+    for (final credential in credentialsFor(mailbox)) {
+      if (credential.name == name && credential.name != except) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  Uint8List _validateCredentialValue(String value) {
+    if (value.isEmpty) {
+      throw const CredentialException('empty');
+    }
+    final bytes = Uint8List.fromList(utf8.encode(value));
+    if (bytes.length > maxValuesBytes) {
+      bytes.fillRange(0, bytes.length, 0);
+      throw const CredentialException('tooLong');
+    }
+    return bytes;
+  }
+
+  String _mappedSecurityError(SecurityException error) {
+    return switch (error.code) {
+      'cancelled' => 'cancelled',
+      'unavailable' || 'no_key' => 'unavailable',
+      'changed' => 'changed',
+      'locked' => 'locked',
+      _ => 'error',
+    };
+  }
+
+  Future<void> _storeCredentialUpdate(
+    String mailbox,
+    StoredPairing Function(StoredPairing current) update,
+  ) async {
+    final index = _pairings.indexWhere((p) => p.mailbox == mailbox);
+    if (index < 0) {
+      throw const CredentialException('missingPairing');
+    }
+    final previous = _pairings;
+    final next = List<StoredPairing>.of(_pairings);
+    next[index] = update(next[index]);
+    _pairings = next;
+    try {
+      await _persist();
+    } catch (_) {
+      _pairings = previous;
+      throw const CredentialException('secureStore');
+    }
+    _notify();
+  }
+
+  Future<void> addCredential({
+    required String mailbox,
+    required String name,
+    required String value,
+  }) async {
+    if (!isValidCredentialName(name)) {
+      throw const CredentialException('invalidName');
+    }
+    if (!isCredentialNameAvailable(mailbox, name)) {
+      throw const CredentialException('duplicateName');
+    }
+    final bytes = _validateCredentialValue(value);
+    try {
+      final cipher = await security.encryptCredential(
+        value: bytes,
+        aad: credentialAad(mailbox, name),
+        prompt: 'Guardar credencial',
+      );
+      final record = StoredCredential(
+        name: name,
+        cipher: cipher,
+        savedAt: nowSeconds(),
+      );
+      await _storeCredentialUpdate(
+        mailbox,
+        (pairing) => pairing.copyWith(
+          credentials: List<StoredCredential>.unmodifiable([
+            ...pairing.credentials,
+            record,
+          ]),
+        ),
+      );
+    } on SecurityException catch (error) {
+      if (error.code == 'changed') {
+        await _requireRepair();
+      }
+      throw CredentialException(_mappedSecurityError(error));
+    } finally {
+      bytes.fillRange(0, bytes.length, 0);
+    }
+  }
+
+  Future<void> replaceCredential({
+    required String mailbox,
+    required String name,
+    required String value,
+  }) async {
+    if (!isValidCredentialName(name)) {
+      throw const CredentialException('invalidName');
+    }
+    if (!hasCredential(mailbox, name)) {
+      throw const CredentialException('missing');
+    }
+    final bytes = _validateCredentialValue(value);
+    try {
+      final cipher = await security.encryptCredential(
+        value: bytes,
+        aad: credentialAad(mailbox, name),
+        prompt: 'Reemplazar credencial',
+      );
+      await _storeCredentialUpdate(mailbox, (pairing) {
+        final credentials = <StoredCredential>[];
+        for (final credential in pairing.credentials) {
+          if (credential.name == name) {
+            credentials.add(
+              credential.copyWith(
+                cipher: cipher,
+                savedAt: nowSeconds(),
+                clearLastUsed: true,
+                pairs: const <CredentialPair>[],
+              ),
+            );
+          } else {
+            credentials.add(credential);
+          }
+        }
+        return pairing.copyWith(
+          credentials: List<StoredCredential>.unmodifiable(credentials),
+        );
+      });
+    } on SecurityException catch (error) {
+      if (error.code == 'changed') {
+        await _requireRepair();
+      }
+      throw CredentialException(_mappedSecurityError(error));
+    } finally {
+      bytes.fillRange(0, bytes.length, 0);
+    }
+  }
+
+  Future<void> renameCredential({
+    required String mailbox,
+    required String oldName,
+    required String newName,
+  }) async {
+    if (!isValidCredentialName(newName)) {
+      throw const CredentialException('invalidName');
+    }
+    if (oldName == newName) {
+      return;
+    }
+    if (!isCredentialNameAvailable(mailbox, newName)) {
+      throw const CredentialException('duplicateName');
+    }
+    final pairing = pairingForMailbox(mailbox);
+    final credential = pairing?.credentialByName(oldName);
+    if (pairing == null || credential == null) {
+      throw const CredentialException('missing');
+    }
+    try {
+      final cipher = await security.reencryptCredential(
+        ciphertext: credential.cipher,
+        oldAad: credentialAad(mailbox, oldName),
+        newAad: credentialAad(mailbox, newName),
+        prompt: 'Renombrar credencial',
+      );
+      await _storeCredentialUpdate(mailbox, (current) {
+        final credentials = <StoredCredential>[];
+        for (final item in current.credentials) {
+          if (item.name == oldName) {
+            credentials.add(item.copyWith(name: newName, cipher: cipher));
+          } else {
+            credentials.add(item);
+          }
+        }
+        return current.copyWith(
+          credentials: List<StoredCredential>.unmodifiable(credentials),
+        );
+      });
+    } on SecurityException catch (error) {
+      if (error.code == 'changed') {
+        await _requireRepair();
+      }
+      throw CredentialException(_mappedSecurityError(error));
+    }
+  }
+
+  Future<void> deleteCredential({
+    required String mailbox,
+    required String name,
+  }) async {
+    if (!hasCredential(mailbox, name)) {
+      return;
+    }
+    await _storeCredentialUpdate(mailbox, (pairing) {
+      return pairing.copyWith(
+        credentials: List<StoredCredential>.unmodifiable(
+          pairing.credentials.where((credential) => credential.name != name),
+        ),
+      );
+    });
+  }
+
+  // ------------------------------------------------------------------
+  // Respuestas
+  // ------------------------------------------------------------------
+
+  SubmitResult _securityFailureToSubmit(String? code) {
+    return switch (code) {
+      'changed' || 'no_key' => const SubmitResult(SubmitOutcome.requiresRepair),
+      'unavailable' => const SubmitResult(SubmitOutcome.biometricUnavailable),
+      'cancelled' => const SubmitResult(SubmitOutcome.cancelled),
+      'locked' => const SubmitResult(SubmitOutcome.locked),
+      _ => const SubmitResult(SubmitOutcome.failed),
+    };
+  }
+
+  Future<SubmitResult> _handleCredentialSecurityFailure(
+    SecurityException error,
+  ) async {
+    switch (error.code) {
+      case 'changed':
+        await _requireRepair();
+        return const SubmitResult(SubmitOutcome.requiresRepair);
+      case 'unavailable':
+        await checkSecurityStatus();
+        return const SubmitResult(SubmitOutcome.biometricUnavailable);
+      case 'cancelled':
+        return const SubmitResult(SubmitOutcome.cancelled);
+      case 'locked':
+        return const SubmitResult(SubmitOutcome.locked);
+      default:
+        return const SubmitResult(SubmitOutcome.failed);
+    }
+  }
+
+  void _applyCredentialUsage({
+    required String mailbox,
+    required RequestPayload payload,
+    required List<ApprovalInputChoice> choices,
+    required List<_PendingCredentialSave> pendingSaves,
+    required int decidedAt,
+  }) {
+    final index = _pairings.indexWhere((p) => p.mailbox == mailbox);
+    if (index < 0) {
+      return;
+    }
+    final pairing = _pairings[index];
+    final credentials = List<StoredCredential>.of(pairing.credentials);
+    final program = payload.command.isNotEmpty ? payload.command.first : '';
+    final savesByName = <String, String>{
+      for (final save in pendingSaves) save.name: save.cipher,
+    };
+    for (var i = 0; i < payload.inputs.length; i++) {
+      final input = payload.inputs[i];
+      final choice = choices[i];
+      final savedName = choice.credentialName;
+      if (savedName != null) {
+        final existingIndex = credentials.indexWhere(
+          (item) => item.name == savedName,
+        );
+        if (existingIndex >= 0) {
+          final existing = credentials[existingIndex];
+          final pairs = existing.hasPair(program, input.name)
+              ? existing.pairs
+              : <CredentialPair>[
+                  ...existing.pairs,
+                  CredentialPair(program: program, field: input.name),
+                ];
+          credentials[existingIndex] = existing.copyWith(
+            lastUsedAt: decidedAt,
+            lastUsedProgram: program,
+            pairs: List<CredentialPair>.unmodifiable(pairs),
+          );
+        }
+      } else if (choice.save) {
+        final name = input.saved;
+        final cipher = savesByName[name];
+        if (cipher == null) {
+          continue;
+        }
+        final record = StoredCredential(
+          name: name,
+          cipher: cipher,
+          savedAt: decidedAt,
+          lastUsedAt: decidedAt,
+          lastUsedProgram: program,
+          pairs: List<CredentialPair>.unmodifiable([
+            CredentialPair(program: program, field: input.name),
+          ]),
+        );
+        final existingIndex = credentials.indexWhere(
+          (item) => item.name == name,
+        );
+        if (existingIndex >= 0) {
+          credentials[existingIndex] = record;
+        } else {
+          credentials.add(record);
+        }
+      }
+    }
+    final updated = List<StoredPairing>.of(_pairings);
+    updated[index] = pairing.copyWith(
+      credentials: List<StoredCredential>.unmodifiable(credentials),
+    );
+    _pairings = updated;
+  }
+
   Future<SubmitResult> approve({
     required PendingRequest request,
-    required Uint8List? secretBytes,
+    List<ApprovalInputChoice>? choices,
   }) async {
+    var authorized = false;
+    var finished = false;
+    final decrypted = <Uint8List>[];
+    final inputs = request.payload.inputs;
     try {
       final now = nowSeconds();
       if (now >= request.expiresAt) {
@@ -620,72 +1015,219 @@ class AppController extends ChangeNotifier {
       if (status.biometric != BiometricAvailability.available) {
         return const SubmitResult(SubmitOutcome.biometricUnavailable);
       }
-      if (request.payload.kind == kindSecret) {
-        if (secretBytes == null) {
-          return const SubmitResult(
-            SubmitOutcome.invalidInput,
-            'Falta el secreto.',
-          );
-        }
-        if (secretBytes.length > maxSecretBytes) {
-          return const SubmitResult(
-            SubmitOutcome.invalidInput,
-            'El secreto es demasiado largo (máximo 16384 bytes).',
-          );
-        }
-      } else if (request.payload.kind == kindApproval) {
-        if (secretBytes != null) {
-          return const SubmitResult(
-            SubmitOutcome.invalidInput,
-            'Esta solicitud no lleva secreto.',
-          );
+      if (inputs.isEmpty) {
+        if (choices != null && choices.isNotEmpty) {
+          return const SubmitResult(SubmitOutcome.invalidInput);
         }
       } else {
-        return const SubmitResult(SubmitOutcome.failed);
+        if (choices == null || choices.length != inputs.length) {
+          return const SubmitResult(
+            SubmitOutcome.invalidInput,
+            'Completa todos los campos.',
+          );
+        }
+        for (var i = 0; i < inputs.length; i++) {
+          final choice = choices[i];
+          final hasSaved =
+              choice.credentialName != null &&
+              choice.credentialName!.isNotEmpty;
+          final hasTyped = choice.typedValue != null;
+          if (hasSaved == hasTyped) {
+            return const SubmitResult(
+              SubmitOutcome.invalidInput,
+              'Completa todos los campos.',
+            );
+          }
+          if (hasSaved) {
+            final pairingForCheck = pairingForMailbox(request.mailbox);
+            if (pairingForCheck == null ||
+                pairingForCheck.credentialByName(choice.credentialName!) ==
+                    null) {
+              return const SubmitResult(
+                SubmitOutcome.invalidInput,
+                'La credencial ya no está guardada.',
+              );
+            }
+          }
+          if (hasTyped) {
+            if (choice.typedValue!.isEmpty) {
+              return const SubmitResult(
+                SubmitOutcome.invalidInput,
+                'Completa todos los campos.',
+              );
+            }
+            if (choice.save) {
+              final saveName = inputs[i].saved;
+              if (!isValidCredentialName(saveName)) {
+                return const SubmitResult(
+                  SubmitOutcome.invalidInput,
+                  'Esta solicitud no tiene un nombre de credencial para guardar.',
+                );
+              }
+            }
+          }
+        }
       }
+
+      final auth = await security.authorizeApproval(
+        summary: buildApprovalSummary(request),
+      );
+      if (!auth.succeeded) {
+        final mapped = _securityFailureToSubmit(auth.errorCode);
+        if (mapped.outcome == SubmitOutcome.requiresRepair) {
+          await _requireRepair();
+        } else if (mapped.outcome == SubmitOutcome.biometricUnavailable) {
+          await checkSecurityStatus();
+        }
+        return mapped;
+      }
+      authorized = true;
+
+      final afterAuth = nowSeconds();
+      if (afterAuth >= request.expiresAt) {
+        return const SubmitResult(SubmitOutcome.expired);
+      }
+      if (_answered.isAnswered(request.mailbox, request.id, afterAuth)) {
+        return const SubmitResult(SubmitOutcome.alreadyAnswered);
+      }
+
+      final pairing = pairingForMailbox(request.mailbox);
+      if (pairing == null) {
+        return const SubmitResult(SubmitOutcome.requiresRepair);
+      }
+      final values = <String>[];
+      final pendingSaves = <_PendingCredentialSave>[];
+      if (inputs.isNotEmpty) {
+        final list = choices!;
+        for (var i = 0; i < inputs.length; i++) {
+          final input = inputs[i];
+          final choice = list[i];
+          if (choice.credentialName != null) {
+            final credential = pairing.credentialByName(choice.credentialName!);
+            if (credential == null) {
+              return const SubmitResult(
+                SubmitOutcome.invalidInput,
+                'La credencial ya no está guardada.',
+              );
+            }
+            try {
+              final plain = await security.decryptCredential(
+                ciphertext: credential.cipher,
+                aad: credentialAad(request.mailbox, credential.name),
+                prompt: 'Usar ${credential.name}',
+              );
+              decrypted.add(plain);
+              final value = _decodeUtf8(plain);
+              if (value == null || value.isEmpty) {
+                return const SubmitResult(SubmitOutcome.failed);
+              }
+              values.add(value);
+            } on SecurityException catch (error) {
+              return await _handleCredentialSecurityFailure(error);
+            }
+          } else {
+            final bytes = choice.typedValue!;
+            final value = _decodeUtf8(bytes);
+            if (value == null || value.isEmpty) {
+              return const SubmitResult(SubmitOutcome.failed);
+            }
+            values.add(value);
+            if (choice.save) {
+              final saveName = input.saved;
+              try {
+                final cipher = await security.encryptCredential(
+                  value: bytes,
+                  aad: credentialAad(request.mailbox, saveName),
+                  prompt: 'Guardar credencial',
+                );
+                pendingSaves.add(
+                  _PendingCredentialSave(name: saveName, cipher: cipher),
+                );
+              } on SecurityException catch (error) {
+                return await _handleCredentialSecurityFailure(error);
+              }
+            }
+          }
+        }
+      }
+
       PreparedApproval prepared;
       try {
+        if (inputs.isNotEmpty) {
+          final valuesLength = utf8.encode(jsonEncode(values)).length;
+          if (valuesLength > maxValuesBytes) {
+            return const SubmitResult(
+              SubmitOutcome.invalidInput,
+              'Los valores son demasiado largos (máximo 16384 bytes).',
+            );
+          }
+        }
+        final decidedAt = nowSeconds();
         prepared = await prepareApproval(
           mailbox: request.mailbox,
           request: request.request,
-          decidedAt: now,
-          secret: secretBytes,
+          decidedAt: decidedAt,
+          values: inputs.isEmpty ? null : values,
+        );
+        if (nowSeconds() >= request.expiresAt) {
+          return const SubmitResult(SubmitOutcome.expired);
+        }
+        final signOutcome = await security.completeApproval(
+          data: prepared.signingMessage,
+        );
+        if (!signOutcome.succeeded) {
+          finished = true;
+          final mapped = _securityFailureToSubmit(signOutcome.errorCode);
+          if (mapped.outcome == SubmitOutcome.requiresRepair) {
+            await _requireRepair();
+          } else if (mapped.outcome == SubmitOutcome.biometricUnavailable) {
+            await checkSecurityStatus();
+          }
+          return mapped;
+        }
+        finished = true;
+        final wire = completeApproval(prepared, signOutcome.signature!);
+        return await _upload(
+          request,
+          wire,
+          applyOnSent: () => _applyCredentialUsage(
+            mailbox: request.mailbox,
+            payload: request.payload,
+            choices: choices ?? const <ApprovalInputChoice>[],
+            pendingSaves: pendingSaves,
+            decidedAt: decidedAt,
+          ),
         );
       } on ProtocolException {
         return const SubmitResult(SubmitOutcome.failed);
       }
-      final signOutcome = await security.signApproval(
-        data: prepared.signingMessage,
-        summary: buildApprovalSummary(request),
-      );
-      if (!signOutcome.succeeded) {
-        switch (signOutcome.errorCode) {
-          case 'changed':
-          case 'no_key':
-            await _requireRepair();
-            return const SubmitResult(SubmitOutcome.requiresRepair);
-          case 'unavailable':
-            await checkSecurityStatus();
-            return const SubmitResult(SubmitOutcome.biometricUnavailable);
-          case 'cancelled':
-            return const SubmitResult(SubmitOutcome.cancelled);
-          case 'locked':
-            return const SubmitResult(SubmitOutcome.locked);
-          default:
-            return const SubmitResult(SubmitOutcome.failed);
+    } finally {
+      for (final bytes in decrypted) {
+        bytes.fillRange(0, bytes.length, 0);
+      }
+      if (choices != null) {
+        for (final choice in choices) {
+          final bytes = choice.typedValue;
+          if (bytes != null) {
+            bytes.fillRange(0, bytes.length, 0);
+          }
         }
       }
-      final after = nowSeconds();
-      if (after >= request.expiresAt) {
-        return const SubmitResult(SubmitOutcome.expired);
+      if (authorized && !finished) {
+        try {
+          await security.cancelApproval();
+        } catch (_) {
+          // No hay firma pendiente.
+        }
       }
-      if (_answered.isAnswered(request.mailbox, request.id, after)) {
-        return const SubmitResult(SubmitOutcome.alreadyAnswered);
-      }
-      final wire = completeApproval(prepared, signOutcome.signature!);
-      return await _upload(request, wire);
-    } finally {
-      zeroBytes(secretBytes);
+    }
+  }
+
+  String? _decodeUtf8(Uint8List bytes) {
+    try {
+      return utf8.decode(bytes, allowMalformed: false);
+    } catch (_) {
+      return null;
     }
   }
 
