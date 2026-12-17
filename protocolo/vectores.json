@@ -1,0 +1,54 @@
+{
+  "nota": "Claves de prueba, públicas a propósito. No usarlas nunca.",
+  "now": 1800000000,
+  "mailbox": "EBESExQVFhcYGRobHB0eHw",
+  "pairSecret": "ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8",
+  "kMeta": "hpAA76GLg6e4aWi6EEE4RpSLhu54DLhu15YOYl30c3c",
+  "kMac": "_eQ6zTnGvXPegmx_0-4hyNVb2mZe5tTnU6i0vcKNc-U",
+  "phoneToken": "2ScAS_pUnJr9DBruu51FNpTWD1dL78bjWDy5kiQvObI",
+  "phoneTokenHash": "dHjebEAyCWlEkXcF6Z2iSx9IWP9od5KLyGkDY5m6WR4",
+  "pcSigSeed": "QEFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaW1xdXl8",
+  "pcSigPub": "JUO5L_EJVRFHatyDadtt3JM2ZaEZeN2hQE7hBmypVZ0",
+  "phoneSigD": "YGFiY2RlZmdoaWprbG1ub3BxcnN0dXZ3eHl6e3x9fn8",
+  "spki": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEv5fQ7hhmqsb4CCbrrcQvPYHhtrjymPXT6-dUK3y0g6fejxTd3pqi52Wy5g7OYM-hsJVoOo9vYq-LrO5_TfoY6g",
+  "name": "POCO de prueba ñ",
+  "pairMac": "aHmAijtUwWrgRlzZmP76FxW3AD2oqx28aQw7O8ZEj5Y",
+  "sas": "077092",
+  "pcEphPriv": "gIGCg4SFhoeIiYqLjI2Oj5CRkpOUlZaXmJmam5ydnp8",
+  "phoneEphPriv": "oKGio6SlpqeoqaqrrK2ur7CxsrO0tba3uLm6u7y9vr8",
+  "secretUtf8": "valor-falso-ñ-123",
+  "request": {
+    "v": 1,
+    "id": "MDEyMzQ1Njc4OTo7PD0-Pw",
+    "kind": "secret",
+    "label": "NPM_TOKEN",
+    "reason": "publicar \u003cpaquete\u003e \u0026 probar ñ",
+    "command": [
+      "npm",
+      "publish"
+    ],
+    "cwd": "/tmp/demo",
+    "host": "pc",
+    "requester": "claude",
+    "createdAt": 1800000000,
+    "expiresAt": 1800000300,
+    "ephPub": "ST6C_HRGSlkmiBdiPSBTxeuOLMSpiLT-4XnsawENUx0"
+  },
+  "envelope": {
+    "id": "MDEyMzQ1Njc4OTo7PD0-Pw",
+    "expiresAt": 1800000300,
+    "nonce": "wMHCw8TFxsfIycrL",
+    "box": "smrUrpqPezWkN3HSxC25NJqrRYL8hfeYdh_3_BCb-h2kseJXu5Jm-wkt3WcyBF0YORd-Og3EcDQpxkp4Pz-U-2ItM4EgmZZwwnpRvhX8353Ru939ugO7EvIQIhnQmFws8I89wUJpfdUdmyMZ8IVet5U9cF2wUdQNxBwk00TWwwAtbr1Wj_WYpN93-JfRo76YpvBnI3LCmdTyyOQQhjmZ21bWVtu6kZXIlEEAJFi-_8JQcGoNAIb3LAh6e364sfCKNh0oAzDlIzrmL5XRDg-e_mUhBwi8Z1Q23Q98bx0kmeU6NvnuPyJY-ADcx8UkeoSj30fMmofq97quleBf1QJr3XaCka8FmV7cFjJmNW8r8AdZb7kM2PpiEzgSHEhZhn99K2wpvdypNRD9a0_fmKWbfrTdSYCU38QfhmKVXW_1s8t4hrUs_JjISy3UTUZP2qi3XJmnNC31gC3dPudNoJfdPp2X9ZUU40Hz3ivHtDcNVNpP-jqqjJHnxXo6M5E9DCtutAsoPxxb9hifp6_AscFM6iryGqVHcY-lflarR4dEENwcF7x8Ek1UFH9UOoAC6Am-c5Ni1xKwYPM9HvrEDzTSqWvM2p8YT8jZpnH3FR66dpK4eAkBP1X96SjhqbftzNrLqnLE_MXvSycPqKq7RG4yZLrNPfsrQZUj7gFI3uRxIhv0qe2Om9ntJmFPlzBvE8ZKYCiq"
+  },
+  "requestHash": "FFUB87blQw7aUP17d29Mn-3URE0EvaQOMzgJtJai-yc",
+  "approve": {
+    "body": "eyJ2IjoxLCJpZCI6Ik1ERXlNelExTmpjNE9UbzdQRDAtUHciLCJyZXF1ZXN0SGFzaCI6IkZGVUI4N2JsUXc3YVVQMTdkMjlNbi0zVVJFMEV2YVFPTXpnSnRKYWkteWMiLCJkZWNpc2lvbiI6ImFwcHJvdmUiLCJlcGhQdWIiOiJZRnB5WFNwSzMtNnhvcDRYN2RZaHdiZFpQdWpOdkVTc2JFcTI0dmdGMGp3Iiwibm9uY2UiOiIwTkhTMDlUVjF0ZlkyZHJiIiwiY3QiOiJQWXVFSzdxZlFMSnFqeFBpbk5ISFpyY25SdHlYTmpHRm1XcG4zVDNKSzN3eks2U0RUYVhwYzV1YU9kcTZJYlBaQzJlbUFuVDlqZEV5MTZDQUxFblN6SXVFc1dWZ3l0M3hKUFhHVGw4bWRsem1YaWl3bnJkYUFrejFia2ZhTi1VZW1mZGkzSTR4b1J5NVZQdDZXSmhMQU9LN0lLVzd0TkoxRzctSmZKbnJyMi1YUnphZW4zbUhSWFg2RVh4RndvblNzNmcyN1lsR3JndjdhOVV4dUhMTnFXcHNCZjJEeWZ2bDlmMUdCTmxHRWxmbC1WXzFjeFFVNktTT1pJTUF0dXdqZklpSGFab09WNmUydFIwMjc1TkVJNFVlcmlnVnpfN2lHOVA5YnJsRUp1WGQxZmZScUdxT0F0XzBvMks5aDBYdVhhc3VPdjByUGVSVXFMVzUtaVY2M3pvLUk0OE9tbDdPQkp1bkR1SUlZblEiLCJkZWNpZGVkQXQiOjE4MDAwMDAwMDV9",
+    "alg": "ES256",
+    "sig": "MEQCIDRseJW-EkUQPV48h3-qi6qbzZZWIHSTkbQd4vl73XnnAiA8PKocjlegfqKDWeH3bVnmrH12-Y3fN6IB-x1LFeLJuQ"
+  },
+  "deny": {
+    "body": "eyJ2IjoxLCJpZCI6Ik1ERXlNelExTmpjNE9UbzdQRDAtUHciLCJyZXF1ZXN0SGFzaCI6IkZGVUI4N2JsUXc3YVVQMTdkMjlNbi0zVVJFMEV2YVFPTXpnSnRKYWkteWMiLCJkZWNpc2lvbiI6ImRlbnkiLCJlcGhQdWIiOiIiLCJub25jZSI6IiIsImN0IjoiIiwiZGVjaWRlZEF0IjoxODAwMDAwMDA1fQ",
+    "alg": "HS256",
+    "sig": "Rdz8pr0aguwJM4PxT4xgclfmMBqxODMHqZetAYl89Tc"
+  }
+}

@@ -1,0 +1,402 @@
+// Package protocol is the reference implementation of docs/PROTOCOLO.md.
+package protocol
+
+import (
+	"bytes"
+	"crypto/aes"
+	"crypto/cipher"
+	"crypto/ecdh"
+	"crypto/ecdsa"
+	"crypto/ed25519"
+	"crypto/elliptic"
+	"crypto/hkdf"
+	"crypto/hmac"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/x509"
+	"encoding/base64"
+	"encoding/binary"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strconv"
+	"time"
+)
+
+const (
+	Version      = 1
+	KindSecret   = "secret"
+	KindApproval = "approval"
+	Approve      = "approve"
+	Deny         = "deny"
+	AlgES256     = "ES256"
+	AlgHS256     = "HS256"
+	MaxSecret    = 16384
+	padBlock     = 256
+	prefix       = "vistobueno/v1/"
+)
+
+// ErrInvalid is returned for every verification failure, without saying which check failed.
+var ErrInvalid = errors.New("mensaje inválido o alterado")
+
+func B64(b []byte) string { return base64.RawURLEncoding.EncodeToString(b) }
+
+func UnB64(s string) ([]byte, error) { return base64.RawURLEncoding.Strict().DecodeString(s) }
+
+// LP encodes fields unambiguously as uint32be length followed by the bytes.
+func LP(fields ...[]byte) []byte {
+	var out []byte
+	for _, f := range fields {
+		out = binary.BigEndian.AppendUint32(out, uint32(len(f)))
+		out = append(out, f...)
+	}
+	return out
+}
+
+func NewID() string { return B64(randomBytes(16)) }
+
+func randomBytes(n int) []byte {
+	b := make([]byte, n)
+	rand.Read(b) // never returns an error since Go 1.24
+	return b
+}
+
+func TokenHash(token string) string {
+	h := sha256.Sum256([]byte(token))
+	return B64(h[:])
+}
+
+// Keys are derived from the pairing secret carried by the QR code.
+type Keys struct {
+	Meta, Mac  []byte
+	PhoneToken string
+}
+
+func DeriveKeys(pairSecret []byte, mailbox string) (Keys, error) {
+	if len(pairSecret) != 32 {
+		return Keys{}, ErrInvalid
+	}
+	d := func(name string) ([]byte, error) {
+		return hkdf.Key(sha256.New, pairSecret, []byte(mailbox), prefix+name, 32)
+	}
+	meta, err := d("meta")
+	if err != nil {
+		return Keys{}, err
+	}
+	mac, err := d("mac")
+	if err != nil {
+		return Keys{}, err
+	}
+	tok, err := d("phone-token")
+	if err != nil {
+		return Keys{}, err
+	}
+	return Keys{Meta: meta, Mac: mac, PhoneToken: B64(tok)}, nil
+}
+
+func sum(key, msg []byte) []byte {
+	m := hmac.New(sha256.New, key)
+	m.Write(msg)
+	return m.Sum(nil)
+}
+
+func pairMsg(mailbox string, spki []byte, name string) []byte {
+	return LP([]byte(prefix+"pair"), []byte(mailbox), spki, []byte(name))
+}
+
+func PairMAC(kMac []byte, mailbox string, spki []byte, name string) []byte {
+	return sum(kMac, pairMsg(mailbox, spki, name))
+}
+
+// VerifyPairing checks the MAC and that the key is a valid P-256 public key.
+func VerifyPairing(kMac []byte, mailbox string, spki []byte, name string, mac []byte) error {
+	if !hmac.Equal(mac, PairMAC(kMac, mailbox, spki, name)) {
+		return ErrInvalid
+	}
+	_, err := parseP256(spki)
+	return err
+}
+
+func SAS(mailbox string, pcPub ed25519.PublicKey, spki []byte) string {
+	h := sha256.Sum256(LP([]byte(prefix+"sas"), []byte(mailbox), pcPub, spki))
+	return fmt.Sprintf("%06d", binary.BigEndian.Uint32(h[:4])%1000000)
+}
+
+func parseP256(spki []byte) (*ecdsa.PublicKey, error) {
+	k, err := x509.ParsePKIXPublicKey(spki)
+	if err != nil {
+		return nil, ErrInvalid
+	}
+	p, ok := k.(*ecdsa.PublicKey)
+	if !ok || p.Curve != elliptic.P256() {
+		return nil, ErrInvalid
+	}
+	return p, nil
+}
+
+type Request struct {
+	V         int      `json:"v"`
+	ID        string   `json:"id"`
+	Kind      string   `json:"kind"`
+	Label     string   `json:"label"`
+	Reason    string   `json:"reason"`
+	Command   []string `json:"command"`
+	Cwd       string   `json:"cwd"`
+	Host      string   `json:"host"`
+	Requester string   `json:"requester"`
+	CreatedAt int64    `json:"createdAt"`
+	ExpiresAt int64    `json:"expiresAt"`
+	EphPub    string   `json:"ephPub"`
+}
+
+// Envelope is what the Worker stores for a request.
+type Envelope struct {
+	ID        string `json:"id"`
+	ExpiresAt int64  `json:"expiresAt"`
+	Nonce     string `json:"nonce"`
+	Box       string `json:"box"`
+}
+
+// Pending is the PC-side state needed to open the matching response.
+type Pending struct {
+	Mailbox string
+	ID      string
+	Kind    string
+	Expires int64
+	Hash    []byte
+	eph     *ecdh.PrivateKey
+}
+
+type signedBox struct {
+	P string `json:"p"`
+	S string `json:"s"`
+}
+
+func requestMsg(mailbox, id string, p []byte) []byte {
+	return LP([]byte(prefix+"request"), []byte(mailbox), []byte(id), p)
+}
+
+func requestAAD(mailbox, id string, expires int64) []byte {
+	return LP([]byte(prefix+"request-box"), []byte(mailbox), []byte(id), []byte(strconv.FormatInt(expires, 10)))
+}
+
+func seal(key, nonce, plain, aad []byte) ([]byte, error) {
+	g, err := gcm(key)
+	if err != nil {
+		return nil, err
+	}
+	return g.Seal(nil, nonce, plain, aad), nil
+}
+
+func open(key, nonce, ct, aad []byte) ([]byte, error) {
+	g, err := gcm(key)
+	if err != nil || len(nonce) != g.NonceSize() {
+		return nil, ErrInvalid
+	}
+	out, err := g.Open(nil, nonce, ct, aad)
+	if err != nil {
+		return nil, ErrInvalid
+	}
+	return out, nil
+}
+
+func gcm(key []byte) (cipher.AEAD, error) {
+	b, err := aes.NewCipher(key)
+	if err != nil {
+		return nil, err
+	}
+	return cipher.NewGCM(b)
+}
+
+// SealRequest fills V, ID and EphPub, then signs and encrypts the request.
+func SealRequest(k Keys, pc ed25519.PrivateKey, mailbox string, r Request) (Envelope, *Pending, error) {
+	var eph *ecdh.PrivateKey
+	if r.Kind == KindSecret {
+		var err error
+		if eph, err = ecdh.X25519().GenerateKey(rand.Reader); err != nil {
+			return Envelope{}, nil, err
+		}
+	}
+	r.ID = NewID()
+	return sealRequest(k, pc, mailbox, r, eph, randomBytes(12))
+}
+
+func sealRequest(k Keys, pc ed25519.PrivateKey, mailbox string, r Request, eph *ecdh.PrivateKey, nonce []byte) (Envelope, *Pending, error) {
+	r.V, r.EphPub = Version, ""
+	switch {
+	case r.Kind == KindSecret && eph != nil:
+		r.EphPub = B64(eph.PublicKey().Bytes())
+	case r.Kind == KindApproval && eph == nil:
+		r.Label = ""
+	default:
+		return Envelope{}, nil, ErrInvalid
+	}
+	p, err := json.Marshal(r)
+	if err != nil {
+		return Envelope{}, nil, err
+	}
+	msg := requestMsg(mailbox, r.ID, p)
+	plain, err := json.Marshal(signedBox{P: B64(p), S: B64(ed25519.Sign(pc, msg))})
+	if err != nil {
+		return Envelope{}, nil, err
+	}
+	box, err := seal(k.Meta, nonce, plain, requestAAD(mailbox, r.ID, r.ExpiresAt))
+	if err != nil {
+		return Envelope{}, nil, err
+	}
+	h := sha256.Sum256(msg)
+	return Envelope{ID: r.ID, ExpiresAt: r.ExpiresAt, Nonce: B64(nonce), Box: B64(box)},
+		&Pending{Mailbox: mailbox, ID: r.ID, Kind: r.Kind, Expires: r.ExpiresAt, Hash: h[:], eph: eph}, nil
+}
+
+// OpenRequest is the phone side; the PC uses it only in tests.
+func OpenRequest(k Keys, pcPub ed25519.PublicKey, mailbox string, e Envelope, now time.Time) (Request, []byte, error) {
+	var r Request
+	nonce, err1 := UnB64(e.Nonce)
+	box, err2 := UnB64(e.Box)
+	if err1 != nil || err2 != nil {
+		return r, nil, ErrInvalid
+	}
+	plain, err := open(k.Meta, nonce, box, requestAAD(mailbox, e.ID, e.ExpiresAt))
+	if err != nil {
+		return r, nil, ErrInvalid
+	}
+	var sb signedBox
+	if json.Unmarshal(plain, &sb) != nil {
+		return r, nil, ErrInvalid
+	}
+	p, err1 := UnB64(sb.P)
+	s, err2 := UnB64(sb.S)
+	msg := requestMsg(mailbox, e.ID, p)
+	if err1 != nil || err2 != nil || len(pcPub) != ed25519.PublicKeySize || !ed25519.Verify(pcPub, msg, s) {
+		return r, nil, ErrInvalid
+	}
+	if json.Unmarshal(p, &r) != nil || r.V != Version || r.ID != e.ID || r.ExpiresAt != e.ExpiresAt ||
+		now.Unix() >= r.ExpiresAt || r.CreatedAt > now.Unix()+120 ||
+		(r.Kind != KindSecret && r.Kind != KindApproval) {
+		return Request{}, nil, ErrInvalid
+	}
+	h := sha256.Sum256(msg)
+	return r, h[:], nil
+}
+
+type ResponseBody struct {
+	V           int    `json:"v"`
+	ID          string `json:"id"`
+	RequestHash string `json:"requestHash"`
+	Decision    string `json:"decision"`
+	EphPub      string `json:"ephPub"`
+	Nonce       string `json:"nonce"`
+	CT          string `json:"ct"`
+	DecidedAt   int64  `json:"decidedAt"`
+}
+
+// Response is what the phone uploads: base64url body plus its authentication.
+type Response struct {
+	Body string `json:"body"`
+	Alg  string `json:"alg"`
+	Sig  string `json:"sig"`
+}
+
+func ResponseMsg(mailbox, id string, hash, body []byte) []byte {
+	return LP([]byte(prefix+"response"), []byte(mailbox), []byte(id), hash, body)
+}
+
+func secretAAD(mailbox, id string) []byte {
+	return LP([]byte(prefix+"secret-box"), []byte(mailbox), []byte(id))
+}
+
+func secretKey(priv *ecdh.PrivateKey, peer, hash, pcEph, phEph []byte) ([]byte, error) {
+	pub, err := ecdh.X25519().NewPublicKey(peer)
+	if err != nil {
+		return nil, ErrInvalid
+	}
+	z, err := priv.ECDH(pub) // rejects the all-zero shared secret
+	if err != nil {
+		return nil, ErrInvalid
+	}
+	return hkdf.Key(sha256.New, z, hash, string(LP([]byte(prefix+"secret"), pcEph, phEph)), 32)
+}
+
+func pad(secret []byte) ([]byte, error) {
+	if len(secret) > MaxSecret {
+		return nil, ErrInvalid
+	}
+	n := (4 + len(secret) + padBlock - 1) / padBlock * padBlock
+	out := make([]byte, n)
+	binary.BigEndian.PutUint32(out, uint32(len(secret)))
+	copy(out[4:], secret)
+	return out, nil
+}
+
+func unpad(b []byte) ([]byte, error) {
+	if len(b) < padBlock || len(b)%padBlock != 0 {
+		return nil, ErrInvalid
+	}
+	n := int(binary.BigEndian.Uint32(b))
+	if n > MaxSecret || n > len(b)-4 || len(bytes.Trim(b[4+n:], "\x00")) != 0 {
+		return nil, ErrInvalid
+	}
+	return b[4 : 4+n], nil
+}
+
+// OpenResponse authenticates the response before using any of its content.
+// It returns the decision and, for an approved secret, the secret itself.
+func (p *Pending) OpenResponse(k Keys, phoneSPKI []byte, res Response, now time.Time) (string, []byte, error) {
+	if now.Unix() >= p.Expires {
+		return "", nil, ErrInvalid
+	}
+	body, err1 := UnB64(res.Body)
+	sig, err2 := UnB64(res.Sig)
+	if err1 != nil || err2 != nil {
+		return "", nil, ErrInvalid
+	}
+	msg := ResponseMsg(p.Mailbox, p.ID, p.Hash, body)
+	var allowed string
+	switch res.Alg {
+	case AlgES256:
+		pub, err := parseP256(phoneSPKI)
+		d := sha256.Sum256(msg)
+		if err != nil || !ecdsa.VerifyASN1(pub, d[:], sig) {
+			return "", nil, ErrInvalid
+		}
+		allowed = Approve
+	case AlgHS256:
+		if !hmac.Equal(sig, sum(k.Mac, msg)) {
+			return "", nil, ErrInvalid
+		}
+		allowed = Deny
+	default:
+		return "", nil, ErrInvalid
+	}
+	var b ResponseBody
+	if json.Unmarshal(body, &b) != nil || b.V != Version || b.ID != p.ID ||
+		b.RequestHash != B64(p.Hash) || b.Decision != allowed {
+		return "", nil, ErrInvalid
+	}
+	if b.Decision == Deny || p.Kind == KindApproval {
+		if b.EphPub != "" || b.Nonce != "" || b.CT != "" {
+			return "", nil, ErrInvalid
+		}
+		return b.Decision, nil, nil
+	}
+	peer, err1 := UnB64(b.EphPub)
+	nonce, err2 := UnB64(b.Nonce)
+	ct, err3 := UnB64(b.CT)
+	if err1 != nil || err2 != nil || err3 != nil {
+		return "", nil, ErrInvalid
+	}
+	key, err := secretKey(p.eph, peer, p.Hash, p.eph.PublicKey().Bytes(), peer)
+	if err != nil {
+		return "", nil, ErrInvalid
+	}
+	plain, err := open(key, nonce, ct, secretAAD(p.Mailbox, p.ID))
+	if err != nil {
+		return "", nil, ErrInvalid
+	}
+	secret, err := unpad(plain)
+	if err != nil {
+		return "", nil, ErrInvalid
+	}
+	return Approve, secret, nil
+}

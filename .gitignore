@@ -1,0 +1,15 @@
+node_modules/
+.wrangler/
+.dev.vars
+.env*
+build/
+.dart_tool/
+*.jks
+*.keystore
+key.properties
+google-services.json
+*service-account*.json
+/cli/vb
+dist/
+.idea/
+local.properties
