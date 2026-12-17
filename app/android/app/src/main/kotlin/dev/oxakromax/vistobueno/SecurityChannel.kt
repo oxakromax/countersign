@@ -33,8 +33,9 @@ class SecurityChannel(
             }
 
             "ensurePhoneKey" -> {
+                val createIfMissing = call.argument<Boolean>("createIfMissing") ?: false
                 try {
-                    result.success(hardware.ensurePhoneKey())
+                    result.success(hardware.ensurePhoneKey(createIfMissing))
                 } catch (error: HardwareKeyException) {
                     result.error(error.code, null, null)
                 } catch (_: Exception) {
@@ -78,10 +79,11 @@ class SecurityChannel(
                 val value = call.argument<ByteArray>("value")
                 val aad = call.argument<ByteArray>("aad")
                 val prompt = call.argument<String>("prompt") ?: ""
+                val createIfMissing = call.argument<Boolean>("createIfMissing") ?: false
                 if (value == null || aad == null) {
                     result.error("error", null, null)
                 } else {
-                    hardware.encryptCredential(value, aad, prompt, result)
+                    hardware.encryptCredential(value, aad, prompt, createIfMissing, result)
                 }
             }
 

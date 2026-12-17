@@ -135,7 +135,12 @@ class HardwareKeyStore(private val activity: FragmentActivity) {
         )
     }
 
-    fun ensurePhoneKey(): Map<String, Any> {
+    /**
+     * Con [createIfMissing] en false nunca crea una llave: si hay emparejamientos
+     * y Android dice que no existe, puede ser un error pasajero, y crearla
+     * reemplazaría la que esos emparejamientos usan.
+     */
+    fun ensurePhoneKey(createIfMissing: Boolean): Map<String, Any> {
         val store = try {
             keyStore()
         } catch (_: Exception) {
@@ -186,6 +191,9 @@ class HardwareKeyStore(private val activity: FragmentActivity) {
                 "spki" to spki,
                 "level" to levelName(level),
             )
+        }
+        if (!createIfMissing) {
+            throw HardwareKeyException("unavailable")
         }
 
         val canUseStrongBox = activity.packageManager.hasSystemFeature(
@@ -411,11 +419,12 @@ class HardwareKeyStore(private val activity: FragmentActivity) {
         value: ByteArray,
         aad: ByteArray,
         prompt: String,
+        createIfMissing: Boolean,
         result: MethodChannel.Result,
     ) {
         val once = OnceResult(result)
         runWithCredentialAuth(prompt, once, {
-            encryptWithCredentialKey(value, aad, createIfMissing = true)
+            encryptWithCredentialKey(value, aad, createIfMissing)
         }, { cipherText ->
             once.success(cipherText)
         })

@@ -632,6 +632,46 @@ void main() {
     expect(security.deleteKeyCalls, 0);
   });
 
+  test(
+    'con emparejamientos guardados nunca se crea una llave que falta',
+    () async {
+      final h = await makeHarness();
+      h.worker.reveal = testReveal();
+      h.security.hasKey = false;
+      await expectLater(
+        h.controller.pairWithInvite(
+          await testInvite(mailbox: 'ECESExQVFhcYGRobHB0eHw'),
+        ),
+        throwsA(
+          isA<PairingException>().having((e) => e.code, 'code', 'unavailable'),
+        ),
+      );
+      expect(h.security.hasKey, isFalse);
+      expect(h.worker.pairingCalls, isEmpty);
+      expect(h.controller.pairings, hasLength(1));
+    },
+  );
+
+  test(
+    'la llave de credenciales solo se crea si no hay ninguna guardada',
+    () async {
+      final h = await makeHarness();
+      for (final name in ['primera', 'segunda']) {
+        await h.controller.addCredential(
+          mailbox: testMailbox,
+          name: name,
+          value: 'valor-falso',
+        );
+      }
+      await h.controller.replaceCredential(
+        mailbox: testMailbox,
+        name: 'primera',
+        value: 'otro-valor-falso',
+      );
+      expect(h.security.encryptCreateFlags, [true, false, false]);
+    },
+  );
+
   test('huella no disponible conserva PCs y credenciales', () async {
     final security = FakeSecurityService()
       ..storage['vb_state_v1'] = encodeStoredState(

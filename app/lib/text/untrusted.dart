@@ -76,6 +76,42 @@ bool needsVisibleEscape(int rune) {
   return false;
 }
 
+// El análisis no reconoce esta propiedad Unicode; el motor de Dart sí.
+final RegExp _pictographPattern = RegExp(
+  // ignore: valid_regexps
+  r'^\p{Extended_Pictographic}$',
+  unicode: true,
+);
+
+bool _isPictograph(int rune) =>
+    _pictographPattern.hasMatch(String.fromCharCode(rune));
+
+/// Igual que [escapeUntrusted], pero deja pasar los invisibles que forman parte
+/// de un emoji común (variación U+FE0F y unión U+200D entre dos emojis). Solo
+/// para el motivo: en comandos, carpetas y nombres siempre se marcan.
+String escapeUntrustedReason(String input) {
+  final runes = input.runes.toList(growable: false);
+  final out = StringBuffer();
+  var afterEmoji = false;
+  for (var i = 0; i < runes.length; i++) {
+    final rune = runes[i];
+    final joinsEmoji =
+        rune == 0x200d &&
+        afterEmoji &&
+        i + 1 < runes.length &&
+        _isPictograph(runes[i + 1]);
+    final stylesEmoji = rune == 0xfe0f && i > 0 && _isPictograph(runes[i - 1]);
+    if (joinsEmoji || stylesEmoji) {
+      out.writeCharCode(rune);
+      continue;
+    }
+    out.write(escapeUntrusted(String.fromCharCode(rune)));
+    final isSkinTone = rune >= 0x1f3fb && rune <= 0x1f3ff;
+    afterEmoji = _isPictograph(rune) || (isSkinTone && afterEmoji);
+  }
+  return out.toString();
+}
+
 String escapeUntrusted(String input) {
   final out = StringBuffer();
   for (final rune in input.runes) {

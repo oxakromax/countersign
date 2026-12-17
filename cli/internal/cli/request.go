@@ -567,7 +567,9 @@ func (a *app) executeRequest(opts requestOptions) int {
 			return a.fail(ExitVerification, "No se puede leer el ejecutable para calcular su huella; no se pidió nada.")
 		}
 	}
-	host, _ := os.Hostname()
+	rawHost, _ := a.deps.Hostname()
+	// Igual que al emparejar: el celular compara este nombre con el del PC.
+	host := adaptDeviceName(rawHost)
 	requester := proc.DetectRequester(a.deps.ProcRoot, os.Getpid())
 
 	inputs := make([]protocol.Input, len(opts.inputs))

@@ -252,9 +252,13 @@ class _RepairViewState extends State<RepairView> {
                   Text(
                     active.isEmpty
                         ? 'No hay credenciales guardadas.'
-                        : 'También se borrarán sus '
-                              '$credentials '
-                              '${credentials == 1 ? 'credencial guardada' : 'credenciales guardadas'}.',
+                        : switch (credentials) {
+                            0 => 'No hay credenciales guardadas.',
+                            1 => 'También se borrará la credencial guardada.',
+                            _ =>
+                              'También se borrarán las $credentials '
+                                  'credenciales guardadas.',
+                          },
                     style: VbType.body.copyWith(color: colors.secondary),
                   ),
                 ],

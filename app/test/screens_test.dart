@@ -1594,6 +1594,9 @@ void main() {
       await scrollAndTap(tester, find.byKey(const ValueKey('approve-button')));
       expect(h.security.authorizeCalls, 1);
       expect(tester.widget<TextField>(fieldFinder).controller?.text, 'abc');
+      // Con la huella abierta todavía no se envió nada.
+      expect(find.textContaining('No sabemos si llegó'), findsNothing);
+      expect(find.text('Tu respuesta está en curso.'), findsOneWidget);
 
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
       await tester.pump();
@@ -2464,7 +2467,7 @@ void main() {
       );
       expect(find.textContaining('• oxa-pc (1 credencial)'), findsOneWidget);
       expect(
-        find.textContaining('También se borrarán sus 1 credencial guardada'),
+        find.textContaining('También se borrará la credencial guardada'),
         findsOneWidget,
       );
 

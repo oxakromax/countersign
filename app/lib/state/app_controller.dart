@@ -702,7 +702,9 @@ class AppController extends ChangeNotifier {
     final generation = ++_pairingGeneration;
     final PhoneKey phoneKey;
     try {
-      phoneKey = await security.ensurePhoneKey();
+      phoneKey = await security.ensurePhoneKey(
+        createIfMissing: _pairings.isEmpty && _pendingPairings.isEmpty,
+      );
       if (!phoneKey.isHardwareBacked) {
         throw const SecurityException('noHardware');
       }
@@ -1514,6 +1516,11 @@ class AppController extends ChangeNotifier {
   // Credenciales guardadas (por emparejamiento)
   // ------------------------------------------------------------------
 
+  /// La llave de credenciales solo se crea si todavía no hay ninguna guardada:
+  /// crearla con credenciales existentes las dejaría ilegibles para siempre.
+  bool get _canCreateCredentialKey =>
+      _pairings.every((pairing) => pairing.credentials.isEmpty);
+
   StoredPairing? pairingForMailbox(String mailbox) {
     for (final pairing in _pairings) {
       if (pairing.mailbox == mailbox) {
@@ -1616,6 +1623,7 @@ class AppController extends ChangeNotifier {
         value: bytes,
         aad: credentialAad(mailbox, name),
         prompt: 'Guardar credencial',
+        createIfMissing: _canCreateCredentialKey,
       );
       final record = StoredCredential(
         name: name,
@@ -1675,6 +1683,7 @@ class AppController extends ChangeNotifier {
         value: bytes,
         aad: credentialAad(mailbox, name),
         prompt: 'Reemplazar credencial',
+        createIfMissing: _canCreateCredentialKey,
       );
       await _storeCredentialUpdate(mailbox, (pairing) {
         final credentials = <StoredCredential>[];
@@ -2144,6 +2153,7 @@ class AppController extends ChangeNotifier {
                   value: bytes,
                   aad: credentialAad(request.mailbox, saveName),
                   prompt: 'Guardar credencial',
+                  createIfMissing: _canCreateCredentialKey,
                 );
                 pendingSaves.add(
                   _PendingCredentialSave(name: saveName, cipher: cipher),

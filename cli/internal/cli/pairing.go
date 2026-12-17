@@ -240,7 +240,7 @@ func (a *app) runPair(args []string) int {
 	}
 	pcToken := protocol.B64(pcTokenBytes)
 	clear(pcTokenBytes)
-	rawHost, _ := os.Hostname()
+	rawHost, _ := a.deps.Hostname()
 	pcName := adaptDeviceName(rawHost)
 
 	pcPair, err := protocol.NewPCPairing(mailbox, pcPub, pcName)

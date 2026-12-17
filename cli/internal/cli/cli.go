@@ -46,6 +46,7 @@ type Streams struct {
 type Deps struct {
 	Getenv       func(string) string
 	Now          func() time.Time
+	Hostname     func() (string, error)
 	ProcRoot     string
 	PollInterval time.Duration
 	PendingDelay time.Duration
@@ -58,6 +59,7 @@ func DefaultDeps() *Deps {
 	return &Deps{
 		Getenv:       os.Getenv,
 		Now:          time.Now,
+		Hostname:     os.Hostname,
 		ProcRoot:     "/proc",
 		PollInterval: 2 * time.Second,
 		PendingDelay: 50 * time.Millisecond,
@@ -79,6 +81,9 @@ func (a *app) fillDefaults() {
 	}
 	if a.deps.Now == nil {
 		a.deps.Now = time.Now
+	}
+	if a.deps.Hostname == nil {
+		a.deps.Hostname = os.Hostname
 	}
 	if a.deps.ProcRoot == "" {
 		a.deps.ProcRoot = "/proc"

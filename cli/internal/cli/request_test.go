@@ -967,6 +967,31 @@ func TestRequestRequesterFromProc(t *testing.T) {
 	}
 }
 
+// El celular avisa si el equipo no coincide con el nombre emparejado: los dos
+// deben pasar por la misma adaptación o un nombre raro avisaría siempre.
+func TestRequestHostMatchesPairedName(t *testing.T) {
+	fx := newFixture(t)
+	deps := defaultTestDeps()
+	raw := " equipo\u202e\tde " + strings.Repeat("x", 80)
+	deps.Hostname = func() (string, error) { return raw, nil }
+	done, _, _ := startCLI(t, []string{"pedir", "--motivo", "equipo", "--env", "TOKEN", "--", "true"}, &mockTerminal{}, deps)
+	env, err := fx.fake.WaitForPendingRequest(fx.mailbox, 3*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req, _ := openPending(t, fx, env)
+	if want := adaptDeviceName(raw); req.Host != want || !protocol.ValidDeviceName(req.Host) {
+		t.Fatalf("host %q, quiero %q", req.Host, want)
+	}
+	_, res := denyPending(t, fx, env)
+	if err := fx.fake.PhonePutResponse(fx.phone, fx.mailbox, env.ID, res); err != nil {
+		t.Fatal(err)
+	}
+	if out := awaitResult(t, done, 5*time.Second); out.code != ExitDenied {
+		t.Fatalf("código %d", out.code)
+	}
+}
+
 func TestVenceAcceptedRange(t *testing.T) {
 	fx := newFixture(t)
 	for _, dur := range []string{"30s", "15m"} {

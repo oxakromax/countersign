@@ -217,6 +217,7 @@ class FakeSecurityService implements SecurityService {
   int completeCalls = 0;
   int cancelCalls = 0;
   int encryptCalls = 0;
+  final List<bool> encryptCreateFlags = <bool>[];
   int decryptCalls = 0;
   int reencryptCalls = 0;
   int deleteKeyCalls = 0;
@@ -249,7 +250,7 @@ class FakeSecurityService implements SecurityService {
   }
 
   @override
-  Future<PhoneKey> ensurePhoneKey() async {
+  Future<PhoneKey> ensurePhoneKey({required bool createIfMissing}) async {
     ensureKeyCalls++;
     final error = ensureKeyError;
     if (error != null) {
@@ -257,6 +258,9 @@ class FakeSecurityService implements SecurityService {
     }
     if (!hardwareSupported) {
       throw const SecurityException('noHardware');
+    }
+    if (!hasKey && !createIfMissing) {
+      throw const SecurityException('unavailable');
     }
     hasKey = true;
     return PhoneKey(
@@ -313,8 +317,10 @@ class FakeSecurityService implements SecurityService {
     required Uint8List value,
     required Uint8List aad,
     required String prompt,
+    required bool createIfMissing,
   }) async {
     encryptCalls++;
+    encryptCreateFlags.add(createIfMissing);
     callOrder.add('encrypt');
     final handler = onEncryptCredential;
     if (handler != null) {

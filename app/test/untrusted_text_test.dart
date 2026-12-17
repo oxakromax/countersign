@@ -89,6 +89,19 @@ void main() {
     expect(hasNonLatinLetters('123 /usr/bin/npm --access public'), isFalse);
   });
 
+  test('el motivo muestra emojis comunes y sigue marcando invisibles', () {
+    const emojis = 'Publicar ⚠\uFE0F y ❤\uFE0F\u200D🔥 👩🏽\u200D💻';
+    expect(escapeUntrustedReason(emojis), emojis);
+    expect(escapeUntrusted('⚠\uFE0F'), '⚠[U+FE0F]');
+    expect(escapeUntrustedReason('a\uFE0Fb'), 'a[U+FE0F]b');
+    expect(escapeUntrustedReason('a\u200Db'), 'a[U+200D]b');
+    expect(escapeUntrustedReason('🔥\u200Db'), '🔥[U+200D]b');
+    expect(escapeUntrustedReason('🔥 \u200D🔥'), '🔥 [U+200D]🔥');
+    expect(escapeUntrustedReason('⚠\uFE0F\uFE0F'), '⚠\uFE0F[U+FE0F]');
+    expect(escapeUntrustedReason('x\u202Ey'), 'x[U+202E]y');
+    expect(escapeUntrustedReason('x\uD800y'), 'x[U+D800]y');
+  });
+
   testWidgets('UntrustedText muestra el escape en LTR', (tester) async {
     await tester.pumpWidget(
       const MaterialApp(home: Scaffold(body: UntrustedText('uno\u202Edos'))),

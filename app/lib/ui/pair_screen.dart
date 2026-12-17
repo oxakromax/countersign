@@ -112,7 +112,8 @@ class _PairScreenState extends State<PairScreen> {
         'Las huellas de este celular cambiaron. Hay que volver a emparejar '
             'y crear llaves nuevas.',
       'unavailable' =>
-        'El teléfono no pudo preparar la llave protegida. Inténtalo de nuevo.',
+        'El teléfono no pudo preparar la llave protegida. Inténtalo de nuevo. '
+            'Si sigue igual, desempareja los PC guardados y empareja otra vez.',
       'hardware' =>
         'No se pudo crear una clave protegida por hardware en este teléfono. '
             'Por seguridad no se emparejó.',

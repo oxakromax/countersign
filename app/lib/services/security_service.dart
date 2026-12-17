@@ -51,7 +51,10 @@ class AuthOutcome {
 /// implementación falsa; la app real nunca aprueba sin pasar por aquí.
 abstract class SecurityService {
   Future<SecurityStatus> status();
-  Future<PhoneKey> ensurePhoneKey();
+
+  /// Con [createIfMissing] en false, una llave ausente es «unavailable»: nunca
+  /// se crea otra que reemplace la que usan los emparejamientos guardados.
+  Future<PhoneKey> ensurePhoneKey({required bool createIfMissing});
   Future<void> deletePhoneKey();
   Future<String> deviceName();
 
@@ -63,6 +66,7 @@ abstract class SecurityService {
     required Uint8List value,
     required Uint8List aad,
     required String prompt,
+    required bool createIfMissing,
   });
   Future<Uint8List> decryptCredential({
     required String ciphertext,
@@ -111,9 +115,11 @@ class MethodChannelSecurityService implements SecurityService {
   }
 
   @override
-  Future<PhoneKey> ensurePhoneKey() async {
+  Future<PhoneKey> ensurePhoneKey({required bool createIfMissing}) async {
     try {
-      final raw = await _channel.invokeMethod<Object?>('ensurePhoneKey');
+      final raw = await _channel.invokeMethod<Object?>('ensurePhoneKey', {
+        'createIfMissing': createIfMissing,
+      });
       final map = _asMap(raw);
       final spkiRaw = map['spki'];
       final level = map['level'];
@@ -204,12 +210,14 @@ class MethodChannelSecurityService implements SecurityService {
     required Uint8List value,
     required Uint8List aad,
     required String prompt,
+    required bool createIfMissing,
   }) async {
     try {
       final raw = await _channel.invokeMethod<Object?>('encryptCredential', {
         'value': value,
         'aad': aad,
         'prompt': prompt,
+        'createIfMissing': createIfMissing,
       });
       if (raw is! String || raw.isEmpty) {
         throw const SecurityException('badResponse');

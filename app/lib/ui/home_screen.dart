@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../protocol/protocol.dart' show inputTypeSecret;
 import '../state/app_controller.dart';
+import '../text/untrusted.dart' show escapeUntrustedReason;
 import 'common.dart';
 import 'pair_screen.dart';
 import 'request_screen.dart';
@@ -378,7 +379,7 @@ class _PendingCard extends StatelessWidget {
       semanticLabel:
           'Abrir solicitud de ${escapeUntrusted(payload.requester)}, '
           'dice ser, desde ${escapeUntrusted(pending.pairing.pcName)}: '
-          '${escapeUntrusted(payload.reason)}',
+          '${escapeUntrustedReason(payload.reason)}',
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -426,8 +427,11 @@ class _PendingCard extends StatelessWidget {
             ],
           ),
           const SizedBox(height: VbSpace.s4),
-          UntrustedText(
-            payload.reason.isEmpty ? '(sin motivo)' : payload.reason,
+          Text(
+            payload.reason.isEmpty
+                ? '(sin motivo)'
+                : escapeUntrustedReason(payload.reason),
+            textDirection: TextDirection.ltr,
             style: VbType.cardTitle.copyWith(color: colors.text),
           ),
           if (payload.command.isNotEmpty) ...[

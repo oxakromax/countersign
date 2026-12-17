@@ -425,10 +425,13 @@ class _RequestScreenState extends State<RequestScreen>
   String? _actionHint({
     required bool offline,
     required bool commandReady,
-    required bool uncertain,
+    required bool responsePending,
   }) {
-    if (uncertain) {
+    if (controller.isRetrying(request.mailbox, request.id)) {
       return 'No sabemos si llegó tu respuesta. Reintentando.';
+    }
+    if (responsePending) {
+      return 'Tu respuesta está en curso.';
     }
     if (offline) {
       return 'Podrás responder cuando vuelva la conexión.';
@@ -790,17 +793,17 @@ class _RequestScreenState extends State<RequestScreen>
         }
         final remaining = request.expiresAt - now;
         final offline = _offline || controller.offline;
-        final uncertain = _responsePending;
+        final responsePending = _responsePending;
         final unavailable = controller.biometricUnavailable;
         final commandReady = payload.command.isEmpty || _commandSeen;
         final fieldsReady = _entries.every(_entryComplete);
-        final canDeny = !_busy && !uncertain && !offline;
+        final canDeny = !_busy && !responsePending && !offline;
         final canApprove =
             canDeny && !unavailable && commandReady && fieldsReady;
         final hint = _actionHint(
           offline: offline,
           commandReady: commandReady,
-          uncertain: uncertain,
+          responsePending: responsePending,
         );
         final invisibleLabels = _invisibleArgumentLabels();
         final nonLatin = _nonLatinFields();
@@ -1107,8 +1110,11 @@ class _RequestScreenState extends State<RequestScreen>
           ),
         ),
         const SizedBox(height: VbSpace.s4),
-        UntrustedText(
-          payload.reason.isEmpty ? '(sin motivo)' : payload.reason,
+        Text(
+          payload.reason.isEmpty
+              ? '(sin motivo)'
+              : escapeUntrustedReason(payload.reason),
+          textDirection: TextDirection.ltr,
           style: VbType.reason.copyWith(color: colors.text),
         ),
         const SizedBox(height: VbSpace.s4),
