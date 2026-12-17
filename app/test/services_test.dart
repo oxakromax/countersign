@@ -1,0 +1,329 @@
+import 'dart:convert';
+import 'dart:typed_data';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:vistobueno/protocol/protocol.dart';
+import 'package:vistobueno/services/push_service.dart';
+import 'package:vistobueno/services/worker_client.dart';
+import 'package:vistobueno/state/stored_state.dart';
+
+import 'support/fakes.dart';
+
+void main() {
+  group('push', () {
+    test('notificación genérica y payload solo con m e id', () {
+      expect(pendingNotificationText, 'Tienes una solicitud pendiente');
+      expect(pendingNotificationText, isNot(contains('motivo')));
+      const target = PushTarget(mailbox: 'buzon', requestId: 'id-1');
+      final payload = encodePushPayload(target);
+      final decoded = jsonDecode(payload) as Map<String, dynamic>;
+      expect(decoded.keys.toSet(), {'m', 'id'});
+      expect(decoded['m'], 'buzon');
+      expect(decoded['id'], 'id-1');
+      expect(decodePushPayload(payload), target);
+      expect(decodePushPayload(''), isNull);
+      expect(decodePushPayload('no-json'), isNull);
+      expect(decodePushPayload('{"m":"x"}'), isNull);
+      expect(
+        pushTargetFromData(<String, dynamic>{
+          'm': 'buzon',
+          'id': 'id-1',
+          'reason': 'no debe usarse',
+          'command': 'secreto',
+        }),
+        target,
+      );
+      expect(pushTargetFromData(<String, dynamic>{'m': 1, 'id': 'x'}), isNull);
+    });
+
+    test('sin dart-define no hay push y la app sigue', () async {
+      expect(FcmConfig.isConfigured, isFalse);
+      final service = createPushService();
+      expect(service, isA<NoopPushService>());
+      await service.initialize();
+      expect(await service.getToken(), isNull);
+      expect(await service.onNotificationOpened.isEmpty, isTrue);
+      expect(await service.onMessage.isEmpty, isTrue);
+      await service.dispose();
+    });
+  });
+
+  group('Worker HTTP', () {
+    final base = Uri.parse('https://worker.example');
+    final keysFuture = testKeys();
+
+    test(
+      'emparejar, obtener, responder, push y borrar usan las rutas y token',
+      () async {
+        final keys = await keysFuture;
+        final calls = <http.Request>[];
+        final client = HttpWorkerClient(
+          allowLocalHttp: false,
+          client: MockClient((request) async {
+            calls.add(request);
+            final path = request.url.path;
+            if (request.method == 'PUT' && path.endsWith('/pairing')) {
+              return http.Response('', 204);
+            }
+            if (request.method == 'GET' && path.endsWith('/requests')) {
+              final envelope = await testEnvelope(
+                keys: keys,
+                payload: await testPayload(
+                  createdAt: 1800000000,
+                  expiresAt: 1800000300,
+                ),
+              );
+              return http.Response(
+                jsonEncode({
+                  'requests': [envelope.toJson()],
+                }),
+                200,
+              );
+            }
+            if (request.method == 'PUT' && path.endsWith('/response')) {
+              return http.Response('', 204);
+            }
+            if (request.method == 'PUT' && path.endsWith('/push')) {
+              return http.Response('', 204);
+            }
+            if (request.method == 'DELETE') {
+              return http.Response('', 204);
+            }
+            return http.Response('{"error":"no"}', 500);
+          }),
+        );
+
+        await client.putPairing(
+          baseUrl: base,
+          mailbox: testMailbox,
+          phoneToken: keys.phoneToken,
+          spki: testPhSpki,
+          name: 'POCO',
+          mac: 'mac-falso',
+          pushToken: 'push-falso',
+        );
+        expect(calls.last.followRedirects, isFalse);
+        expect(
+          calls.last.headers['Authorization'],
+          'Bearer ${keys.phoneToken}',
+        );
+        final pairBody = jsonDecode(calls.last.body) as Map<String, dynamic>;
+        expect(pairBody['spki'], testPhSpki);
+        expect(pairBody['name'], 'POCO');
+        expect(pairBody['mac'], 'mac-falso');
+        expect(pairBody['pushToken'], 'push-falso');
+
+        final requests = await client.getRequests(
+          baseUrl: base,
+          mailbox: testMailbox,
+          phoneToken: keys.phoneToken,
+        );
+        expect(requests, hasLength(1));
+        expect(requests.single.expiresAt, 1800000300);
+
+        final wire = WireResponse(
+          body: b64Encode(utf8Bytes('{}')),
+          alg: algHS256,
+          sig: b64Encode(Uint8List(32)),
+        );
+        final upload = await client.putResponse(
+          baseUrl: base,
+          mailbox: testMailbox,
+          phoneToken: keys.phoneToken,
+          requestId: requests.single.id,
+          response: wire,
+        );
+        expect(upload, ResponseUploadResult.sent);
+        final responseBody =
+            jsonDecode(calls.last.body) as Map<String, dynamic>;
+        expect(responseBody['alg'], algHS256);
+
+        await client.putPush(
+          baseUrl: base,
+          mailbox: testMailbox,
+          phoneToken: keys.phoneToken,
+          pushToken: 'tok',
+        );
+        await client.deleteMailbox(
+          baseUrl: base,
+          mailbox: testMailbox,
+          phoneToken: keys.phoneToken,
+        );
+      },
+    );
+
+    test('mapea 401, 409, 410, JSON inválido y sin conexión', () async {
+      final keys = await keysFuture;
+      Future<WorkerClient> clientWith(http.Response response) async {
+        return HttpWorkerClient(
+          allowLocalHttp: false,
+          client: MockClient((_) async => response),
+        );
+      }
+
+      final unauthorized = await clientWith(
+        http.Response('{"error":"token"}', 401),
+      );
+      await expectLater(
+        unauthorized.getRequests(
+          baseUrl: base,
+          mailbox: testMailbox,
+          phoneToken: keys.phoneToken,
+        ),
+        throwsA(
+          isA<WorkerException>().having(
+            (e) => e.kind,
+            'kind',
+            WorkerErrorKind.unauthorized,
+          ),
+        ),
+      );
+
+      final conflict = await clientWith(
+        http.Response('{"error":"existe"}', 409),
+      );
+      await expectLater(
+        conflict.putPairing(
+          baseUrl: base,
+          mailbox: testMailbox,
+          phoneToken: keys.phoneToken,
+          spki: 'x',
+          name: 'x',
+          mac: 'x',
+          pushToken: '',
+        ),
+        throwsA(
+          isA<WorkerException>().having(
+            (e) => e.kind,
+            'kind',
+            WorkerErrorKind.conflict,
+          ),
+        ),
+      );
+
+      final gone = await clientWith(http.Response('', 410));
+      expect(
+        await gone.putResponse(
+          baseUrl: base,
+          mailbox: testMailbox,
+          phoneToken: keys.phoneToken,
+          requestId: 'x',
+          response: const WireResponse(body: '', alg: algHS256, sig: ''),
+        ),
+        ResponseUploadResult.expired,
+      );
+      final conflictResponse = await clientWith(http.Response('', 409));
+      expect(
+        await conflictResponse.putResponse(
+          baseUrl: base,
+          mailbox: testMailbox,
+          phoneToken: keys.phoneToken,
+          requestId: 'x',
+          response: const WireResponse(body: '', alg: algHS256, sig: ''),
+        ),
+        ResponseUploadResult.alreadyAnswered,
+      );
+
+      final malformed = await clientWith(http.Response('no-json', 200));
+      await expectLater(
+        malformed.getRequests(
+          baseUrl: base,
+          mailbox: testMailbox,
+          phoneToken: keys.phoneToken,
+        ),
+        throwsA(
+          isA<WorkerException>().having(
+            (e) => e.kind,
+            'kind',
+            WorkerErrorKind.badResponse,
+          ),
+        ),
+      );
+
+      final pending = await clientWith(http.Response('{"requests":[]}', 409));
+      expect(
+        await pending.getRequests(
+          baseUrl: base,
+          mailbox: testMailbox,
+          phoneToken: keys.phoneToken,
+        ),
+        isEmpty,
+      );
+
+      final offline = HttpWorkerClient(
+        allowLocalHttp: false,
+        client: MockClient((_) async => throw http.ClientException('sin red')),
+      );
+      await expectLater(
+        offline.getRequests(
+          baseUrl: base,
+          mailbox: testMailbox,
+          phoneToken: keys.phoneToken,
+        ),
+        throwsA(
+          isA<WorkerException>().having(
+            (e) => e.kind,
+            'kind',
+            WorkerErrorKind.offline,
+          ),
+        ),
+      );
+
+      final localBlocked = HttpWorkerClient(
+        allowLocalHttp: false,
+        client: MockClient((_) async => http.Response('', 204)),
+      );
+      await expectLater(
+        localBlocked.deleteMailbox(
+          baseUrl: Uri.parse('http://127.0.0.1:8787'),
+          mailbox: testMailbox,
+          phoneToken: keys.phoneToken,
+        ),
+        throwsA(isA<ProtocolException>()),
+      );
+      final localAllowed = HttpWorkerClient(
+        allowLocalHttp: true,
+        client: MockClient((_) async => http.Response('', 204)),
+      );
+      await localAllowed.deleteMailbox(
+        baseUrl: Uri.parse('http://127.0.0.1:8787/base/'),
+        mailbox: testMailbox,
+        phoneToken: keys.phoneToken,
+      );
+    });
+  });
+
+  group('estado guardado', () {
+    test('roundtrip, poda de vencidos y fallo cerrado ante corrupción', () {
+      final answered = AnsweredIds()
+        ..remember(testMailbox, nextTestId(), 1800000000 + 60)
+        ..remember(testMailbox, nextTestId(), 1800000000 + 500);
+      final raw = encodeStoredState(
+        StoredState(pairings: [testStoredPairing()], answered: answered),
+      );
+      final decoded = StoredState.decode(raw, nowSeconds: 1800000000 + 100);
+      expect(decoded.pairings, hasLength(1));
+      expect(decoded.answered.toJson(), hasLength(1));
+      expect(decoded.pairings.single.pcName, 'PC de prueba');
+
+      expect(StoredState.decode(null, nowSeconds: 0).pairings, isEmpty);
+      expect(StoredState.decode('{', nowSeconds: 0).pairings, isEmpty);
+      expect(
+        StoredState.decode(
+          '{"v":2,"pairings":[],"answered":{}}',
+          nowSeconds: 0,
+        ).pairings,
+        isEmpty,
+      );
+      expect(
+        StoredState.decode(
+          '{"v":1,"pairings":[{"mailbox":"x"}],"answered":{}}',
+          nowSeconds: 0,
+        ).pairings,
+        isEmpty,
+      );
+    });
+  });
+}
