@@ -1,10 +1,12 @@
-import { env, reset, runDurableObjectAlarm } from "cloudflare:test";
+import { env, listDurableObjectIds, reset, runDurableObjectAlarm } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { b64urlDecodeStrict, hashToken } from "../src/crypto";
 import { handleFetch } from "../src/index";
 import type { Env } from "../src/mailbox";
 import { resetSharedNotifier } from "../src/notifier";
 import {
+  ABANDONED_AFTER_SECONDS,
+  ACTIVITY_TOUCH_INTERVAL_SECONDS,
   CREATE_RATE_LIMIT_MAX,
   MAX_BODY_BYTES,
   MAX_PENDING_REQUESTS,
@@ -28,7 +30,10 @@ import {
   pairMailbox,
   postRequest,
   putResponse,
+  readLastUsedAt,
   requestBody,
+  revealMailbox,
+  setLastUsedAt,
   setPairingExpiresAt,
   setRequestExpiresAt,
   storedPushToken,
@@ -68,6 +73,7 @@ describe("API del Worker", () => {
   });
 
   it("usa los vectores del protocolo para hashes y cuerpos de ejemplo", async () => {
+    expect(await hashToken(vectors.pairing.pairToken)).toBe(vectors.pairing.pairTokenHash);
     expect(await hashToken(vectors.phoneToken)).toBe(vectors.phoneTokenHash);
     expect(await hashTokenIndependent(vectors.phoneToken)).toBe(vectors.phoneTokenHash);
 
@@ -76,8 +82,10 @@ describe("API del Worker", () => {
     const created = await createMailbox({
       mailbox: vectors.mailbox,
       pcToken,
+      pairToken: vectors.pairing.pairToken,
       phoneToken: vectors.phoneToken,
       pcTokenHash,
+      pairTokenHash: vectors.pairing.pairTokenHash,
       phoneTokenHash: vectors.phoneTokenHash,
     });
     expect(created.mailbox).toBe(vectors.mailbox);
@@ -85,11 +93,12 @@ describe("API del Worker", () => {
     const now = Math.floor(Date.now() / 1000);
     const pairingResponse = await api(`/v1/mailboxes/${vectors.mailbox}/pairing`, {
       method: "PUT",
-      headers: jsonHeaders(created.phoneToken),
+      headers: jsonHeaders(created.pairToken),
       body: JSON.stringify({
-        spki: vectors.spki,
-        name: vectors.name,
-        mac: vectors.pairMac,
+        spki: vectors.pairing.offer.spki,
+        ephPub: vectors.pairing.offer.ephPub,
+        name: vectors.pairing.offer.name,
+        mac: vectors.pairing.offer.mac,
         pushToken: "",
       }),
     });
@@ -100,14 +109,28 @@ describe("API del Worker", () => {
     });
     expect(getPairingResponse.status).toBe(200);
     expect(await getPairingResponse.json()).toEqual({
-      spki: vectors.spki,
-      name: vectors.name,
-      mac: vectors.pairMac,
+      spki: vectors.pairing.offer.spki,
+      ephPub: vectors.pairing.offer.ephPub,
+      name: vectors.pairing.offer.name,
+      mac: vectors.pairing.offer.mac,
     });
+
+    const revealResponse = await api(`/v1/mailboxes/${vectors.mailbox}/pairing/reveal`, {
+      method: "PUT",
+      headers: jsonHeaders(created.pcToken),
+      body: JSON.stringify(vectors.pairing.reveal),
+    });
+    expect(revealResponse.status).toBe(204);
+    const getRevealResponse = await api(`/v1/mailboxes/${vectors.mailbox}/pairing/reveal`, {
+      headers: created.pairHeaders,
+    });
+    expect(getRevealResponse.status).toBe(200);
+    expect(await getRevealResponse.json()).toEqual(vectors.pairing.reveal);
 
     const confirmResponse = await api(`/v1/mailboxes/${vectors.mailbox}/pairing/confirm`, {
       method: "POST",
-      headers: created.pcHeaders,
+      headers: jsonHeaders(created.pcToken),
+      body: JSON.stringify({ phoneTokenHash: vectors.phoneTokenHash }),
     });
     expect(confirmResponse.status).toBe(204);
 
@@ -170,7 +193,7 @@ describe("API del Worker", () => {
     const body = {
       mailbox: newId(),
       pcTokenHash: await hashTokenIndependent(newToken()),
-      phoneTokenHash: vectors.phoneTokenHash,
+      pairTokenHash: vectors.pairing.pairTokenHash,
     };
     const created = await api("/v1/mailboxes", {
       method: "POST",
@@ -229,8 +252,9 @@ describe("API del Worker", () => {
       { ...body, mailbox: vectors.mailbox + "A" },
       { ...body, mailbox: `+${vectors.mailbox.slice(1)}` },
       { ...body, pcTokenHash: "x" },
-      { ...body, phoneTokenHash: `${vectors.phoneTokenHash}A` },
+      { ...body, pairTokenHash: `${vectors.pairing.pairTokenHash}A` },
       { mailbox: body.mailbox, pcTokenHash: body.pcTokenHash },
+      { mailbox: newId(), pcTokenHash: body.pcTokenHash, phoneTokenHash: body.pairTokenHash },
     ];
     for (const invalid of invalidBodies) {
       await expectJsonError(
@@ -245,20 +269,58 @@ describe("API del Worker", () => {
     }
   });
 
-  it("responde 503 al crear buzones si falta ENROLL_TOKEN", async () => {
-    const noEnrollEnv = Object.create(env) as Env;
-    Object.defineProperty(noEnrollEnv, "ENROLL_TOKEN", { value: undefined, enumerable: true });
+  it("desactiva el alta con ENROLL_TOKEN ausente o de menos de 32 caracteres y avisa sin el valor", async () => {
+    const cases: { token: string | undefined; supplied?: string }[] = [
+      { token: undefined },
+      { token: "", supplied: "cualquier-token" },
+      { token: "x".repeat(31), supplied: "x".repeat(31) },
+    ];
+    for (const item of cases) {
+      const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+      try {
+        const overrideEnv = Object.create(env) as Env;
+        Object.defineProperty(overrideEnv, "ENROLL_TOKEN", {
+          value: item.token,
+          enumerable: true,
+        });
+        const request = new Request(`${BASE_URL}/v1/mailboxes`, {
+          method: "POST",
+          headers: jsonHeaders(item.supplied ?? "token-falso"),
+          body: JSON.stringify({
+            mailbox: newId(),
+            pcTokenHash: await hashTokenIndependent(newToken()),
+            pairTokenHash: await hashTokenIndependent(newToken()),
+          }),
+        });
+        const response = await handleFetch(request, overrideEnv);
+        await expectJsonError(response, 401, "unauthorized");
+        expect(warnSpy).toHaveBeenCalledTimes(1);
+        const logged = (warnSpy.mock.calls[0] ?? []).map(String).join(" ");
+        expect(logged).toContain("ENROLL_TOKEN");
+        if (item.token !== undefined && item.token.length > 0) {
+          expect(logged).not.toContain(item.token);
+        }
+      } finally {
+        warnSpy.mockRestore();
+      }
+    }
+  });
+
+  it("acepta un ENROLL_TOKEN de exactamente 32 caracteres", async () => {
+    const secret = "z".repeat(32);
+    const overrideEnv = Object.create(env) as Env;
+    Object.defineProperty(overrideEnv, "ENROLL_TOKEN", { value: secret, enumerable: true });
     const request = new Request(`${BASE_URL}/v1/mailboxes`, {
       method: "POST",
-      headers: jsonHeaders(ENROLL_TOKEN),
+      headers: jsonHeaders(secret),
       body: JSON.stringify({
         mailbox: newId(),
         pcTokenHash: await hashTokenIndependent(newToken()),
-        phoneTokenHash: await hashTokenIndependent(newToken()),
+        pairTokenHash: await hashTokenIndependent(newToken()),
       }),
     });
-    const response = await handleFetch(request, noEnrollEnv);
-    await expectJsonError(response, 503, "service_unavailable");
+    const response = await handleFetch(request, overrideEnv);
+    expect(response.status).toBe(201);
   });
 
   it("da 401 idéntico para token inválido y buzón inexistente sin crear almacenamiento", async () => {
@@ -304,46 +366,92 @@ describe("API del Worker", () => {
     expect(await getExistingWithInvalid.text()).toBe('{"error":"unauthorized"}');
   });
 
-  it("empareja, consulta, confirma y rechaza tokens cruzados y campos inválidos", async () => {
+  it("empareja con oferta y revelación nuevas, valida campos y restringe tokens por etapa", async () => {
     const mailbox = await createMailbox();
+    const offer = vectors.pairing.offer;
+    const reveal = vectors.pairing.reveal;
 
     const before = await api(`/v1/mailboxes/${mailbox.mailbox}/pairing`, {
       headers: mailbox.pcHeaders,
     });
     await expectJsonError(before, 404, "not_found");
+    const revealBefore = await api(`/v1/mailboxes/${mailbox.mailbox}/pairing/reveal`, {
+      headers: mailbox.pairHeaders,
+    });
+    await expectJsonError(revealBefore, 404, "not_found");
 
-    const pcOnPhoneRoute = await api(`/v1/mailboxes/${mailbox.mailbox}/pairing`, {
-      method: "PUT",
-      headers: jsonHeaders(mailbox.pcToken),
-      body: JSON.stringify({
-        spki: vectors.spki,
-        name: vectors.name,
-        mac: vectors.pairMac,
-        pushToken: "",
+    const pairRouteBody = {
+      spki: offer.spki,
+      ephPub: offer.ephPub,
+      name: offer.name,
+      mac: offer.mac,
+      pushToken: "",
+    };
+    await expectJsonError(
+      await api(`/v1/mailboxes/${mailbox.mailbox}/pairing`, {
+        method: "PUT",
+        headers: jsonHeaders(mailbox.pcToken),
+        body: JSON.stringify(pairRouteBody),
       }),
-    });
-    await expectJsonError(pcOnPhoneRoute, 401, "unauthorized");
-
-    const phoneOnPcRoute = await api(`/v1/mailboxes/${mailbox.mailbox}/pairing`, {
-      headers: mailbox.phoneHeaders,
-    });
-    await expectJsonError(phoneOnPcRoute, 401, "unauthorized");
+      401,
+      "unauthorized",
+    );
+    await expectJsonError(
+      await api(`/v1/mailboxes/${mailbox.mailbox}/pairing`, {
+        method: "PUT",
+        headers: jsonHeaders(mailbox.phoneToken),
+        body: JSON.stringify(pairRouteBody),
+      }),
+      401,
+      "unauthorized",
+    );
+    await expectJsonError(
+      await api(`/v1/mailboxes/${mailbox.mailbox}/pairing`, {
+        headers: mailbox.pairHeaders,
+      }),
+      401,
+      "unauthorized",
+    );
+    await expectJsonError(
+      await api(`/v1/mailboxes/${mailbox.mailbox}/pairing/reveal`, {
+        method: "PUT",
+        headers: jsonHeaders(mailbox.pcToken),
+        body: JSON.stringify(reveal),
+      }),
+      409,
+      "conflict",
+    );
+    await expectJsonError(
+      await api(`/v1/mailboxes/${mailbox.mailbox}/pairing/confirm`, {
+        method: "POST",
+        headers: jsonHeaders(mailbox.pcToken),
+        body: JSON.stringify({ phoneTokenHash: mailbox.phoneTokenHash }),
+      }),
+      409,
+      "conflict",
+    );
 
     const invalidPairings = [
-      { spki: "no-es-spki", name: vectors.name, mac: vectors.pairMac, pushToken: "" },
-      { spki: vectors.spki, name: "", mac: vectors.pairMac, pushToken: "" },
-      { spki: vectors.spki, name: "x".repeat(257), mac: vectors.pairMac, pushToken: "" },
-      { spki: vectors.spki, name: "con\u0000control", mac: vectors.pairMac, pushToken: "" },
-      { spki: vectors.spki, name: vectors.name, mac: "corto", pushToken: "" },
-      { spki: vectors.spki, name: vectors.name, mac: vectors.pairMac, pushToken: "con espacio" },
-      { spki: vectors.spki, name: vectors.name, mac: vectors.pairMac, pushToken: "x".repeat(4097) },
-      { spki: vectors.spki, name: vectors.name, mac: vectors.pairMac },
+      { ...pairRouteBody, spki: "no-es-spki" },
+      { ...pairRouteBody, ephPub: offer.ephPub.slice(0, 42) },
+      { ...pairRouteBody, ephPub: `${offer.ephPub}A` },
+      { ...pairRouteBody, name: "" },
+      { ...pairRouteBody, name: "x".repeat(65) },
+      { ...pairRouteBody, name: "con\u0000control" },
+      { ...pairRouteBody, name: "con\u0085c1" },
+      { ...pairRouteBody, name: "con\nsalto" },
+      { ...pairRouteBody, name: "con\u202Emarca" },
+      { ...pairRouteBody, name: "con\u00a0espacio" },
+      { ...pairRouteBody, mac: "corto" },
+      { ...pairRouteBody, pushToken: "con espacio" },
+      { ...pairRouteBody, pushToken: "x".repeat(4097) },
+      { spki: offer.spki, name: offer.name, mac: offer.mac, pushToken: "" },
     ];
     for (const invalid of invalidPairings) {
       await expectJsonError(
         await api(`/v1/mailboxes/${mailbox.mailbox}/pairing`, {
           method: "PUT",
-          headers: jsonHeaders(mailbox.phoneToken),
+          headers: jsonHeaders(mailbox.pairToken),
           body: JSON.stringify(invalid),
         }),
         400,
@@ -351,16 +459,11 @@ describe("API del Worker", () => {
       );
     }
 
-    await pairMailbox(mailbox);
+    await pairMailbox(mailbox, { pushToken: "token-emparejamiento" });
     const secondPairing = await api(`/v1/mailboxes/${mailbox.mailbox}/pairing`, {
       method: "PUT",
-      headers: jsonHeaders(mailbox.phoneToken),
-      body: JSON.stringify({
-        spki: vectors.spki,
-        name: vectors.name,
-        mac: vectors.pairMac,
-        pushToken: "",
-      }),
+      headers: jsonHeaders(mailbox.pairToken),
+      body: JSON.stringify(pairRouteBody),
     });
     await expectJsonError(secondPairing, 409, "conflict");
 
@@ -369,36 +472,230 @@ describe("API del Worker", () => {
     });
     expect(got.status).toBe(200);
     expect(await got.json()).toEqual({
-      spki: vectors.spki,
-      name: vectors.name,
-      mac: vectors.pairMac,
+      spki: offer.spki,
+      ephPub: offer.ephPub,
+      name: offer.name,
+      mac: offer.mac,
     });
+    await expectJsonError(
+      await api(`/v1/mailboxes/${mailbox.mailbox}/pairing`, {
+        headers: mailbox.pairHeaders,
+      }),
+      401,
+      "unauthorized",
+    );
 
+    await expectJsonError(
+      await api(`/v1/mailboxes/${mailbox.mailbox}/pairing/confirm`, {
+        method: "POST",
+        headers: jsonHeaders(mailbox.pcToken),
+        body: JSON.stringify({ phoneTokenHash: mailbox.phoneTokenHash }),
+      }),
+      409,
+      "conflict",
+    );
+
+    const revealBeforePut = await api(`/v1/mailboxes/${mailbox.mailbox}/pairing/reveal`, {
+      headers: mailbox.pairHeaders,
+    });
+    await expectJsonError(revealBeforePut, 404, "not_found");
+    await expectJsonError(
+      await api(`/v1/mailboxes/${mailbox.mailbox}/pairing/reveal`, {
+        method: "PUT",
+        headers: jsonHeaders(mailbox.pairToken),
+        body: JSON.stringify(reveal),
+      }),
+      401,
+      "unauthorized",
+    );
+
+    const invalidReveals = [
+      { ...reveal, sigPub: reveal.sigPub.slice(0, 42) },
+      { ...reveal, sigPub: `${reveal.sigPub}A` },
+      { ...reveal, ephPub: reveal.ephPub.slice(0, 42) },
+      { ...reveal, nonce: reveal.nonce.slice(0, 42) },
+      { ...reveal, nonce: `${reveal.nonce}A` },
+      { ...reveal, name: "" },
+      { ...reveal, name: "x".repeat(65) },
+      { ...reveal, name: "con\u0007control" },
+      { ...reveal, name: "con\u200Fmarca" },
+      { ...reveal, name: "con\rretorno" },
+    ];
+    for (const invalid of invalidReveals) {
+      await expectJsonError(
+        await api(`/v1/mailboxes/${mailbox.mailbox}/pairing/reveal`, {
+          method: "PUT",
+          headers: jsonHeaders(mailbox.pcToken),
+          body: JSON.stringify(invalid),
+        }),
+        400,
+        "bad_request",
+      );
+    }
+
+    await revealMailbox(mailbox);
+    await expectJsonError(
+      await api(`/v1/mailboxes/${mailbox.mailbox}/pairing/reveal`, {
+        method: "PUT",
+        headers: jsonHeaders(mailbox.pcToken),
+        body: JSON.stringify(reveal),
+      }),
+      409,
+      "conflict",
+    );
+    await expectJsonError(
+      await api(`/v1/mailboxes/${mailbox.mailbox}/pairing/reveal`, {
+        headers: mailbox.pcHeaders,
+      }),
+      401,
+      "unauthorized",
+    );
+    const gotReveal = await api(`/v1/mailboxes/${mailbox.mailbox}/pairing/reveal`, {
+      headers: mailbox.pairHeaders,
+    });
+    expect(gotReveal.status).toBe(200);
+    expect(await gotReveal.json()).toEqual(reveal);
+
+    await expectJsonError(
+      await api(`/v1/mailboxes/${mailbox.mailbox}/requests`, {
+        method: "POST",
+        headers: jsonHeaders(mailbox.pairToken),
+        body: JSON.stringify(requestBody()),
+      }),
+      401,
+      "unauthorized",
+    );
+    await expectJsonError(
+      await api(`/v1/mailboxes/${mailbox.mailbox}/push`, {
+        method: "PUT",
+        headers: jsonHeaders(mailbox.pairToken),
+        body: JSON.stringify({ pushToken: "" }),
+      }),
+      401,
+      "unauthorized",
+    );
+    await expectJsonError(
+      await api(`/v1/mailboxes/${mailbox.mailbox}/push`, {
+        method: "PUT",
+        headers: jsonHeaders(mailbox.phoneToken),
+        body: JSON.stringify({ pushToken: "" }),
+      }),
+      401,
+      "unauthorized",
+    );
+    await expectJsonError(
+      await api(`/v1/mailboxes/${mailbox.mailbox}/requests`, {
+        headers: mailbox.phoneHeaders,
+      }),
+      401,
+      "unauthorized",
+    );
+    for (const pairAttempt of [
+      () => api(`/v1/mailboxes/${mailbox.mailbox}/requests`, { headers: mailbox.pairHeaders }),
+      () =>
+        api(`/v1/mailboxes/${mailbox.mailbox}/requests/${vectors.envelope.id}/response`, {
+          headers: mailbox.pairHeaders,
+        }),
+      () =>
+        api(`/v1/mailboxes/${mailbox.mailbox}/requests/${vectors.envelope.id}/response`, {
+          method: "PUT",
+          headers: jsonHeaders(mailbox.pairToken),
+          body: JSON.stringify(vectors.approve),
+        }),
+      () =>
+        api(`/v1/mailboxes/${mailbox.mailbox}/requests/${vectors.envelope.id}`, {
+          method: "DELETE",
+          headers: mailbox.pairHeaders,
+        }),
+    ]) {
+      await expectJsonError(await pairAttempt(), 401, "unauthorized");
+    }
     const beforeConfirm = await createEnvelope(mailbox, requestBody());
     await expectJsonError(beforeConfirm, 409, "conflict");
 
-    const phoneConfirm = await api(`/v1/mailboxes/${mailbox.mailbox}/pairing/confirm`, {
-      method: "POST",
-      headers: mailbox.phoneHeaders,
-    });
-    await expectJsonError(phoneConfirm, 401, "unauthorized");
+    await expectJsonError(
+      await api(`/v1/mailboxes/${mailbox.mailbox}/pairing/confirm`, {
+        method: "POST",
+        headers: jsonHeaders(mailbox.pcToken),
+        body: JSON.stringify({}),
+      }),
+      400,
+      "bad_request",
+    );
+    await expectJsonError(
+      await api(`/v1/mailboxes/${mailbox.mailbox}/pairing/confirm`, {
+        method: "POST",
+        headers: jsonHeaders(mailbox.phoneToken),
+        body: JSON.stringify({ phoneTokenHash: mailbox.phoneTokenHash }),
+      }),
+      401,
+      "unauthorized",
+    );
 
     await confirmMailbox(mailbox);
-    const secondConfirm = await api(`/v1/mailboxes/${mailbox.mailbox}/pairing/confirm`, {
-      method: "POST",
-      headers: mailbox.pcHeaders,
-    });
-    expect(secondConfirm.status).toBe(204);
+    await expectJsonError(
+      await api(`/v1/mailboxes/${mailbox.mailbox}/pairing/confirm`, {
+        method: "POST",
+        headers: jsonHeaders(mailbox.pcToken),
+        body: JSON.stringify({ phoneTokenHash: mailbox.phoneTokenHash }),
+      }),
+      409,
+      "conflict",
+    );
+
+    for (const pairAttempt of [
+      () =>
+        api(`/v1/mailboxes/${mailbox.mailbox}/pairing`, {
+          method: "PUT",
+          headers: jsonHeaders(mailbox.pairToken),
+          body: JSON.stringify(pairRouteBody),
+        }),
+      () =>
+        api(`/v1/mailboxes/${mailbox.mailbox}/pairing/reveal`, {
+          headers: mailbox.pairHeaders,
+        }),
+      () => api(`/v1/mailboxes/${mailbox.mailbox}/requests`, { headers: mailbox.pairHeaders }),
+      () => api(`/v1/mailboxes/${mailbox.mailbox}`, { method: "DELETE", headers: mailbox.pairHeaders }),
+    ]) {
+      await expectJsonError(await pairAttempt(), 401, "unauthorized");
+    }
 
     const afterConfirm = await createEnvelope(mailbox, requestBody());
     expect(afterConfirm.status).toBe(201);
-
-    const unpaired = await createMailbox();
-    const confirmWithoutPairing = await api(`/v1/mailboxes/${unpaired.mailbox}/pairing/confirm`, {
-      method: "POST",
-      headers: unpaired.pcHeaders,
+    const pushAfterConfirm = await api(`/v1/mailboxes/${mailbox.mailbox}/push`, {
+      method: "PUT",
+      headers: jsonHeaders(mailbox.phoneToken),
+      body: JSON.stringify({ pushToken: "token-nuevo" }),
     });
-    await expectJsonError(confirmWithoutPairing, 409, "conflict");
+    expect(pushAfterConfirm.status).toBe(204);
+    expect(await storedPushToken(mailbox.mailbox)).toBe("token-nuevo");
+
+    const offerAfterConfirm = await api(`/v1/mailboxes/${mailbox.mailbox}/pairing`, {
+      headers: mailbox.pcHeaders,
+    });
+    await expectJsonError(offerAfterConfirm, 404, "not_found");
+
+    const preserved = await createMailbox();
+    await pairMailbox(preserved, { pushToken: "token-conservado" });
+    await revealMailbox(preserved);
+    await confirmMailbox(preserved);
+    expect(await storedPushToken(preserved.mailbox)).toBe("token-conservado");
+    const stored = await withMailboxDo(preserved.mailbox, (_instance, state) => {
+      const rows = state.storage.sql
+        .exec<{
+          pair_token_hash: string | null;
+          phone_token_hash: string | null;
+          spki: string | null;
+          offer_eph_pub: string | null;
+        }>("SELECT pair_token_hash, phone_token_hash, spki, offer_eph_pub FROM meta WHERE id = 1")
+        .toArray();
+      return rows[0] ?? null;
+    });
+    expect(stored).not.toBeNull();
+    expect(stored?.pair_token_hash).toBeNull();
+    expect(stored?.phone_token_hash).not.toBeNull();
+    expect(stored?.spki).toBeNull();
+    expect(stored?.offer_eph_pub).toBeNull();
   });
 
   it("actualiza y limpia pushToken por el celular", async () => {
@@ -826,9 +1123,18 @@ describe("API del Worker", () => {
       const countRows = state.storage.sql
         .exec<{ c: number }>("SELECT COUNT(*) AS c FROM requests")
         .toArray();
-      return { count: countRows[0]?.c ?? 0, alarm: await state.storage.getAlarm() };
+      const metaRows = state.storage.sql
+        .exec<{ last_used_at: number }>("SELECT last_used_at FROM meta WHERE id = 1")
+        .toArray();
+      return {
+        count: countRows[0]?.c ?? 0,
+        alarm: await state.storage.getAlarm(),
+        lastUsed: metaRows[0]?.last_used_at ?? null,
+      };
     });
-    expect(finalState).toEqual({ count: 0, alarm: null });
+    expect(finalState.count).toBe(0);
+    expect(finalState.lastUsed).not.toBeNull();
+    expect(finalState.alarm).toBe((finalState.lastUsed! + ABANDONED_AFTER_SECONDS) * 1000);
   });
 
   it("deja salir el error de reprogramación dentro de alarm()", async () => {
@@ -860,11 +1166,12 @@ describe("API del Worker", () => {
     await setPairingExpiresAt(mailbox.mailbox, now - 5);
     const putExpired = await api(`/v1/mailboxes/${mailbox.mailbox}/pairing`, {
       method: "PUT",
-      headers: jsonHeaders(mailbox.phoneToken),
+      headers: jsonHeaders(mailbox.pairToken),
       body: JSON.stringify({
-        spki: vectors.spki,
-        name: vectors.name,
-        mac: vectors.pairMac,
+        spki: vectors.pairing.offer.spki,
+        ephPub: vectors.pairing.offer.ephPub,
+        name: vectors.pairing.offer.name,
+        mac: vectors.pairing.offer.mac,
         pushToken: "",
       }),
     });
@@ -1032,11 +1339,12 @@ describe("API del Worker", () => {
     await exhaustPc(pairingMailbox);
     const phonePairing = await api(`/v1/mailboxes/${pairingMailbox.mailbox}/pairing`, {
       method: "PUT",
-      headers: jsonHeaders(pairingMailbox.phoneToken),
+      headers: jsonHeaders(pairingMailbox.pairToken),
       body: JSON.stringify({
-        spki: vectors.spki,
-        name: vectors.name,
-        mac: vectors.pairMac,
+        spki: vectors.pairing.offer.spki,
+        ephPub: vectors.pairing.offer.ephPub,
+        name: vectors.pairing.offer.name,
+        mac: vectors.pairing.offer.mac,
         pushToken: "",
       }),
     });
@@ -1066,7 +1374,7 @@ describe("API del Worker", () => {
         body: JSON.stringify({
           mailbox: newId(),
           pcTokenHash: await hashTokenIndependent(newToken()),
-          phoneTokenHash: await hashTokenIndependent(newToken()),
+          pairTokenHash: await hashTokenIndependent(newToken()),
         }),
       });
       expect(response.status).toBe(201);
@@ -1077,7 +1385,7 @@ describe("API del Worker", () => {
       body: JSON.stringify({
         mailbox: newId(),
         pcTokenHash: await hashTokenIndependent(newToken()),
-        phoneTokenHash: await hashTokenIndependent(newToken()),
+        pairTokenHash: await hashTokenIndependent(newToken()),
       }),
     });
     await expectJsonError(createLimited, 429, "rate_limited");
@@ -1213,6 +1521,181 @@ describe("API del Worker", () => {
       errorSpy.mockRestore();
     }
   });
+
+  it("limita por IP antes de llegar al Durable Object y responde 429 con Retry-After", async () => {
+    const idsBefore = await listDurableObjectIds(env.MAILBOX);
+    const seenKeys: string[] = [];
+    const fakeEnv = Object.create(env) as Env;
+    Object.defineProperty(fakeEnv, "IP_RATE_LIMITER", {
+      value: {
+        limit: async (options: { key: string }) => {
+          seenKeys.push(options.key);
+          return { success: false };
+        },
+      },
+      enumerable: true,
+    });
+    const request = new Request(`${BASE_URL}/v1/mailboxes/${newId()}/pairing`, {
+      headers: {
+        ...bearer(newToken()),
+        "cf-connecting-ip": "203.0.113.10",
+      },
+    });
+    const response = await handleFetch(request, fakeEnv);
+    await expectJsonError(response, 429, "rate_limited");
+    expect(response.headers.get("retry-after")).toBe("60");
+    expect(seenKeys).toEqual(["203.0.113.10"]);
+    const idsAfter = await listDurableObjectIds(env.MAILBOX);
+    expect(idsAfter.length).toBe(idsBefore.length);
+  });
+
+  it("deja seguir la petición si el binding de IP falla o no existe", async () => {
+    const override = (value: unknown): Env => {
+      const custom = Object.create(env) as Env;
+      Object.defineProperty(custom, "IP_RATE_LIMITER", { value, enumerable: true });
+      return custom;
+    };
+    const send = (customEnv: Env, ip: string): Promise<Response> => {
+      const request = new Request(`${BASE_URL}/v1/mailboxes/${newId()}/pairing`, {
+        headers: { ...bearer(newToken()), "cf-connecting-ip": ip },
+      });
+      return handleFetch(request, customEnv);
+    };
+
+    await expectJsonError(await send(override(undefined), "198.51.100.1"), 401, "unauthorized");
+    await expectJsonError(
+      await send(
+        override({
+          limit: async () => {
+            throw new Error("binding roto");
+          },
+        }),
+        "198.51.100.2",
+      ),
+      401,
+      "unauthorized",
+    );
+    const seen: string[] = [];
+    await expectJsonError(
+      await send(
+        override({
+          limit: async (options: { key: string }) => {
+            seen.push(options.key);
+            return { success: true };
+          },
+        }),
+        "198.51.100.3",
+      ),
+      401,
+      "unauthorized",
+    );
+    expect(seen).toEqual(["198.51.100.3"]);
+  });
+
+  it("tiene el binding local de rate limiting disponible", async () => {
+    expect(env.IP_RATE_LIMITER).toBeDefined();
+    const outcome = await env.IP_RATE_LIMITER!.limit({ key: `prueba-${newId()}` });
+    expect(outcome.success).toBe(true);
+  });
+
+  it("programa la alarma a 180 días y actualiza la marca de uso como mucho una vez al día", async () => {
+    const mailbox = await createConfirmedMailbox();
+    const now = Math.floor(Date.now() / 1000);
+    const initialLastUsed = await readLastUsedAt(mailbox.mailbox);
+    expect(initialLastUsed).not.toBeNull();
+    expect(initialLastUsed!).toBeGreaterThanOrEqual(now - 2);
+    expect(initialLastUsed!).toBeLessThanOrEqual(now + 1);
+    expect(
+      await withMailboxDo(mailbox.mailbox, (_instance, state) => state.storage.getAlarm()),
+    ).toBe((initialLastUsed! + ABANDONED_AFTER_SECONDS) * 1000);
+
+    const recent = now - ACTIVITY_TOUCH_INTERVAL_SECONDS + 300;
+    await setLastUsedAt(mailbox.mailbox, recent);
+    const recentResponse = await api(`/v1/mailboxes/${mailbox.mailbox}/pairing`, {
+      headers: mailbox.pcHeaders,
+    });
+    await expectJsonError(recentResponse, 404, "not_found");
+    expect(await readLastUsedAt(mailbox.mailbox)).toBe(recent);
+
+    const stale = now - 2 * ACTIVITY_TOUCH_INTERVAL_SECONDS;
+    await setLastUsedAt(mailbox.mailbox, stale);
+    const invalidResponse = await api(`/v1/mailboxes/${mailbox.mailbox}/pairing`, {
+      headers: bearer(newToken()),
+    });
+    await expectJsonError(invalidResponse, 401, "unauthorized");
+    expect(await readLastUsedAt(mailbox.mailbox)).toBe(stale);
+
+    const beforeTouch = Math.floor(Date.now() / 1000);
+    const touchedResponse = await api(`/v1/mailboxes/${mailbox.mailbox}/pairing`, {
+      headers: mailbox.pcHeaders,
+    });
+    await expectJsonError(touchedResponse, 404, "not_found");
+    const updated = await readLastUsedAt(mailbox.mailbox);
+    expect(updated).not.toBeNull();
+    expect(updated!).toBeGreaterThanOrEqual(beforeTouch);
+    expect(updated!).toBeLessThanOrEqual(Math.floor(Date.now() / 1000) + 1);
+    expect(
+      await withMailboxDo(mailbox.mailbox, (_instance, state) => state.storage.getAlarm()),
+    ).toBe((updated! + ABANDONED_AFTER_SECONDS) * 1000);
+
+    const secondResponse = await api(`/v1/mailboxes/${mailbox.mailbox}/pairing`, {
+      headers: mailbox.pcHeaders,
+    });
+    await expectJsonError(secondResponse, 404, "not_found");
+    expect(await readLastUsedAt(mailbox.mailbox)).toBe(updated);
+  });
+
+  it("borra por alarma un buzón confirmado abandonado 180 días y no lo borra antes", async () => {
+    const mailbox = await createConfirmedMailbox();
+    const now = Math.floor(Date.now() / 1000);
+    const stub = env.MAILBOX.get(env.MAILBOX.idFromName(mailbox.mailbox));
+
+    const almostAbandoned = now - ABANDONED_AFTER_SECONDS + 60;
+    await setLastUsedAt(mailbox.mailbox, almostAbandoned);
+    expect(await runDurableObjectAlarm(stub)).toBe(true);
+    expect(await tableNames(mailbox.mailbox)).toContain("meta");
+    expect(
+      await withMailboxDo(mailbox.mailbox, (_instance, state) => state.storage.getAlarm()),
+    ).toBe((almostAbandoned + ABANDONED_AFTER_SECONDS) * 1000);
+
+    await setLastUsedAt(mailbox.mailbox, now - ABANDONED_AFTER_SECONDS - 5);
+    expect(await runDurableObjectAlarm(stub)).toBe(true);
+    expect(await tableNames(mailbox.mailbox)).toEqual([]);
+    const finalState = await withMailboxDo(mailbox.mailbox, async (_instance, state) => {
+      const list = await state.storage.list();
+      return { size: list.size, alarm: await state.storage.getAlarm() };
+    });
+    expect(finalState).toEqual({ size: 0, alarm: null });
+    const oldToken = await api(`/v1/mailboxes/${mailbox.mailbox}/pairing`, {
+      headers: mailbox.pcHeaders,
+    });
+    await expectJsonError(oldToken, 401, "unauthorized");
+  });
+
+  it("permite borrar con pairToken o PC antes de confirmar, no con phoneToken", async () => {
+    const withPair = await createMailbox();
+    await pairMailbox(withPair);
+    const deletePair = await api(`/v1/mailboxes/${withPair.mailbox}`, {
+      method: "DELETE",
+      headers: withPair.pairHeaders,
+    });
+    expect(deletePair.status).toBe(204);
+    expect(await tableNames(withPair.mailbox)).toEqual([]);
+
+    const withPc = await createMailbox();
+    const deletePc = await api(`/v1/mailboxes/${withPc.mailbox}`, {
+      method: "DELETE",
+      headers: withPc.pcHeaders,
+    });
+    expect(deletePc.status).toBe(204);
+
+    const withPhone = await createMailbox();
+    const deletePhone = await api(`/v1/mailboxes/${withPhone.mailbox}`, {
+      method: "DELETE",
+      headers: withPhone.phoneHeaders,
+    });
+    await expectJsonError(deletePhone, 401, "unauthorized");
+  });
 });
 
 describe("Push por FCM en la API", () => {
@@ -1271,7 +1754,7 @@ describe("Push por FCM en la API", () => {
     expect(payload.message.android.priority).toBe("high");
     expect(payload.message.android.ttl).toMatch(/^\d+s$/);
     expect(Object.keys(payload.message).sort()).toEqual(["android", "data", "token"]);
-    expect(JSON.stringify(payload)).not.toContain(vectors.name);
+    expect(JSON.stringify(payload)).not.toContain(vectors.pairing.offer.name);
     expect(JSON.stringify(payload)).not.toContain(FAKE_TOKEN_URI);
     expect(JSON.stringify(payload)).not.toContain("oauth");
 
