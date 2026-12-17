@@ -1,5 +1,5 @@
 // Package proc inspects /proc to identify which agent (claude, opencode,
-// codex, ...) asked for a secret or approval by walking parent processes.
+// antigravity, codex, ...) asked for a secret or approval by walking parent processes.
 package proc
 
 import (
@@ -12,6 +12,8 @@ import (
 var knownAgents = []string{
 	"claude",
 	"opencode",
+	"antigravity",
+	"agy",
 	"codex",
 	"aider",
 	"gemini",
@@ -24,6 +26,24 @@ var knownAgents = []string{
 	"roo",
 	"continue",
 	"amp",
+}
+
+// displayNames maps executables whose name is not the product name.
+var displayNames = map[string]string{
+	"agy": "antigravity",
+}
+
+// shells run command text in their arguments. Paths inside that text say what
+// the command touches, not who asked for it, so they are not inspected.
+var shells = map[string]bool{
+	"sh": true, "bash": true, "dash": true, "zsh": true, "fish": true, "ksh": true,
+}
+
+func displayName(agent string) string {
+	if name, ok := displayNames[agent]; ok {
+		return name
+	}
+	return agent
 }
 
 type procInfo struct {
@@ -78,7 +98,8 @@ func matchAgent(info procInfo) string {
 		candidates = append(candidates, base(info.argv[0]))
 	}
 	// Include script paths passed to interpreters (e.g. node /usr/bin/claude/cli.js).
-	for i := 1; i < len(info.argv) && i < 4; i++ {
+	isShell := shells[base(info.comm)]
+	for i := 1; !isShell && i < len(info.argv) && i < 4; i++ {
 		arg := strings.TrimSpace(info.argv[i])
 		if arg == "" || strings.HasPrefix(arg, "-") {
 			continue
@@ -93,12 +114,12 @@ func matchAgent(info procInfo) string {
 		}
 		for _, agent := range knownAgents {
 			if c == agent {
-				return agent
+				return displayName(agent)
 			}
 			if strings.HasPrefix(c, agent) && len(c) > len(agent) {
 				next := c[len(agent)]
 				if !(next >= 'a' && next <= 'z' || next >= '0' && next <= '9') {
-					return agent
+					return displayName(agent)
 				}
 			}
 		}

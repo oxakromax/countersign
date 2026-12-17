@@ -38,6 +38,7 @@ func TestDetectKnownAgents(t *testing.T) {
 		{"claude interpreter", "node", []string{"node", "/usr/lib/claude/cli.js"}, "claude"},
 		{"opencode", "opencode", []string{"opencode"}, "opencode"},
 		{"codex", "codex", []string{"codex", "--full-auto"}, "codex"},
+		{"antigravity cli", "agy", []string{"/home/u/.local/bin/agy"}, "antigravity"},
 		{"aider", "python3", []string{"python3", "/usr/bin/aider"}, "aider"},
 	}
 	for _, tc := range cases {
@@ -68,5 +69,29 @@ func TestDetectFallbackAndStop(t *testing.T) {
 	}
 	if got := DetectRequester(root, 999); got != "" {
 		t.Fatalf("inexistente got %q", got)
+	}
+}
+
+func TestShellTextDoesNotNameTheRequester(t *testing.T) {
+	root := t.TempDir()
+	writeProc(t, root, 100, 90, "vb", []string{"vb"})
+	writeProc(t, root, 90, 80, "bash", []string{"bash", "-c", "cat /home/u/.config/opencode/x && vb pedir"})
+	writeProc(t, root, 80, 1, "claude", []string{"claude"})
+	writeProc(t, root, 1, 0, "init", []string{"init"})
+	if got := DetectRequester(root, 100); got != "claude" {
+		t.Fatalf("got %q want claude", got)
+	}
+}
+
+// The app runs commands from language_server, a child of the main process.
+func TestDetectAntigravityApp(t *testing.T) {
+	root := t.TempDir()
+	writeProc(t, root, 100, 90, "vb", []string{"vb"})
+	writeProc(t, root, 90, 80, "bash", []string{"bash", "-c", "vb pedir"})
+	writeProc(t, root, 80, 70, "language_server", []string{"/opt/Antigravity/resources/bin/language_server", "--standalone"})
+	writeProc(t, root, 70, 1, "antigravity", []string{"/opt/Antigravity/antigravity"})
+	writeProc(t, root, 1, 0, "init", []string{"init"})
+	if got := DetectRequester(root, 100); got != "antigravity" {
+		t.Fatalf("got %q want antigravity", got)
 	}
 }
