@@ -1,0 +1,246 @@
+import { env, runInDurableObject, SELF } from "cloudflare:test";
+import { expect } from "vitest";
+import vectors from "../../protocolo/vectores.json";
+import { b64urlEncode, b64urlDecodeStrict } from "../src/crypto";
+import type { Mailbox } from "../src/mailbox";
+
+export const BASE_URL = "https://worker.test";
+export const ENROLL_TOKEN = "enroll-token-falso-de-pruebas";
+
+export { vectors };
+
+export function randomBytes(length: number): Uint8Array {
+  const bytes = new Uint8Array(length);
+  crypto.getRandomValues(bytes);
+  return bytes;
+}
+
+export function newId(): string {
+  return b64urlEncode(randomBytes(16));
+}
+
+export function newToken(): string {
+  return b64urlEncode(randomBytes(32));
+}
+
+export async function hashTokenIndependent(token: string): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(token));
+  return b64urlEncode(new Uint8Array(digest));
+}
+
+export function bearer(token: string): Record<string, string> {
+  return { authorization: `Bearer ${token}` };
+}
+
+export function jsonHeaders(token?: string): Record<string, string> {
+  const headers: Record<string, string> = { "content-type": "application/json" };
+  if (token !== undefined) headers.authorization = `Bearer ${token}`;
+  return headers;
+}
+
+export async function api(
+  path: string,
+  init: RequestInit = {},
+): Promise<Response> {
+  return SELF.fetch(`${BASE_URL}${path}`, init);
+}
+
+export interface TestMailbox {
+  mailbox: string;
+  pcToken: string;
+  phoneToken: string;
+  pcTokenHash: string;
+  phoneTokenHash: string;
+  pcHeaders: Record<string, string>;
+  phoneHeaders: Record<string, string>;
+}
+
+export async function createMailbox(options: {
+  mailbox?: string;
+  pcToken?: string;
+  phoneToken?: string;
+  pcTokenHash?: string;
+  phoneTokenHash?: string;
+} = {}): Promise<TestMailbox> {
+  const mailbox = options.mailbox ?? newId();
+  const pcToken = options.pcToken ?? newToken();
+  const phoneToken = options.phoneToken ?? newToken();
+  const pcTokenHash = options.pcTokenHash ?? (await hashTokenIndependent(pcToken));
+  const phoneTokenHash = options.phoneTokenHash ?? (await hashTokenIndependent(phoneToken));
+  const response = await api("/v1/mailboxes", {
+    method: "POST",
+    headers: jsonHeaders(ENROLL_TOKEN),
+    body: JSON.stringify({ mailbox, pcTokenHash, phoneTokenHash }),
+  });
+  expect(response.status).toBe(201);
+  const body = (await response.json()) as { pairingExpiresAt: number };
+  expect(Number.isInteger(body.pairingExpiresAt)).toBe(true);
+  return {
+    mailbox,
+    pcToken,
+    phoneToken,
+    pcTokenHash,
+    phoneTokenHash,
+    pcHeaders: bearer(pcToken),
+    phoneHeaders: bearer(phoneToken),
+  };
+}
+
+export async function pairMailbox(
+  mailbox: TestMailbox,
+  options: {
+    pushToken?: string;
+    spki?: string;
+    name?: string;
+    mac?: string;
+  } = {},
+): Promise<void> {
+  const response = await api(`/v1/mailboxes/${mailbox.mailbox}/pairing`, {
+    method: "PUT",
+    headers: { ...jsonHeaders(mailbox.phoneToken), ...mailbox.phoneHeaders },
+    body: JSON.stringify({
+      spki: options.spki ?? vectors.spki,
+      name: options.name ?? vectors.name,
+      mac: options.mac ?? vectors.pairMac,
+      pushToken: options.pushToken ?? "",
+    }),
+  });
+  expect(response.status).toBe(204);
+}
+
+export async function confirmMailbox(mailbox: TestMailbox): Promise<void> {
+  const response = await api(`/v1/mailboxes/${mailbox.mailbox}/pairing/confirm`, {
+    method: "POST",
+    headers: mailbox.pcHeaders,
+  });
+  expect(response.status).toBe(204);
+}
+
+export async function createConfirmedMailbox(options: {
+  mailbox?: string;
+  pcToken?: string;
+  phoneToken?: string;
+  pushToken?: string;
+} = {}): Promise<TestMailbox> {
+  const mailbox = await createMailbox(options);
+  await pairMailbox(mailbox, { pushToken: options.pushToken ?? "" });
+  await confirmMailbox(mailbox);
+  return mailbox;
+}
+
+export function requestBody(
+  overrides: Partial<{
+    id: string;
+    expiresAt: number;
+    nonce: string;
+    box: string;
+  }> = {},
+): { id: string; expiresAt: number; nonce: string; box: string } {
+  const now = Math.floor(Date.now() / 1000);
+  return {
+    id: overrides.id ?? newId(),
+    expiresAt: overrides.expiresAt ?? now + 300,
+    nonce: overrides.nonce ?? vectors.envelope.nonce,
+    box: overrides.box ?? vectors.envelope.box,
+  };
+}
+
+export async function postRequest(
+  mailbox: TestMailbox,
+  overrides: Partial<{
+    id: string;
+    expiresAt: number;
+    nonce: string;
+    box: string;
+  }> = {},
+): Promise<{ response: Response; body: { id: string; expiresAt: number; nonce: string; box: string } }> {
+  const body = requestBody(overrides);
+  const response = await api(`/v1/mailboxes/${mailbox.mailbox}/requests`, {
+    method: "POST",
+    headers: { ...jsonHeaders(mailbox.pcToken), ...mailbox.pcHeaders },
+    body: JSON.stringify(body),
+  });
+  return { response, body };
+}
+
+export async function putResponse(
+  mailbox: TestMailbox,
+  id: string,
+  payload: { body: string; alg: string; sig: string } = vectors.approve,
+): Promise<Response> {
+  return api(`/v1/mailboxes/${mailbox.mailbox}/requests/${id}/response`, {
+    method: "PUT",
+    headers: { ...jsonHeaders(mailbox.phoneToken), ...mailbox.phoneHeaders },
+    body: JSON.stringify(payload),
+  });
+}
+
+export function expectSecurityHeaders(response: Response): void {
+  expect(response.headers.get("cache-control")).toBe("no-store");
+  expect(response.headers.get("x-content-type-options")).toBe("nosniff");
+  expect(response.headers.get("access-control-allow-origin")).toBeNull();
+  expect(response.headers.get("access-control-allow-credentials")).toBeNull();
+  expect(response.headers.get("access-control-allow-methods")).toBeNull();
+  expect(response.headers.get("access-control-allow-headers")).toBeNull();
+}
+
+export async function expectJsonError(
+  response: Response,
+  status: number,
+  code?: string,
+): Promise<void> {
+  expect(response.status).toBe(status);
+  expectSecurityHeaders(response);
+  const body = (await response.json()) as { error?: unknown };
+  expect(typeof body.error).toBe("string");
+  if (code !== undefined) expect(body.error).toBe(code);
+}
+
+export async function withMailboxDo<T>(
+  mailbox: string,
+  callback: (instance: Mailbox, state: DurableObjectState) => T | Promise<T>,
+): Promise<T> {
+  const stub = env.MAILBOX.get(env.MAILBOX.idFromName(mailbox));
+  return runInDurableObject(stub, callback);
+}
+
+export async function tableNames(mailbox: string): Promise<string[]> {
+  return withMailboxDo(mailbox, (_instance, state) => {
+    return state.storage.sql
+      .exec<{ name: string }>("SELECT name FROM sqlite_master WHERE type = 'table'")
+      .toArray()
+      .map((row) => row.name)
+      .filter((name) => !name.startsWith("_cf_") && !name.startsWith("sqlite_"));
+  });
+}
+
+export async function setRequestExpiresAt(
+  mailbox: string,
+  id: string,
+  expiresAt: number,
+): Promise<void> {
+  await withMailboxDo(mailbox, (_instance, state) => {
+    state.storage.sql.exec("UPDATE requests SET expires_at = ? WHERE id = ?", expiresAt, id);
+  });
+}
+
+export async function setPairingExpiresAt(mailbox: string, expiresAt: number): Promise<void> {
+  await withMailboxDo(mailbox, (_instance, state) => {
+    state.storage.sql.exec("UPDATE meta SET pairing_expires_at = ? WHERE id = 1", expiresAt);
+  });
+}
+
+export async function storedPushToken(mailbox: string): Promise<string | null> {
+  return withMailboxDo(mailbox, (_instance, state) => {
+    const rows = state.storage.sql
+      .exec<{ push_token: string }>("SELECT push_token FROM meta WHERE id = 1")
+      .toArray();
+    return rows[0]?.push_token ?? null;
+  });
+}
+
+export function decodeJsonB64(value: string): unknown {
+  const bytes = b64urlDecodeStrict(value);
+  if (bytes === null) throw new Error("base64 inválido");
+  return JSON.parse(new TextDecoder().decode(bytes));
+}
