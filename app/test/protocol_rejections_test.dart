@@ -432,6 +432,45 @@ void main() {
         throwsProtocol(),
       );
     });
+
+    test('rechaza surrogates sueltos en textos de la solicitud', () async {
+      Map<String, dynamic> baseJson() => <String, dynamic>{
+        'v': 1,
+        'id': nextTestId(),
+        'reason': 'x',
+        'command': <String>['true'],
+        'inputs': <dynamic>[],
+        'cwd': '/',
+        'host': 'pc',
+        'requester': 'test',
+        'createdAt': 1800000000,
+        'expiresAt': 1800000300,
+        'ephPub': '',
+      };
+      for (final mutate in <void Function(Map<String, dynamic>)>[
+        (m) => m['reason'] = 'mal\ud800',
+        (m) => m['cwd'] = '/tmp/\udc00',
+        (m) => m['host'] = 'pc\ud800',
+        (m) => m['requester'] = '\udfff',
+        (m) => m['command'] = <String>['true', 'a\ud800'],
+      ]) {
+        final raw = baseJson();
+        mutate(raw);
+        expect(
+          () => RequestPayload.fromBytes(utf8Bytes(jsonEncode(raw))),
+          throwsProtocol(),
+        );
+      }
+      final keys = await testKeys();
+      final payload = await testPayload(
+        inputs: const [],
+        command: const [],
+        createdAt: 1800000000,
+        expiresAt: 1800000300,
+      );
+      final envelope = await testEnvelope(keys: keys, payload: payload);
+      expect((await openValid(envelope: envelope, keys: keys)).id, payload.id);
+    });
   });
 
   group('rechazo al preparar respuestas', () {
@@ -802,24 +841,127 @@ void main() {
   });
 
   group('emparejamiento y URL', () {
-    test('MAC de emparejamiento distinto se rechaza', () async {
-      final keys = await testKeys();
-      final spki = b64Decode(testPhSpki);
-      final good = await pairMac(keys.kMac, testMailbox, spki, 'POCO');
-      expect(
-        await verifyPairingMac(keys.kMac, testMailbox, spki, 'POCO', good),
-        isTrue,
-      );
-      expect(
-        await verifyPairingMac(keys.kMac, testMailbox, spki, 'OTRO', good),
-        isFalse,
-      );
-      final other = Uint8List(91);
-      expect(
-        await verifyPairingMac(keys.kMac, testMailbox, other, 'POCO', good),
-        isFalse,
-      );
+    test('rechaza nombres de dispositivo inválidos y adapta el propio', () {
+      expect(isValidDeviceName('POCO de prueba ñ'), isTrue);
+      expect(isValidDeviceName('😀 PC'), isTrue);
+      expect(isValidDeviceName(''), isFalse);
+      expect(isValidDeviceName('a' * 65), isFalse);
+      expect(isValidDeviceName('a' * 64), isTrue);
+      expect(isValidDeviceName('x\ny'), isFalse);
+      expect(isValidDeviceName('x\u0000y'), isFalse);
+      expect(isValidDeviceName('pc\u202Eevil'), isFalse);
+      expect(isValidDeviceName('pc\u00a0x'), isFalse);
+      expect(isValidDeviceName('pc\ud800'), isFalse);
+      expect(adaptDeviceName('  PC\n\u202E   de   prueba  '), 'PC de prueba');
+      expect(adaptDeviceName('\u0000\n'), 'Celular Android');
+      final long = adaptDeviceName('ñ' * 80);
+      expect(long.runes.length, 64);
+      expect(isValidDeviceName(long), isTrue);
     });
+
+    test(
+      'revelación con compromiso distinto o campos malos se rechaza',
+      () async {
+        final vectors = jsonDecode(
+          File('../protocolo/vectores.json').readAsStringSync(),
+        ) as Map<String, dynamic>;
+        final pairing = vectors['pairing'] as Map<String, dynamic>;
+        final mailbox = vectors['mailbox'] as String;
+        final secret = b64Decode(pairing['secret'] as String);
+        final revealMap = pairing['reveal'] as Map<String, dynamic>;
+        final reveal = PairReveal.fromJson(revealMap);
+        final commit = b64Decode(pairing['commit'] as String);
+        final phoneSeed = b64Decode(pairing['phoneEphPriv'] as String);
+        final offerMap = pairing['offer'] as Map<String, dynamic>;
+        final keys = await derivePairKeys(secret, mailbox);
+        final offer = await createPairingOffer(
+          keys: keys,
+          mailbox: mailbox,
+          commit: commit,
+          spki: b64Decode(offerMap['spki'] as String),
+          phoneName: offerMap['name'] as String,
+          ephemeralSeed: phoneSeed,
+        );
+        final otherSig = Uint8List.fromList(reveal.pcSigPub)..[0] ^= 1;
+        final otherEph = Uint8List.fromList(reveal.pcEphPub)..[0] ^= 1;
+        final otherNonce = Uint8List.fromList(reveal.nonce)..[0] ^= 1;
+        for (final bad in <PairReveal>[
+          PairReveal(
+            pcSigPub: otherSig,
+            pcEphPub: reveal.pcEphPub,
+            nonce: reveal.nonce,
+            pcName: reveal.pcName,
+          ),
+          PairReveal(
+            pcSigPub: reveal.pcSigPub,
+            pcEphPub: otherEph,
+            nonce: reveal.nonce,
+            pcName: reveal.pcName,
+          ),
+          PairReveal(
+            pcSigPub: reveal.pcSigPub,
+            pcEphPub: reveal.pcEphPub,
+            nonce: otherNonce,
+            pcName: reveal.pcName,
+          ),
+          PairReveal(
+            pcSigPub: reveal.pcSigPub,
+            pcEphPub: reveal.pcEphPub,
+            nonce: reveal.nonce,
+            pcName: 'otro nombre',
+          ),
+        ]) {
+          await expectLater(
+            finishPairing(
+              mailbox: mailbox,
+              pairSecret: secret,
+              commit: commit,
+              phoneEphPrivateSeed: phoneSeed,
+              transcript: offer.transcript,
+              reveal: bad,
+            ),
+            throwsProtocol(),
+          );
+        }
+        final zeroEph = Uint8List(32);
+        final zeroCommit = await pairCommit(
+          pcSigPub: reveal.pcSigPub,
+          ephPub: zeroEph,
+          nonce: reveal.nonce,
+          name: reveal.pcName,
+        );
+        await expectLater(
+          finishPairing(
+            mailbox: mailbox,
+            pairSecret: secret,
+            commit: zeroCommit,
+            phoneEphPrivateSeed: phoneSeed,
+            transcript: offer.transcript,
+            reveal: PairReveal(
+              pcSigPub: reveal.pcSigPub,
+              pcEphPub: zeroEph,
+              nonce: reveal.nonce,
+              pcName: reveal.pcName,
+            ),
+          ),
+          throwsProtocol(),
+        );
+        expect(
+          () => PairReveal.fromJson(<String, dynamic>{
+            ...revealMap,
+            'name': 'mal\n',
+          }),
+          throwsProtocol(),
+        );
+        expect(
+          () => PairReveal.fromJson(<String, dynamic>{
+            ...revealMap,
+            'extra': 'no',
+          }),
+          throwsProtocol(),
+        );
+      },
+    );
 
     test('política de URL: solo HTTPS, y HTTP local en debug', () {
       final https = validateWorkerUrl(
@@ -874,13 +1016,13 @@ void main() {
       );
     });
 
-    test('QR inválido se rechaza', () async {
+    test('QR inválido o con campos viejos se rechaza', () async {
+      final commit = b64Decode(testRoot);
       final valid = buildPairingQrPayload(
         workerUrl: testWorkerUrl,
         mailbox: testMailbox,
         pairSecret: b64Decode(testPairSecret),
-        pcSigPub: b64Decode(testPcPub),
-        pcName: 'PC',
+        commit: commit,
       );
       await expectLater(
         parsePairingQr(
@@ -895,12 +1037,26 @@ void main() {
         parsePairingQr(invalidData, allowLocalHttp: false),
         throwsProtocol(),
       );
+      final oldFormat = <String, dynamic>{
+        'v': 1,
+        'u': testWorkerUrl,
+        'm': testMailbox,
+        'k': testPairSecret,
+        'p': testPcPub,
+        'n': 'PC',
+      };
+      await expectLater(
+        parsePairingQr(
+          'vistobueno://pair?d=${b64Encode(utf8Bytes(jsonEncode(oldFormat)))}',
+          allowLocalHttp: false,
+        ),
+        throwsProtocol(),
+      );
       final localPayload = buildPairingQrPayload(
         workerUrl: 'http://127.0.0.1:8787',
         mailbox: testMailbox,
         pairSecret: b64Decode(testPairSecret),
-        pcSigPub: b64Decode(testPcPub),
-        pcName: 'PC',
+        commit: commit,
       );
       await expectLater(
         parsePairingQr(localPayload, allowLocalHttp: false),

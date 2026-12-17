@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
@@ -34,23 +35,31 @@ abstract class WorkerClient {
   Future<void> putPairing({
     required Uri baseUrl,
     required String mailbox,
-    required String phoneToken,
+    required String pairToken,
     required String spki,
+    required String ephPub,
     required String name,
     required String mac,
     required String pushToken,
   });
 
+  /// Devuelve la revelación del PC o null si todavía no está disponible.
+  Future<PairReveal?> getPairingReveal({
+    required Uri baseUrl,
+    required String mailbox,
+    required String pairToken,
+  });
+
   Future<List<RequestEnvelope>> getRequests({
     required Uri baseUrl,
     required String mailbox,
-    required String phoneToken,
+    required String token,
   });
 
   Future<ResponseUploadResult> putResponse({
     required Uri baseUrl,
     required String mailbox,
-    required String phoneToken,
+    required String token,
     required String requestId,
     required WireResponse response,
   });
@@ -58,14 +67,14 @@ abstract class WorkerClient {
   Future<void> putPush({
     required Uri baseUrl,
     required String mailbox,
-    required String phoneToken,
+    required String token,
     required String pushToken,
   });
 
   Future<void> deleteMailbox({
     required Uri baseUrl,
     required String mailbox,
-    required String phoneToken,
+    required String token,
   });
 }
 
@@ -80,6 +89,8 @@ class HttpWorkerClient implements WorkerClient {
   final http.Client _client;
   final bool _allowLocalHttp;
   final Duration timeout;
+
+  static const int maxResponseBytes = 512 * 1024;
 
   Uri _endpoint(Uri baseUrl, List<String> segments) {
     final base = validateWorkerUrl(
@@ -97,6 +108,63 @@ class HttpWorkerClient implements WorkerClient {
     );
   }
 
+  Future<Uint8List> _readLimited(Stream<List<int>> stream) {
+    final completer = Completer<Uint8List>();
+    final builder = BytesBuilder(copy: false);
+    StreamSubscription<List<int>>? subscription;
+    Timer? timer;
+    var settled = false;
+
+    void fail(Object error, [StackTrace? stackTrace]) {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      timer?.cancel();
+      final current = subscription;
+      if (current != null) {
+        unawaited(current.cancel());
+      }
+      completer.completeError(error, stackTrace);
+    }
+
+    subscription = stream.listen(
+      (chunk) {
+        if (settled) {
+          return;
+        }
+        if (chunk.length > maxResponseBytes - builder.length) {
+          // Se corta la lectura en cuanto se supera el límite.
+          fail(const WorkerException(WorkerErrorKind.badResponse));
+          return;
+        }
+        builder.add(chunk);
+      },
+      onError: (Object error, StackTrace stackTrace) {
+        fail(error, stackTrace);
+      },
+      onDone: () {
+        if (settled) {
+          return;
+        }
+        settled = true;
+        timer?.cancel();
+        completer.complete(builder.takeBytes());
+      },
+      cancelOnError: true,
+    );
+    if (settled) {
+      unawaited(subscription.cancel());
+    }
+    timer = Timer(timeout, () {
+      fail(const WorkerException(WorkerErrorKind.offline));
+    });
+    if (settled) {
+      timer.cancel();
+    }
+    return completer.future;
+  }
+
   Future<http.Response> _send(
     String method,
     Uri uri, {
@@ -112,12 +180,14 @@ class HttpWorkerClient implements WorkerClient {
     }
     try {
       final streamed = await _client.send(request).timeout(timeout);
-      final response = await http.Response.fromStream(streamed)
-          .timeout(timeout);
-      if (response.bodyBytes.length > 512 * 1024) {
-        throw const WorkerException(WorkerErrorKind.badResponse);
-      }
-      return response;
+      final bytes = await _readLimited(streamed.stream);
+      return http.Response.bytes(
+        bytes,
+        streamed.statusCode,
+        headers: streamed.headers,
+        reasonPhrase: streamed.reasonPhrase,
+        request: streamed.request,
+      );
     } on WorkerException {
       rethrow;
     } on TimeoutException {
@@ -189,8 +259,9 @@ class HttpWorkerClient implements WorkerClient {
   Future<void> putPairing({
     required Uri baseUrl,
     required String mailbox,
-    required String phoneToken,
+    required String pairToken,
     required String spki,
+    required String ephPub,
     required String name,
     required String mac,
     required String pushToken,
@@ -199,16 +270,51 @@ class HttpWorkerClient implements WorkerClient {
     final response = await _send(
       'PUT',
       uri,
-      token: phoneToken,
+      token: pairToken,
       jsonBody: <String, dynamic>{
         'spki': spki,
+        'ephPub': ephPub,
         'name': name,
         'mac': mac,
         'pushToken': pushToken,
       },
     );
-    if (response.statusCode != 204) {
+    _expectNoContent(response);
+  }
+
+  @override
+  Future<PairReveal?> getPairingReveal({
+    required Uri baseUrl,
+    required String mailbox,
+    required String pairToken,
+  }) async {
+    final uri = _endpoint(baseUrl, ['mailboxes', mailbox, 'pairing', 'reveal']);
+    final response = await _send('GET', uri, token: pairToken);
+    if (response.statusCode == 404) {
+      return null;
+    }
+    if (response.statusCode != 200) {
       _throwForStatus(response);
+    }
+    try {
+      final decoded = jsonDecode(
+        utf8.decode(response.bodyBytes, allowMalformed: false),
+      );
+      if (decoded is! Map) {
+        throw const ProtocolException();
+      }
+      final map = <String, dynamic>{};
+      for (final entry in decoded.entries) {
+        if (entry.key is! String) {
+          throw const ProtocolException();
+        }
+        map[entry.key as String] = entry.value;
+      }
+      return PairReveal.fromJson(map);
+    } on ProtocolException {
+      throw const WorkerException(WorkerErrorKind.badResponse);
+    } on FormatException {
+      throw const WorkerException(WorkerErrorKind.badResponse);
     }
   }
 
@@ -216,14 +322,10 @@ class HttpWorkerClient implements WorkerClient {
   Future<List<RequestEnvelope>> getRequests({
     required Uri baseUrl,
     required String mailbox,
-    required String phoneToken,
+    required String token,
   }) async {
     final uri = _endpoint(baseUrl, ['mailboxes', mailbox, 'requests']);
-    final response = await _send('GET', uri, token: phoneToken);
-    if (response.statusCode == 409) {
-      // El PC aún no confirmó el emparejamiento.
-      return const <RequestEnvelope>[];
-    }
+    final response = await _send('GET', uri, token: token);
     if (response.statusCode != 200) {
       _throwForStatus(response);
     }
@@ -264,7 +366,7 @@ class HttpWorkerClient implements WorkerClient {
   Future<ResponseUploadResult> putResponse({
     required Uri baseUrl,
     required String mailbox,
-    required String phoneToken,
+    required String token,
     required String requestId,
     required WireResponse response,
   }) async {
@@ -278,7 +380,7 @@ class HttpWorkerClient implements WorkerClient {
     final httpResponse = await _send(
       'PUT',
       uri,
-      token: phoneToken,
+      token: token,
       jsonBody: response.toJson(),
     );
     switch (httpResponse.statusCode) {
@@ -299,14 +401,14 @@ class HttpWorkerClient implements WorkerClient {
   Future<void> putPush({
     required Uri baseUrl,
     required String mailbox,
-    required String phoneToken,
+    required String token,
     required String pushToken,
   }) async {
     final uri = _endpoint(baseUrl, ['mailboxes', mailbox, 'push']);
     final response = await _send(
       'PUT',
       uri,
-      token: phoneToken,
+      token: token,
       jsonBody: <String, dynamic>{'pushToken': pushToken},
     );
     _expectNoContent(response);
@@ -316,10 +418,10 @@ class HttpWorkerClient implements WorkerClient {
   Future<void> deleteMailbox({
     required Uri baseUrl,
     required String mailbox,
-    required String phoneToken,
+    required String token,
   }) async {
     final uri = _endpoint(baseUrl, ['mailboxes', mailbox]);
-    final response = await _send('DELETE', uri, token: phoneToken);
+    final response = await _send('DELETE', uri, token: token);
     _expectNoContent(response);
   }
 }

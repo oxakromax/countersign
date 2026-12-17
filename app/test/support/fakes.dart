@@ -16,6 +16,11 @@ import 'package:vistobueno/state/stored_state.dart';
 
 const String testMailbox = 'EBESExQVFhcYGRobHB0eHw';
 const String testPairSecret = 'ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8';
+const String testRoot = 'zZs-R3zIIED9_6tYeF5oXX-ZrGRTBdnoXH44owdQ7OI';
+const String testPairingCommit = 'hNINdSAhE-sS66KVrQHCZkMXfcv9PnBGQZy-8OMsNgc';
+const String testPcName = 'pc de prueba ñ';
+const String testPcRevealEph = 'B6N8vBQgk8i3VdwbEOhstCY3StFqqFPtC9_AsrhtHHw';
+const String testPairingNonce = 'cHFyc3R1dnd4eXp7fH1-f4CBgoOEhYaHiImKi4yNjo8';
 const String testPcSeed = 'QEFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaW1xdXl8';
 const String testPcPub = 'JUO5L_EJVRFHatyDadtt3JM2ZaEZeN2hQE7hBmypVZ0';
 const String testPhSpki =
@@ -36,7 +41,35 @@ class FakeClock {
 }
 
 Future<Keys> testKeys() async {
-  return deriveKeys(b64Decode(testPairSecret), testMailbox);
+  return deriveKeys(b64Decode(testRoot), testMailbox);
+}
+
+PairReveal testReveal({
+  String pcName = testPcName,
+  String sigPub = testPcPub,
+  String ephPub = testPcRevealEph,
+  String nonce = testPairingNonce,
+}) {
+  return PairReveal(
+    pcSigPub: b64Decode(sigPub),
+    pcEphPub: b64Decode(ephPub),
+    nonce: b64Decode(nonce),
+    pcName: pcName,
+  );
+}
+
+String testPairingQr({
+  String workerUrl = testWorkerUrl,
+  String mailbox = testMailbox,
+  String pairSecret = testPairSecret,
+  String commit = testPairingCommit,
+}) {
+  return buildPairingQrPayload(
+    workerUrl: workerUrl,
+    mailbox: mailbox,
+    pairSecret: b64Decode(pairSecret),
+    commit: b64Decode(commit),
+  );
 }
 
 StoredPairing testStoredPairing({
@@ -49,7 +82,7 @@ StoredPairing testStoredPairing({
     workerUrl: workerUrl,
     pcName: pcName,
     pcSigPub: testPcPub,
-    pairSecret: testPairSecret,
+    root: testRoot,
     credentials: credentials,
   );
 }
@@ -82,7 +115,7 @@ Future<RequestPayload> testPayload({
   List<String> command = const ['npm', 'publish'],
   List<RequestInput>? inputs,
   String cwd = '/tmp/demo',
-  String host = 'pc',
+  String host = 'PC de prueba',
   String requester = 'claude',
   required int createdAt,
   required int expiresAt,
@@ -170,6 +203,7 @@ class FakeSecurityService implements SecurityService {
   BiometricAvailability biometric = BiometricAvailability.available;
   bool hasKey = true;
   bool hardwareSupported = true;
+  SecurityException? ensureKeyError;
   bool throwStatusError = false;
   bool failRead = false;
   bool failWrite = false;
@@ -217,6 +251,10 @@ class FakeSecurityService implements SecurityService {
   @override
   Future<PhoneKey> ensurePhoneKey() async {
     ensureKeyCalls++;
+    final error = ensureKeyError;
+    if (error != null) {
+      throw error;
+    }
     if (!hardwareSupported) {
       throw const SecurityException('noHardware');
     }
@@ -351,8 +389,9 @@ class RecordedPairing {
   RecordedPairing({
     required this.baseUrl,
     required this.mailbox,
-    required this.phoneToken,
+    required this.pairToken,
     required this.spki,
+    required this.ephPub,
     required this.name,
     required this.mac,
     required this.pushToken,
@@ -360,8 +399,9 @@ class RecordedPairing {
 
   final Uri baseUrl;
   final String mailbox;
-  final String phoneToken;
+  final String pairToken;
   final String spki;
+  final String ephPub;
   final String name;
   final String mac;
   final String pushToken;
@@ -392,6 +432,10 @@ class FakeWorkerClient implements WorkerClient {
   WorkerException? pairError;
   WorkerException? requestError;
   WorkerException? deleteError;
+  WorkerException? revealError;
+  PairReveal? reveal;
+  Future<PairReveal?> Function(String mailbox, String pairToken)? onReveal;
+  int getRevealCalls = 0;
   ResponseUploadResult uploadResult = ResponseUploadResult.sent;
   WorkerException? uploadError;
   Future<ResponseUploadResult> Function(RecordedResponse response)? onUpload;
@@ -403,8 +447,9 @@ class FakeWorkerClient implements WorkerClient {
   Future<void> putPairing({
     required Uri baseUrl,
     required String mailbox,
-    required String phoneToken,
+    required String pairToken,
     required String spki,
+    required String ephPub,
     required String name,
     required String mac,
     required String pushToken,
@@ -421,8 +466,9 @@ class FakeWorkerClient implements WorkerClient {
       RecordedPairing(
         baseUrl: baseUrl,
         mailbox: mailbox,
-        phoneToken: phoneToken,
+        pairToken: pairToken,
         spki: spki,
+        ephPub: ephPub,
         name: name,
         mac: mac,
         pushToken: pushToken,
@@ -431,10 +477,31 @@ class FakeWorkerClient implements WorkerClient {
   }
 
   @override
+  Future<PairReveal?> getPairingReveal({
+    required Uri baseUrl,
+    required String mailbox,
+    required String pairToken,
+  }) async {
+    getRevealCalls++;
+    if (offline) {
+      throw const WorkerException(WorkerErrorKind.offline);
+    }
+    final error = revealError;
+    if (error != null) {
+      throw error;
+    }
+    final handler = onReveal;
+    if (handler != null) {
+      return handler(mailbox, pairToken);
+    }
+    return reveal;
+  }
+
+  @override
   Future<List<RequestEnvelope>> getRequests({
     required Uri baseUrl,
     required String mailbox,
-    required String phoneToken,
+    required String token,
   }) async {
     getRequestsCalls++;
     if (offline) {
@@ -453,7 +520,7 @@ class FakeWorkerClient implements WorkerClient {
   Future<ResponseUploadResult> putResponse({
     required Uri baseUrl,
     required String mailbox,
-    required String phoneToken,
+    required String token,
     required String requestId,
     required WireResponse response,
   }) async {
@@ -481,7 +548,7 @@ class FakeWorkerClient implements WorkerClient {
   Future<void> putPush({
     required Uri baseUrl,
     required String mailbox,
-    required String phoneToken,
+    required String token,
     required String pushToken,
   }) async {
     if (offline) {
@@ -494,7 +561,7 @@ class FakeWorkerClient implements WorkerClient {
   Future<void> deleteMailbox({
     required Uri baseUrl,
     required String mailbox,
-    required String phoneToken,
+    required String token,
   }) async {
     deleteCalls++;
     if (offline) {
@@ -505,7 +572,7 @@ class FakeWorkerClient implements WorkerClient {
       throw error;
     }
     deletedMailboxes.add(mailbox);
-    deletedTokens.add(phoneToken);
+    deletedTokens.add(token);
   }
 }
 

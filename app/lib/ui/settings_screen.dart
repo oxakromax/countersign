@@ -56,17 +56,126 @@ class _SettingsScreenState extends State<SettingsScreen> {
     if (confirmed != true || !mounted) {
       return;
     }
-    final remoteOk = await controller.unpair(pairing);
-    if (!mounted) {
-      return;
-    }
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          remoteOk ? 'PC desemparejado.' : 'Desemparejado en este teléfono; no se pudo avisar al servidor.',
+    try {
+      final remoteOk = await controller.unpair(pairing);
+      if (!mounted) {
+        return;
+      }
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            remoteOk ? 'PC desemparejado.' : 'Desemparejado en este teléfono; no se pudo avisar al servidor.',
+          ),
         ),
+      );
+    } on CredentialException catch (error) {
+      if (!mounted) {
+        return;
+      }
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            error.code == 'stateUnavailable'
+                ? 'No se pudieron leer los datos guardados. No se desemparejó.'
+                : 'No se pudo guardar en este teléfono. El PC no se desemparejó.',
+          ),
+        ),
+      );
+    }
+  }
+
+  Future<void> _checkPending(PendingPairing pending) async {
+    try {
+      final outcome = await controller.checkPendingPairing(pending);
+      if (!mounted) {
+        return;
+      }
+      final message = switch (outcome) {
+        PairingCheckOutcome.confirmed => 'Emparejamiento confirmado.',
+        PairingCheckOutcome.pending =>
+          'El PC todavía no confirma. Revisa que escribiste el código.',
+        PairingCheckOutcome.offline =>
+          'No se pudo comprobar. Revisa la conexión e inténtalo de nuevo.',
+        PairingCheckOutcome.gone => 'El emparejamiento ya no existe en el servidor. Bórralo de este teléfono.',
+        PairingCheckOutcome.failed =>
+          'No se pudo comprobar el emparejamiento. Inténtalo de nuevo.',
+      };
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(message)));
+    } on PairingException catch (error) {
+      if (!mounted) {
+        return;
+      }
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            error.code == 'secureStore'
+                ? 'No se pudo guardar el emparejamiento. Inténtalo de nuevo.'
+                : 'No se pudo comprobar el emparejamiento. Inténtalo de nuevo.',
+          ),
+        ),
+      );
+    }
+  }
+
+  Future<void> _confirmDeletePending(PendingPairing pending) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        scrollable: true,
+        title: const Text('¿Borrar emparejamiento sin confirmar?'),
+        content: Text(
+          'Se borrará de este teléfono el emparejamiento con '
+          '${escapeUntrusted(pending.pcName)} y se intentará borrar el buzón '
+          'en el servidor.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('Cancelar'),
+          ),
+          FilledButton(
+            key: const ValueKey('confirm-delete-pending-pairing-button'),
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: const Text('Borrar'),
+          ),
+        ],
       ),
     );
+    if (confirmed != true || !mounted) {
+      return;
+    }
+    try {
+      final remoteOk = await controller.unpairPending(pending);
+      if (!mounted) {
+        return;
+      }
+      ScaffoldMessenger.of(context)
+        ..clearSnackBars()
+        ..showSnackBar(
+          SnackBar(
+            content: Text(
+              remoteOk
+                  ? 'Se borró el emparejamiento sin confirmar.'
+                  : 'Se borraron los datos en este teléfono, pero no se pudo '
+                        'avisar al servidor. Cancela también en el PC.',
+            ),
+          ),
+        );
+    } on CredentialException catch (error) {
+      if (!mounted) {
+        return;
+      }
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            error.code == 'stateUnavailable'
+                ? 'No se pudieron leer los datos guardados. No se borró.'
+                : 'No se pudo borrar en este teléfono. No se canceló el emparejamiento.',
+          ),
+        ),
+      );
+    }
   }
 
   @override
@@ -92,6 +201,82 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       style: VbType.secondary.copyWith(color: colors.secondary),
                     ),
                     const SizedBox(height: VbSpace.s16),
+                    if (controller.pendingPairings.isNotEmpty) ...[
+                      Text(
+                        'Emparejamientos sin confirmar',
+                        style: VbType.label.copyWith(
+                          color: colors.text,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      const SizedBox(height: VbSpace.s8),
+                      for (final pending in controller.pendingPairings)
+                        Padding(
+                          key: ValueKey('pending-pairing-${pending.mailbox}'),
+                          padding: const EdgeInsets.only(bottom: VbSpace.s12),
+                          child: VbCard(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Row(
+                                  children: [
+                                    Icon(
+                                      Icons.hourglass_top,
+                                      color: colors.warningText,
+                                    ),
+                                    const SizedBox(width: VbSpace.s12),
+                                    Expanded(
+                                      child: UntrustedText(
+                                        pending.pcName,
+                                        style: VbType.title.copyWith(
+                                          color: colors.text,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                                const SizedBox(height: VbSpace.s4),
+                                Text(
+                                  'Sin confirmar. Escribe el código en el PC o '
+                                  'comprueba si ya lo aceptó.',
+                                  style: VbType.secondary.copyWith(
+                                    color: colors.secondary,
+                                  ),
+                                ),
+                                const SizedBox(height: VbSpace.s4),
+                                UntrustedText(
+                                  Uri.tryParse(pending.workerUrl)?.host ?? '',
+                                  style: VbType.secondary.copyWith(
+                                    color: colors.secondary,
+                                  ),
+                                ),
+                                const SizedBox(height: VbSpace.s12),
+                                Wrap(
+                                  spacing: VbSpace.s12,
+                                  runSpacing: VbSpace.s8,
+                                  children: [
+                                    FilledButton(
+                                      key: ValueKey(
+                                        'check-pending-${pending.mailbox}',
+                                      ),
+                                      onPressed: () => _checkPending(pending),
+                                      child: const Text('Comprobar'),
+                                    ),
+                                    OutlinedButton(
+                                      key: ValueKey(
+                                        'delete-pending-${pending.mailbox}',
+                                      ),
+                                      onPressed: () =>
+                                          _confirmDeletePending(pending),
+                                      child: const Text('Borrar'),
+                                    ),
+                                  ],
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                    ],
                     if (controller.pairings.isEmpty)
                       VbCard(
                         child: Column(

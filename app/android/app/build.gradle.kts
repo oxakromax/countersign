@@ -9,14 +9,16 @@ plugins {
 val keystorePropertiesFile = rootProject.file("key.properties")
 val hasReleaseKey = keystorePropertiesFile.exists()
 val keystoreProperties = Properties()
+val releaseRequested = gradle.startParameter.taskNames.any {
+    it.contains("Release", ignoreCase = true)
+}
 if (hasReleaseKey) {
     keystorePropertiesFile.inputStream().use { keystoreProperties.load(it) }
-} else if (gradle.startParameter.taskNames.any { it.contains("Release", ignoreCase = true) }) {
-    val warning =
-        "AVISO: falta android/key.properties; la compilación release se firmará " +
-            "con la clave de depuración. No publiques este APK."
-    logger.warn(warning)
-    println(warning)
+} else if (releaseRequested) {
+    throw GradleException(
+        "Falta android/key.properties: configura la llave de release para compilar. " +
+            "La compilación release nunca se firma con la llave de depuración.",
+    )
 }
 
 android {
@@ -32,7 +34,7 @@ android {
 
     defaultConfig {
         applicationId = "dev.oxakromax.vistobueno"
-        minSdk = 26
+        minSdk = 31
         targetSdk = 36
         versionCode = flutter.versionCode
         versionName = flutter.versionName
@@ -53,10 +55,8 @@ android {
 
     buildTypes {
         release {
-            signingConfig = if (hasReleaseKey) {
-                signingConfigs.getByName("release")
-            } else {
-                signingConfigs.getByName("debug")
+            if (hasReleaseKey) {
+                signingConfig = signingConfigs.getByName("release")
             }
         }
     }

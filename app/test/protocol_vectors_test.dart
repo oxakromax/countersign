@@ -77,8 +77,8 @@ void main() {
     final vectors = loadVectors();
     final now = vectors['now'] as int;
     final mailbox = vectors['mailbox'] as String;
-    final pairSecret = b64Decode(vectors['pairSecret'] as String);
-    final keys = await deriveKeys(pairSecret, mailbox);
+    final root = b64Decode(vectors['root'] as String);
+    final keys = await deriveKeys(root, mailbox);
     expect(b64Encode(keys.kMeta), vectors['kMeta']);
     expect(b64Encode(keys.kMac), vectors['kMac']);
     expect(keys.phoneToken, vectors['phoneToken']);
@@ -92,12 +92,6 @@ void main() {
     final phonePrivate = b64Decode(vectors['phoneSigD'] as String);
     expect(spkiFromRawPrivate(phonePrivate), vectors['spki']);
     final spki = b64Decode(vectors['spki'] as String);
-
-    final name = vectors['name'] as String;
-    final mac = await pairMac(keys.kMac, mailbox, spki, name);
-    expect(b64Encode(mac), vectors['pairMac']);
-    expect(await verifyPairingMac(keys.kMac, mailbox, spki, name, mac), isTrue);
-    expect(await sasCode(mailbox, pcPub, spki), vectors['sas']);
 
     final envelopeMap = vectors['envelope'] as Map<String, dynamic>;
     final envelope = RequestEnvelope.fromJson(envelopeMap);
@@ -195,21 +189,69 @@ void main() {
     expect(verifiedDeny.values, isNull);
   });
 
-  test('QR de emparejamiento con vectores', () async {
-    final vectors = loadVectors();
-    final payload = buildPairingQrPayload(
-      workerUrl: 'https://vb.example.workers.dev',
-      mailbox: vectors['mailbox'] as String,
-      pairSecret: b64Decode(vectors['pairSecret'] as String),
-      pcSigPub: b64Decode(vectors['pcSigPub'] as String),
-      pcName: vectors['name'] as String,
-    );
-    final invite = await parsePairingQr(payload, allowLocalHttp: false);
-    expect(invite.mailbox, vectors['mailbox']);
-    expect(invite.pcName, vectors['name']);
-    expect(b64Encode(invite.pcSigPub), vectors['pcSigPub']);
-    expect(b64Encode(invite.pairSecret), vectors['pairSecret']);
-    expect(b64Encode(invite.keys.kMeta), vectors['kMeta']);
-    expect(invite.workerUrl.toString(), 'https://vb.example.workers.dev');
-  });
+  test(
+    'vectores de emparejamiento: QR, oferta, revelación, R y código',
+    () async {
+      final vectors = loadVectors();
+      final pairing = vectors['pairing'] as Map<String, dynamic>;
+      final mailbox = vectors['mailbox'] as String;
+      final secret = b64Decode(pairing['secret'] as String);
+      final pairKeys = await derivePairKeys(secret, mailbox);
+      expect(b64Encode(pairKeys.kPair), pairing['kPair']);
+      expect(pairKeys.pairToken, pairing['pairToken']);
+      expect(await tokenHash(pairKeys.pairToken), pairing['pairTokenHash']);
+
+      final revealMap = pairing['reveal'] as Map<String, dynamic>;
+      final reveal = PairReveal.fromJson(revealMap);
+      final commit = await pairCommit(
+        pcSigPub: reveal.pcSigPub,
+        ephPub: reveal.pcEphPub,
+        nonce: reveal.nonce,
+        name: reveal.pcName,
+      );
+      expect(b64Encode(commit), pairing['commit']);
+
+      final offerMap = pairing['offer'] as Map<String, dynamic>;
+      final spki = b64Decode(offerMap['spki'] as String);
+      final phoneName = offerMap['name'] as String;
+      final phoneSeed = b64Decode(pairing['phoneEphPriv'] as String);
+      final offer = await createPairingOffer(
+        keys: pairKeys,
+        mailbox: mailbox,
+        commit: commit,
+        spki: spki,
+        phoneName: phoneName,
+        ephemeralSeed: phoneSeed,
+      );
+      expect(b64Encode(offer.ephPub), offerMap['ephPub']);
+      expect(b64Encode(offer.mac), offerMap['mac']);
+      expect(offer.ephemeralSeed, phoneSeed);
+
+      final paired = await finishPairing(
+        mailbox: mailbox,
+        pairSecret: secret,
+        commit: commit,
+        phoneEphPrivateSeed: phoneSeed,
+        transcript: offer.transcript,
+        reveal: reveal,
+      );
+      expect(b64Encode(paired.root), vectors['root']);
+      expect(paired.sas, pairing['sas']);
+      expect(paired.pcName, revealMap['name']);
+      expect(b64Encode(paired.pcSigPub), revealMap['sigPub']);
+
+      final payload = buildPairingQrPayload(
+        workerUrl: 'https://vb.example.workers.dev',
+        mailbox: mailbox,
+        pairSecret: secret,
+        commit: commit,
+      );
+      final invite = await parsePairingQr(payload, allowLocalHttp: false);
+      expect(invite.mailbox, mailbox);
+      expect(b64Encode(invite.commit), pairing['commit']);
+      expect(b64Encode(invite.pairSecret), pairing['secret']);
+      expect(invite.keys.pairToken, pairing['pairToken']);
+      expect(invite.workerUrl.toString(), 'https://vb.example.workers.dev');
+    },
+  );
 }

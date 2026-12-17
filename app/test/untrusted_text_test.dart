@@ -48,7 +48,13 @@ void main() {
       for (var r = 0x180B; r <= 0x180F; r++) r,
       0x17B4,
       0x17B5,
+      0xFFFD,
+      0x0338,
+      for (var r = 0xFFF0; r <= 0xFFF8; r++) r,
+      for (var r = 0x1BCA0; r <= 0x1BCA3; r++) r,
+      0x1D159,
       for (var r = 0x1D173; r <= 0x1D17A; r++) r,
+      for (var r = 0x13430; r <= 0x1343F; r++) r,
       for (var r = 0xE0080; r <= 0xE0FFF; r += 0x100) r,
       0xE0FFF,
       0x00A0,
@@ -72,6 +78,15 @@ void main() {
     }
     expect(needsVisibleEscape(0x20), isFalse);
     expect(escapeUntrusted('a b'), 'a b');
+    expect(escapeUntrusted('x\uD800y'), 'x[U+D800]y');
+  });
+
+  test('detecta letras no latinas sin alarmar tildes, ñ ni emojis', () {
+    expect(hasNonLatinLetters('ñandú áéí óúü 😀 claude'), isFalse);
+    expect(hasNonLatinLetters('привет'), isTrue);
+    expect(hasNonLatinLetters('αβγ'), isTrue);
+    expect(hasNonLatinLetters('中文'), isTrue);
+    expect(hasNonLatinLetters('123 /usr/bin/npm --access public'), isFalse);
   });
 
   testWidgets('UntrustedText muestra el escape en LTR', (tester) async {

@@ -4,7 +4,13 @@ bool needsVisibleEscape(int rune) {
   if (rune <= 0x1f || (rune >= 0x7f && rune <= 0x9f)) {
     return true;
   }
-  if (rune == 0x00ad || rune == 0x034f || rune == 0x061c) {
+  if (rune >= 0xd800 && rune <= 0xdfff) {
+    return true;
+  }
+  if (rune == 0x00ad || rune == 0x0338 || rune == 0x034f || rune == 0x061c) {
+    return true;
+  }
+  if (rune == 0xfffd) {
     return true;
   }
   if (rune == 0x17b4 || rune == 0x17b5) {
@@ -17,6 +23,15 @@ bool needsVisibleEscape(int rune) {
     return true;
   }
   if (rune >= 0x180b && rune <= 0x180f) {
+    return true;
+  }
+  if (rune >= 0x13430 && rune <= 0x1343f) {
+    return true;
+  }
+  if (rune >= 0x1bca0 && rune <= 0x1bca3) {
+    return true;
+  }
+  if (rune == 0x1d159) {
     return true;
   }
   if (rune >= 0x1d173 && rune <= 0x1d17a) {
@@ -43,7 +58,7 @@ bool needsVisibleEscape(int rune) {
   if (rune == 0xfeff) {
     return true;
   }
-  if (rune >= 0xfff9 && rune <= 0xfffb) {
+  if (rune >= 0xfff0 && rune <= 0xfffb) {
     return true;
   }
   if (rune >= 0xe0000 && rune <= 0xe0fff) {
@@ -72,4 +87,19 @@ String escapeUntrusted(String input) {
     }
   }
   return out.toString();
+}
+
+final RegExp _letterPattern = RegExp(r'\p{L}', unicode: true);
+final RegExp _latinLetterPattern = RegExp(r'\p{Script=Latin}', unicode: true);
+
+/// Avisa si hay letras de alfabetos que no son latinos. Las tildes, la ñ y
+/// los emojis no cuentan.
+bool hasNonLatinLetters(String input) {
+  for (final rune in input.runes) {
+    final char = String.fromCharCode(rune);
+    if (_letterPattern.hasMatch(char) && !_latinLetterPattern.hasMatch(char)) {
+      return true;
+    }
+  }
+  return false;
 }

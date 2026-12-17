@@ -136,7 +136,7 @@ class StoredPairing {
     required this.workerUrl,
     required this.pcName,
     required this.pcSigPub,
-    required this.pairSecret,
+    required this.root,
     this.credentials = const <StoredCredential>[],
   });
 
@@ -144,7 +144,7 @@ class StoredPairing {
   final String workerUrl;
   final String pcName;
   final String pcSigPub;
-  final String pairSecret;
+  final String root;
   final List<StoredCredential> credentials;
 
   Uri get baseUrl => Uri.parse(workerUrl);
@@ -152,7 +152,7 @@ class StoredPairing {
   Uint8List get pcSigPubBytes => b64Decode(pcSigPub);
 
   Future<Keys> deriveKeys() {
-    return deriveKeysFromSecret(b64Decode(pairSecret), mailbox);
+    return deriveKeysFromRoot(b64Decode(root), mailbox);
   }
 
   StoredCredential? credentialByName(String name) {
@@ -170,7 +170,7 @@ class StoredPairing {
       workerUrl: workerUrl,
       pcName: pcName,
       pcSigPub: pcSigPub,
-      pairSecret: pairSecret,
+      root: root,
       credentials: credentials ?? this.credentials,
     );
   }
@@ -180,7 +180,7 @@ class StoredPairing {
     'workerUrl': workerUrl,
     'pcName': pcName,
     'pcSigPub': pcSigPub,
-    'pairSecret': pairSecret,
+    'root': root,
     'credentials': credentials
         .map((credential) => credential.toJson())
         .toList(),
@@ -191,19 +191,20 @@ class StoredPairing {
     final workerUrl = map['workerUrl'];
     final pcName = map['pcName'];
     final pcSigPub = map['pcSigPub'];
-    final pairSecret = map['pairSecret'];
+    final root = map['root'];
     final rawCredentials = map['credentials'] ?? <dynamic>[];
     if (mailbox is! String ||
         workerUrl is! String ||
         pcName is! String ||
+        !isValidDeviceName(pcName) ||
         pcSigPub is! String ||
-        pairSecret is! String ||
+        root is! String ||
         rawCredentials is! List) {
       throw const ProtocolException();
     }
     if (b64Decode(mailbox).length != 16 ||
         b64Decode(pcSigPub).length != 32 ||
-        b64Decode(pairSecret).length != 32) {
+        b64Decode(root).length != 32) {
       throw const ProtocolException();
     }
     final uri = Uri.tryParse(workerUrl);
@@ -234,15 +235,96 @@ class StoredPairing {
       workerUrl: workerUrl,
       pcName: pcName,
       pcSigPub: pcSigPub,
-      pairSecret: pairSecret,
+      root: root,
       credentials: List<StoredCredential>.unmodifiable(credentials),
     );
   }
 }
 
+/// Emparejamiento ya derivado (R y código verificados) pero aún sin confirmar
+/// por el PC. Conserva pairToken solo para comprobar o borrar antes de confirmar.
+class PendingPairing {
+  const PendingPairing({
+    required this.mailbox,
+    required this.workerUrl,
+    required this.pcName,
+    required this.pcSigPub,
+    required this.root,
+    required this.pairToken,
+  });
+
+  final String mailbox;
+  final String workerUrl;
+  final String pcName;
+  final String pcSigPub;
+  final String root;
+  final String pairToken;
+
+  Uri get baseUrl => Uri.parse(workerUrl);
+
+  Future<Keys> deriveKeys() {
+    return deriveKeysFromRoot(b64Decode(root), mailbox);
+  }
+
+  StoredPairing confirm() {
+    return StoredPairing(
+      mailbox: mailbox,
+      workerUrl: workerUrl,
+      pcName: pcName,
+      pcSigPub: pcSigPub,
+      root: root,
+    );
+  }
+
+  Map<String, dynamic> toJson() => <String, dynamic>{
+    'mailbox': mailbox,
+    'workerUrl': workerUrl,
+    'pcName': pcName,
+    'pcSigPub': pcSigPub,
+    'root': root,
+    'pairToken': pairToken,
+  };
+
+  static PendingPairing fromJson(Map<String, dynamic> map) {
+    final mailbox = map['mailbox'];
+    final workerUrl = map['workerUrl'];
+    final pcName = map['pcName'];
+    final pcSigPub = map['pcSigPub'];
+    final root = map['root'];
+    final pairToken = map['pairToken'];
+    if (mailbox is! String ||
+        workerUrl is! String ||
+        pcName is! String ||
+        !isValidDeviceName(pcName) ||
+        pcSigPub is! String ||
+        root is! String ||
+        pairToken is! String) {
+      throw const ProtocolException();
+    }
+    if (b64Decode(mailbox).length != 16 ||
+        b64Decode(pcSigPub).length != 32 ||
+        b64Decode(root).length != 32 ||
+        b64Decode(pairToken).length != 32) {
+      throw const ProtocolException();
+    }
+    final uri = Uri.tryParse(workerUrl);
+    if (uri == null || uri.host.isEmpty) {
+      throw const ProtocolException();
+    }
+    return PendingPairing(
+      mailbox: mailbox,
+      workerUrl: workerUrl,
+      pcName: pcName,
+      pcSigPub: pcSigPub,
+      root: root,
+      pairToken: pairToken,
+    );
+  }
+}
+
 /// Alias con nombre explícito para no chocar con el método de instancia.
-Future<Keys> deriveKeysFromSecret(Uint8List pairSecret, String mailbox) {
-  return deriveKeys(pairSecret, mailbox);
+Future<Keys> deriveKeysFromRoot(Uint8List root, String mailbox) {
+  return deriveKeys(root, mailbox);
 }
 
 class StoredStateCorruptException implements Exception {
@@ -250,19 +332,30 @@ class StoredStateCorruptException implements Exception {
 }
 
 class StoredState {
-  StoredState({required this.pairings, required this.answered});
+  StoredState({
+    required this.pairings,
+    List<PendingPairing>? pendingPairings,
+    required this.answered,
+  }) : pendingPairings = pendingPairings ?? const <PendingPairing>[];
 
   final List<StoredPairing> pairings;
+  final List<PendingPairing> pendingPairings;
   final AnsweredIds answered;
 
   Map<String, dynamic> toJson() => <String, dynamic>{
     'v': 1,
     'pairings': pairings.map((pairing) => pairing.toJson()).toList(),
+    'pendingPairings': pendingPairings
+        .map((pairing) => pairing.toJson())
+        .toList(),
     'answered': answered.toJson(),
   };
 
-  static StoredState empty() =>
-      StoredState(pairings: <StoredPairing>[], answered: AnsweredIds());
+  static StoredState empty() => StoredState(
+    pairings: <StoredPairing>[],
+    pendingPairings: <PendingPairing>[],
+    answered: AnsweredIds(),
+  );
 
   static StoredState decode(String raw, {required int nowSeconds}) {
     if (raw.isEmpty) {
@@ -284,8 +377,11 @@ class StoredState {
         throw const StoredStateCorruptException();
       }
       final rawPairings = map['pairings'];
+      final rawPendingPairings = map['pendingPairings'];
       final rawAnswered = map['answered'];
-      if (rawPairings is! List || rawAnswered is! Map) {
+      if (rawPairings is! List ||
+          rawPendingPairings is! List ||
+          rawAnswered is! Map) {
         throw const StoredStateCorruptException();
       }
       final pairings = <StoredPairing>[];
@@ -307,6 +403,24 @@ class StoredState {
         }
         pairings.add(pairing);
       }
+      final pendingPairings = <PendingPairing>[];
+      for (final item in rawPendingPairings) {
+        if (item is! Map) {
+          throw const StoredStateCorruptException();
+        }
+        final itemMap = <String, dynamic>{};
+        for (final entry in item.entries) {
+          if (entry.key is! String) {
+            throw const StoredStateCorruptException();
+          }
+          itemMap[entry.key as String] = entry.value;
+        }
+        final pending = PendingPairing.fromJson(itemMap);
+        if (!seen.add(pending.mailbox)) {
+          throw const StoredStateCorruptException();
+        }
+        pendingPairings.add(pending);
+      }
       final answeredMap = <String, dynamic>{};
       for (final entry in rawAnswered.entries) {
         if (entry.key is! String) {
@@ -315,7 +429,11 @@ class StoredState {
         answeredMap[entry.key as String] = entry.value;
       }
       final answered = AnsweredIds.fromJson(answeredMap)..prune(nowSeconds);
-      return StoredState(pairings: pairings, answered: answered);
+      return StoredState(
+        pairings: pairings,
+        pendingPairings: pendingPairings,
+        answered: answered,
+      );
     } catch (_) {
       throw const StoredStateCorruptException();
     }

@@ -11,9 +11,10 @@ import 'state_views.dart';
 import 'theme.dart';
 
 class HomeScreen extends StatefulWidget {
-  const HomeScreen({super.key, required this.controller});
+  const HomeScreen({super.key, required this.controller, this.onOpenPc});
 
   final AppController controller;
+  final VoidCallback? onOpenPc;
 
   @override
   State<HomeScreen> createState() => _HomeScreenState();
@@ -185,6 +186,33 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                               'aprobar necesitas configurar una huella.',
                         ),
                       ),
+                    if (controller.pendingPairings.isNotEmpty)
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(
+                          VbSpace.screenPadding,
+                          0,
+                          VbSpace.screenPadding,
+                          VbSpace.s8,
+                        ),
+                        child: WarningNotice(
+                          key: const ValueKey('home-pending-pairing'),
+                          icon: Icons.hourglass_top,
+                          title: 'Emparejamiento sin confirmar',
+                          message:
+                              'Con '
+                              '${escapeUntrusted(controller.pendingPairings.map((p) => p.pcName).join(', '))} '
+                              'falta confirmar el código en el PC. '
+                              'Compruébalo o bórralo en la pestaña PC.',
+                          action: widget.onOpenPc == null
+                              ? null
+                              : TextButton(
+                                  key: const ValueKey('open-pc-pending'),
+                                  onPressed: widget.onOpenPc,
+                                  child: const Text('Ir a PC'),
+                                ),
+                          liveRegion: true,
+                        ),
+                      ),
                     Expanded(
                       child: RefreshIndicator(
                         onRefresh: controller.refresh,
@@ -197,7 +225,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                             VbSpace.s24,
                           ),
                           children: [
-                            if (controller.pairings.isEmpty)
+                            if (controller.pairings.isEmpty &&
+                                controller.pendingPairings.isEmpty)
                               _EmptyHome(
                                 icon: Icons.computer,
                                 title: 'Empareja tu PC',
@@ -209,6 +238,24 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                                   onPressed: _openPairing,
                                   child: const Text('Emparejar PC'),
                                 ),
+                              )
+                            else if (controller.pairings.isEmpty)
+                              _EmptyHome(
+                                icon: Icons.hourglass_top,
+                                title: 'Emparejamiento sin confirmar',
+                                message:
+                                    'Todavía no hay un PC emparejado. '
+                                    'Comprueba o borra el emparejamiento '
+                                    'pendiente en la pestaña PC.',
+                                action: widget.onOpenPc == null
+                                    ? null
+                                    : OutlinedButton(
+                                        key: const ValueKey(
+                                          'empty-pending-pair-button',
+                                        ),
+                                        onPressed: widget.onOpenPc,
+                                        child: const Text('Revisar en PC'),
+                                      ),
                               )
                             else if (visiblePending.isEmpty)
                               _EmptyHome(
@@ -329,8 +376,8 @@ class _PendingCard extends StatelessWidget {
     return VbCard(
       onTap: onTap,
       semanticLabel:
-          'Abrir solicitud de ${escapeUntrusted(payload.requester)} '
-          'en ${escapeUntrusted(payload.host)}: '
+          'Abrir solicitud de ${escapeUntrusted(payload.requester)}, '
+          'dice ser, desde ${escapeUntrusted(pending.pairing.pcName)}: '
           '${escapeUntrusted(payload.reason)}',
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -344,18 +391,18 @@ class _PendingCard extends StatelessWidget {
                 TextSpan(
                   children: [
                     TextSpan(
-                      text: escapeUntrusted(payload.requester),
+                      text: escapeUntrusted(pending.pairing.pcName),
                       style: VbType.secondary.copyWith(
                         color: colors.text,
                         fontWeight: FontWeight.w500,
                       ),
                     ),
                     TextSpan(
-                      text: ' en ',
+                      text: ' · dice ser ',
                       style: VbType.secondary.copyWith(color: colors.secondary),
                     ),
                     TextSpan(
-                      text: escapeUntrusted(payload.host),
+                      text: escapeUntrusted(payload.requester),
                       style: VbType.secondary.copyWith(
                         color: colors.text,
                         fontWeight: FontWeight.w500,
@@ -388,6 +435,15 @@ class _PendingCard extends StatelessWidget {
             UntrustedText(
               command,
               style: VbType.monoBody.copyWith(color: colors.secondary),
+            ),
+          ],
+          if (payload.host != pending.pairing.pcName) ...[
+            const SizedBox(height: VbSpace.s6),
+            Text(
+              'Dice venir de ${escapeUntrusted(payload.host)}, pero llegó de '
+              '${escapeUntrusted(pending.pairing.pcName)}.',
+              key: ValueKey('card-host-mismatch-${pending.id}'),
+              style: VbType.secondary.copyWith(color: colors.warningText),
             ),
           ],
           const SizedBox(height: VbSpace.s8),
