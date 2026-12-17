@@ -1,0 +1,148 @@
+import 'dart:convert';
+import 'dart:math';
+import 'dart:typed_data';
+
+/// Único error del protocolo. Nunca dice qué comprobación falló.
+class ProtocolException implements Exception {
+  const ProtocolException();
+
+  @override
+  String toString() => 'ProtocolException';
+}
+
+const int protocolVersion = 1;
+const String kindSecret = 'secret';
+const String kindApproval = 'approval';
+const String decisionApprove = 'approve';
+const String decisionDeny = 'deny';
+const String algES256 = 'ES256';
+const String algHS256 = 'HS256';
+const int maxSecretBytes = 16384;
+const int padBlock = 256;
+const String protocolPrefix = 'vistobueno/v1/';
+
+/// Base64url sin relleno, como exige el protocolo.
+String b64Encode(List<int> bytes) {
+  final encoded = base64Url.encode(bytes);
+  final end = encoded.endsWith('==')
+      ? encoded.length - 2
+      : encoded.endsWith('=')
+      ? encoded.length - 1
+      : encoded.length;
+  return encoded.substring(0, end);
+}
+
+final RegExp _b64UrlPattern = RegExp(r'^[A-Za-z0-9_-]+$');
+
+/// Decodificación estricta: sin relleno, sin caracteres raros y canónica.
+Uint8List b64Decode(String value) {
+  if (value.isEmpty) {
+    return Uint8List(0);
+  }
+  if (!_b64UrlPattern.hasMatch(value) || value.length % 4 == 1) {
+    throw const ProtocolException();
+  }
+  final padded = value.padRight((value.length + 3) & ~3, '=');
+  late final List<int> decoded;
+  try {
+    decoded = base64Url.decode(padded);
+  } catch (_) {
+    throw const ProtocolException();
+  }
+  if (b64Encode(decoded) != value) {
+    throw const ProtocolException();
+  }
+  return Uint8List.fromList(decoded);
+}
+
+Uint8List utf8Bytes(String value) => Uint8List.fromList(utf8.encode(value));
+
+/// Codificación LP: uint32 big-endian con el largo y luego los bytes.
+Uint8List lp(List<List<int>> fields) {
+  final total = fields.fold<int>(0, (sum, field) => sum + 4 + field.length);
+  final out = Uint8List(total);
+  final data = ByteData.sublistView(out);
+  var offset = 0;
+  for (final field in fields) {
+    data.setUint32(offset, field.length, Endian.big);
+    offset += 4;
+    out.setAll(offset, field);
+    offset += field.length;
+  }
+  return out;
+}
+
+void zeroBytes(Uint8List? bytes) {
+  if (bytes != null) {
+    bytes.fillRange(0, bytes.length, 0);
+  }
+}
+
+bool constantTimeEquals(List<int> a, List<int> b) {
+  if (a.length != b.length) {
+    return false;
+  }
+  var difference = 0;
+  for (var i = 0; i < a.length; i++) {
+    difference |= a[i] ^ b[i];
+  }
+  return difference == 0;
+}
+
+final Random _secureRandom = Random.secure();
+
+Uint8List randomBytes(int length) {
+  final out = Uint8List(length);
+  for (var i = 0; i < length; i++) {
+    out[i] = _secureRandom.nextInt(256);
+  }
+  return out;
+}
+
+/// Relleno del secreto: largo uint32be || secreto || ceros hasta múltiplo de 256.
+Uint8List padSecret(Uint8List secret) {
+  if (secret.length > maxSecretBytes) {
+    throw const ProtocolException();
+  }
+  final blocks = (4 + secret.length + padBlock - 1) ~/ padBlock;
+  final out = Uint8List(blocks * padBlock);
+  ByteData.sublistView(out).setUint32(0, secret.length, Endian.big);
+  out.setAll(4, secret);
+  return out;
+}
+
+Uint8List unpadSecret(Uint8List padded) {
+  if (padded.length < padBlock || padded.length % padBlock != 0) {
+    throw const ProtocolException();
+  }
+  final length = ByteData.sublistView(padded).getUint32(0, Endian.big);
+  if (length > maxSecretBytes || length > padded.length - 4) {
+    throw const ProtocolException();
+  }
+  for (var i = 4 + length; i < padded.length; i++) {
+    if (padded[i] != 0) {
+      throw const ProtocolException();
+    }
+  }
+  return Uint8List.fromList(padded.sublist(4, 4 + length));
+}
+
+/// Decodifica UTF-8 estricto y falla cerrado.
+String decodeUtf8Strict(List<int> bytes) {
+  try {
+    return utf8.decode(bytes, allowMalformed: false);
+  } catch (_) {
+    throw const ProtocolException();
+  }
+}
+
+dynamic decodeJsonStrict(List<int> bytes) {
+  try {
+    return jsonDecode(decodeUtf8Strict(bytes));
+  } catch (error) {
+    if (error is ProtocolException) {
+      rethrow;
+    }
+    throw const ProtocolException();
+  }
+}

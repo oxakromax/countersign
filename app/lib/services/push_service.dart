@@ -1,0 +1,334 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:ui' as ui;
+
+import 'package:firebase_core/firebase_core.dart';
+import 'package:firebase_messaging/firebase_messaging.dart';
+import 'package:flutter_local_notifications/flutter_local_notifications.dart';
+
+/// Texto genérico de la notificación: nunca incluye motivo, comando, etiqueta
+/// ni identificadores visibles.
+const String pendingNotificationText = 'Tienes una solicitud pendiente';
+
+const String _channelId = 'vb_requests';
+const String _channelName = 'Solicitudes';
+const String _channelDescription = 'Solicitudes pendientes de vistobueno';
+
+class PushTarget {
+  const PushTarget({required this.mailbox, required this.requestId});
+
+  final String mailbox;
+  final String requestId;
+
+  @override
+  bool operator ==(Object other) =>
+      other is PushTarget &&
+      other.mailbox == mailbox &&
+      other.requestId == requestId;
+
+  @override
+  int get hashCode => Object.hash(mailbox, requestId);
+}
+
+String encodePushPayload(PushTarget target) {
+  return jsonEncode(<String, String>{
+    'm': target.mailbox,
+    'id': target.requestId,
+  });
+}
+
+PushTarget? decodePushPayload(String? payload) {
+  if (payload == null || payload.isEmpty) {
+    return null;
+  }
+  try {
+    final decoded = jsonDecode(payload);
+    if (decoded is! Map) {
+      return null;
+    }
+    final mailbox = decoded['m'];
+    final id = decoded['id'];
+    if (mailbox is! String ||
+        id is! String ||
+        mailbox.isEmpty ||
+        id.isEmpty ||
+        mailbox.length > 512 ||
+        id.length > 512) {
+      return null;
+    }
+    return PushTarget(mailbox: mailbox, requestId: id);
+  } catch (_) {
+    return null;
+  }
+}
+
+PushTarget? pushTargetFromData(Map<String, dynamic> data) {
+  final mailbox = data['m'];
+  final id = data['id'];
+  if (mailbox is! String ||
+      id is! String ||
+      mailbox.isEmpty ||
+      id.isEmpty ||
+      mailbox.length > 512 ||
+      id.length > 512) {
+    return null;
+  }
+  return PushTarget(mailbox: mailbox, requestId: id);
+}
+
+class FcmConfig {
+  static const String apiKey = String.fromEnvironment('VB_FCM_API_KEY');
+  static const String appId = String.fromEnvironment('VB_FCM_APP_ID');
+  static const String senderId = String.fromEnvironment('VB_FCM_SENDER_ID');
+  static const String projectId = String.fromEnvironment('VB_FCM_PROJECT_ID');
+
+  static bool get isConfigured =>
+      apiKey.isNotEmpty &&
+      appId.isNotEmpty &&
+      senderId.isNotEmpty &&
+      projectId.isNotEmpty;
+
+  static FirebaseOptions get options => FirebaseOptions(
+    apiKey: apiKey,
+    appId: appId,
+    messagingSenderId: senderId,
+    projectId: projectId,
+  );
+}
+
+abstract class PushService {
+  Future<void> initialize();
+  Future<String?> getToken();
+  Stream<PushTarget> get onNotificationOpened;
+  Stream<PushTarget> get onMessage;
+  Stream<String> get onTokenRefresh;
+  Future<void> dispose();
+}
+
+class NoopPushService implements PushService {
+  const NoopPushService();
+
+  @override
+  Future<void> initialize() async {}
+
+  @override
+  Future<String?> getToken() async => null;
+
+  @override
+  Stream<PushTarget> get onNotificationOpened =>
+      const Stream<PushTarget>.empty();
+
+  @override
+  Stream<PushTarget> get onMessage => const Stream<PushTarget>.empty();
+
+  @override
+  Stream<String> get onTokenRefresh => const Stream<String>.empty();
+
+  @override
+  Future<void> dispose() async {}
+}
+
+const AndroidInitializationSettings _androidInitSettings =
+    AndroidInitializationSettings('@mipmap/ic_launcher');
+const InitializationSettings _initSettings = InitializationSettings(
+  android: _androidInitSettings,
+);
+
+AndroidNotificationDetails _pendingDetails() =>
+    const AndroidNotificationDetails(
+      _channelId,
+      _channelName,
+      channelDescription: _channelDescription,
+      importance: Importance.high,
+      priority: Priority.high,
+      autoCancel: true,
+    );
+
+int _notificationIdFor(PushTarget target) {
+  return (target.mailbox.hashCode * 31 + target.requestId.hashCode) &
+      0x7fffffff;
+}
+
+Future<void> _showPendingOn(
+  FlutterLocalNotificationsPlugin plugin,
+  PushTarget target,
+) async {
+  await plugin.show(
+    id: _notificationIdFor(target),
+    title: pendingNotificationText,
+    body: null,
+    notificationDetails: NotificationDetails(android: _pendingDetails()),
+    payload: encodePushPayload(target),
+  );
+}
+
+/// Muestra la notificación local genérica. También se usa desde el isolate de
+/// fondo de FCM.
+Future<void> showPendingNotification(PushTarget target) async {
+  final plugin = FlutterLocalNotificationsPlugin();
+  await plugin.initialize(settings: _initSettings);
+  await _showPendingOn(plugin, target);
+}
+
+@pragma('vm:entry-point')
+Future<void> vistobuenoFcmBackgroundHandler(RemoteMessage message) async {
+  try {
+    if (!FcmConfig.isConfigured) {
+      return;
+    }
+    ui.DartPluginRegistrant.ensureInitialized();
+    if (Firebase.apps.isEmpty) {
+      await Firebase.initializeApp(options: FcmConfig.options);
+    }
+    final target = pushTargetFromData(message.data);
+    if (target == null) {
+      return;
+    }
+    await showPendingNotification(target);
+  } catch (_) {
+    // Un fallo de push nunca muestra detalles ni rompe la app.
+  }
+}
+
+class FcmPushService implements PushService {
+  FcmPushService({FlutterLocalNotificationsPlugin? localNotifications})
+    : _localNotifications =
+          localNotifications ?? FlutterLocalNotificationsPlugin();
+
+  final FlutterLocalNotificationsPlugin _localNotifications;
+  final StreamController<PushTarget> _openedController =
+      StreamController<PushTarget>.broadcast();
+  final StreamController<PushTarget> _messageController =
+      StreamController<PushTarget>.broadcast();
+  final StreamController<String> _tokenController =
+      StreamController<String>.broadcast();
+
+  StreamSubscription<RemoteMessage>? _onMessageSub;
+  StreamSubscription<RemoteMessage>? _onOpenedSub;
+  StreamSubscription<String>? _tokenSub;
+  bool _initialized = false;
+
+  @override
+  Stream<PushTarget> get onNotificationOpened => _openedController.stream;
+
+  @override
+  Stream<PushTarget> get onMessage => _messageController.stream;
+
+  @override
+  Stream<String> get onTokenRefresh => _tokenController.stream;
+
+  void _handlePayload(String? payload) {
+    final target = decodePushPayload(payload);
+    if (target != null && !_openedController.isClosed) {
+      _openedController.add(target);
+    }
+  }
+
+  @override
+  Future<void> initialize() async {
+    if (_initialized) {
+      return;
+    }
+    _initialized = true;
+    if (!FcmConfig.isConfigured) {
+      return;
+    }
+    if (Firebase.apps.isEmpty) {
+      await Firebase.initializeApp(options: FcmConfig.options);
+    }
+    await _localNotifications.initialize(
+      settings: _initSettings,
+      onDidReceiveNotificationResponse: (response) {
+        _handlePayload(response.payload);
+      },
+    );
+    final launchDetails = await _localNotifications
+        .getNotificationAppLaunchDetails();
+    if (launchDetails?.didNotificationLaunchApp == true) {
+      _handlePayload(launchDetails?.notificationResponse?.payload);
+    }
+    final androidPlugin = _localNotifications
+        .resolvePlatformSpecificImplementation<
+          AndroidFlutterLocalNotificationsPlugin
+        >();
+    try {
+      await androidPlugin?.requestNotificationsPermission();
+    } catch (_) {
+      // Sin permiso se puede seguir usando la app; solo no habrá avisos.
+    }
+    final messaging = FirebaseMessaging.instance;
+    try {
+      await messaging.requestPermission();
+    } catch (_) {
+      // Igual que arriba.
+    }
+    _onMessageSub = FirebaseMessaging.onMessage.listen((message) async {
+      final target = pushTargetFromData(message.data);
+      if (target == null) {
+        return;
+      }
+      try {
+        await _showPendingOn(_localNotifications, target);
+      } catch (_) {
+        // El aviso local es opcional.
+      }
+      if (!_messageController.isClosed) {
+        _messageController.add(target);
+      }
+    });
+    _onOpenedSub = FirebaseMessaging.onMessageOpenedApp.listen((message) {
+      final target = pushTargetFromData(message.data);
+      if (target != null && !_openedController.isClosed) {
+        _openedController.add(target);
+      }
+    });
+    try {
+      final initial = await messaging.getInitialMessage();
+      if (initial != null) {
+        final target = pushTargetFromData(initial.data);
+        if (target != null && !_openedController.isClosed) {
+          _openedController.add(target);
+        }
+      }
+    } catch (_) {
+      // Sin mensaje inicial.
+    }
+    // ignore: deprecated_member_use
+    _tokenSub = messaging.onTokenRefresh.listen((token) {
+      if (!_tokenController.isClosed) {
+        _tokenController.add(token);
+      }
+    });
+  }
+
+  @override
+  Future<String?> getToken() async {
+    if (!FcmConfig.isConfigured) {
+      return null;
+    }
+    try {
+      if (Firebase.apps.isEmpty) {
+        await Firebase.initializeApp(options: FcmConfig.options);
+      }
+      // ignore: deprecated_member_use
+      final token = await FirebaseMessaging.instance.getToken();
+      return (token == null || token.isEmpty) ? null : token;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  @override
+  Future<void> dispose() async {
+    await _onMessageSub?.cancel();
+    await _onOpenedSub?.cancel();
+    await _tokenSub?.cancel();
+    await _openedController.close();
+    await _messageController.close();
+    await _tokenController.close();
+  }
+}
+
+PushService createPushService() {
+  return FcmConfig.isConfigured ? FcmPushService() : const NoopPushService();
+}

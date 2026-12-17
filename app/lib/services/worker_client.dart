@@ -1,0 +1,329 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter/foundation.dart';
+import 'package:http/http.dart' as http;
+
+import '../protocol/protocol.dart';
+
+enum WorkerErrorKind {
+  offline,
+  unauthorized,
+  conflict,
+  gone,
+  badResponse,
+  server,
+}
+
+class WorkerException implements Exception {
+  const WorkerException(this.kind, {this.statusCode, this.code});
+
+  final WorkerErrorKind kind;
+  final int? statusCode;
+  final String? code;
+
+  @override
+  String toString() => 'WorkerException(${kind.name}, $statusCode, $code)';
+}
+
+enum ResponseUploadResult { sent, alreadyAnswered, expired }
+
+abstract class WorkerClient {
+  Future<void> putPairing({
+    required Uri baseUrl,
+    required String mailbox,
+    required String phoneToken,
+    required String spki,
+    required String name,
+    required String mac,
+    required String pushToken,
+  });
+
+  Future<List<RequestEnvelope>> getRequests({
+    required Uri baseUrl,
+    required String mailbox,
+    required String phoneToken,
+  });
+
+  Future<ResponseUploadResult> putResponse({
+    required Uri baseUrl,
+    required String mailbox,
+    required String phoneToken,
+    required String requestId,
+    required WireResponse response,
+  });
+
+  Future<void> putPush({
+    required Uri baseUrl,
+    required String mailbox,
+    required String phoneToken,
+    required String pushToken,
+  });
+
+  Future<void> deleteMailbox({
+    required Uri baseUrl,
+    required String mailbox,
+    required String phoneToken,
+  });
+}
+
+class HttpWorkerClient implements WorkerClient {
+  HttpWorkerClient({
+    http.Client? client,
+    bool? allowLocalHttp,
+    this.timeout = const Duration(seconds: 12),
+  }) : _client = client ?? http.Client(),
+       _allowLocalHttp = allowLocalHttp ?? kDebugMode;
+
+  final http.Client _client;
+  final bool _allowLocalHttp;
+  final Duration timeout;
+
+  Uri _endpoint(Uri baseUrl, List<String> segments) {
+    final base = validateWorkerUrl(
+      baseUrl.toString(),
+      allowLocalHttp: _allowLocalHttp,
+    );
+    final baseSegments = base.pathSegments
+        .where((segment) => segment.isNotEmpty)
+        .toList(growable: false);
+    return Uri(
+      scheme: base.scheme,
+      host: base.host,
+      port: base.hasPort ? base.port : null,
+      pathSegments: <String>[...baseSegments, 'v1', ...segments],
+    );
+  }
+
+  Future<http.Response> _send(
+    String method,
+    Uri uri, {
+    required String token,
+    Object? jsonBody,
+  }) async {
+    final request = http.Request(method, uri)..followRedirects = false;
+    request.headers['Authorization'] = 'Bearer $token';
+    request.headers['Accept'] = 'application/json';
+    if (jsonBody != null) {
+      request.headers['Content-Type'] = 'application/json';
+      request.body = jsonEncode(jsonBody);
+    }
+    try {
+      final streamed = await _client.send(request).timeout(timeout);
+      final response = await http.Response.fromStream(streamed)
+          .timeout(timeout);
+      if (response.bodyBytes.length > 512 * 1024) {
+        throw const WorkerException(WorkerErrorKind.badResponse);
+      }
+      return response;
+    } on WorkerException {
+      rethrow;
+    } on TimeoutException {
+      throw const WorkerException(WorkerErrorKind.offline);
+    } on IOException {
+      throw const WorkerException(WorkerErrorKind.offline);
+    } on http.ClientException {
+      throw const WorkerException(WorkerErrorKind.offline);
+    }
+  }
+
+  String? _errorCode(http.Response response) {
+    try {
+      final decoded = jsonDecode(
+        utf8.decode(response.bodyBytes, allowMalformed: false),
+      );
+      if (decoded is Map && decoded['error'] is String) {
+        return decoded['error'] as String;
+      }
+    } catch (_) {
+      // El cuerpo de error no es JSON válido.
+    }
+    return null;
+  }
+
+  Never _throwForStatus(http.Response response) {
+    final code = _errorCode(response);
+    switch (response.statusCode) {
+      case 401:
+        throw WorkerException(
+          WorkerErrorKind.unauthorized,
+          statusCode: response.statusCode,
+          code: code,
+        );
+      case 409:
+        throw WorkerException(
+          WorkerErrorKind.conflict,
+          statusCode: response.statusCode,
+          code: code,
+        );
+      case 410:
+        throw WorkerException(
+          WorkerErrorKind.gone,
+          statusCode: response.statusCode,
+          code: code,
+        );
+      default:
+        throw WorkerException(
+          WorkerErrorKind.server,
+          statusCode: response.statusCode,
+          code: code,
+        );
+    }
+  }
+
+  void _expectNoContent(http.Response response) {
+    if (response.statusCode != 204) {
+      _throwForStatus(response);
+    }
+  }
+
+  @override
+  Future<void> putPairing({
+    required Uri baseUrl,
+    required String mailbox,
+    required String phoneToken,
+    required String spki,
+    required String name,
+    required String mac,
+    required String pushToken,
+  }) async {
+    final uri = _endpoint(baseUrl, ['mailboxes', mailbox, 'pairing']);
+    final response = await _send(
+      'PUT',
+      uri,
+      token: phoneToken,
+      jsonBody: <String, dynamic>{
+        'spki': spki,
+        'name': name,
+        'mac': mac,
+        'pushToken': pushToken,
+      },
+    );
+    if (response.statusCode != 204) {
+      _throwForStatus(response);
+    }
+  }
+
+  @override
+  Future<List<RequestEnvelope>> getRequests({
+    required Uri baseUrl,
+    required String mailbox,
+    required String phoneToken,
+  }) async {
+    final uri = _endpoint(baseUrl, ['mailboxes', mailbox, 'requests']);
+    final response = await _send('GET', uri, token: phoneToken);
+    if (response.statusCode == 409) {
+      // El PC aún no confirmó el emparejamiento.
+      return const <RequestEnvelope>[];
+    }
+    if (response.statusCode != 200) {
+      _throwForStatus(response);
+    }
+    try {
+      final decoded = jsonDecode(
+        utf8.decode(response.bodyBytes, allowMalformed: false),
+      );
+      if (decoded is! Map) {
+        throw const ProtocolException();
+      }
+      final rawList = decoded['requests'];
+      if (rawList is! List) {
+        throw const ProtocolException();
+      }
+      final out = <RequestEnvelope>[];
+      for (final item in rawList) {
+        if (item is! Map) {
+          throw const ProtocolException();
+        }
+        final map = <String, dynamic>{};
+        for (final entry in item.entries) {
+          if (entry.key is! String) {
+            throw const ProtocolException();
+          }
+          map[entry.key as String] = entry.value;
+        }
+        out.add(RequestEnvelope.fromJson(map));
+      }
+      return out;
+    } on ProtocolException {
+      throw const WorkerException(WorkerErrorKind.badResponse);
+    } on FormatException {
+      throw const WorkerException(WorkerErrorKind.badResponse);
+    }
+  }
+
+  @override
+  Future<ResponseUploadResult> putResponse({
+    required Uri baseUrl,
+    required String mailbox,
+    required String phoneToken,
+    required String requestId,
+    required WireResponse response,
+  }) async {
+    final uri = _endpoint(baseUrl, [
+      'mailboxes',
+      mailbox,
+      'requests',
+      requestId,
+      'response',
+    ]);
+    final httpResponse = await _send(
+      'PUT',
+      uri,
+      token: phoneToken,
+      jsonBody: response.toJson(),
+    );
+    switch (httpResponse.statusCode) {
+      case 204:
+        return ResponseUploadResult.sent;
+      case 409:
+        return ResponseUploadResult.alreadyAnswered;
+      case 410:
+        return ResponseUploadResult.expired;
+      default:
+        _throwForStatus(httpResponse);
+    }
+  }
+
+  @override
+  Future<void> putPush({
+    required Uri baseUrl,
+    required String mailbox,
+    required String phoneToken,
+    required String pushToken,
+  }) async {
+    final uri = _endpoint(baseUrl, ['mailboxes', mailbox, 'push']);
+    final response = await _send(
+      'PUT',
+      uri,
+      token: phoneToken,
+      jsonBody: <String, dynamic>{'pushToken': pushToken},
+    );
+    _expectNoContent(response);
+  }
+
+  @override
+  Future<void> deleteMailbox({
+    required Uri baseUrl,
+    required String mailbox,
+    required String phoneToken,
+  }) async {
+    final uri = _endpoint(baseUrl, ['mailboxes', mailbox]);
+    final response = await _send('DELETE', uri, token: phoneToken);
+    _expectNoContent(response);
+  }
+}
+
+/// Comprueba que una URL de Worker cumple la política de transporte.
+Uri validateWorkerBaseUrl(String raw, {required bool allowLocalHttp}) {
+  return validateWorkerUrl(raw, allowLocalHttp: allowLocalHttp);
+}
+
+Uint8List? tryDecodeB64(String value) {
+  try {
+    return b64Decode(value);
+  } on ProtocolException {
+    return null;
+  }
+}
