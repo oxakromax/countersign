@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"crypto/ecdsa"
 	"crypto/ed25519"
 	"crypto/elliptic"
@@ -43,17 +44,37 @@ func (s *syncBuffer) String() string {
 }
 
 type mockTerminal struct {
-	mu          sync.Mutex
-	interactive bool
-	passwords   []string
-	lines       []string
-	lineErr     error
+	mu              sync.Mutex
+	interactive     bool
+	passwords       []string
+	lines           []string
+	lineErr         error
+	lineStarted     chan struct{}
+	lineRelease     chan struct{}
+	passwordStarted chan struct{}
+	passwordRelease chan struct{}
 }
 
 func (m *mockTerminal) Interactive() bool { return m.interactive }
 
-func (m *mockTerminal) ReadPassword(string) ([]byte, error) {
+func (m *mockTerminal) ReadPassword(ctx context.Context, _ string) ([]byte, error) {
 	m.mu.Lock()
+	if m.passwordStarted != nil {
+		select {
+		case m.passwordStarted <- struct{}{}:
+		default:
+		}
+	}
+	release := m.passwordRelease
+	if release != nil {
+		m.mu.Unlock()
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-release:
+			return []byte("token-falso"), nil
+		}
+	}
 	defer m.mu.Unlock()
 	if len(m.passwords) == 0 {
 		return nil, errors.New("sin contraseña preparada")
@@ -63,8 +84,24 @@ func (m *mockTerminal) ReadPassword(string) ([]byte, error) {
 	return []byte(s), nil
 }
 
-func (m *mockTerminal) ReadLine(string) (string, error) {
+func (m *mockTerminal) ReadLine(ctx context.Context, _ string) (string, error) {
 	m.mu.Lock()
+	if m.lineStarted != nil {
+		select {
+		case m.lineStarted <- struct{}{}:
+		default:
+		}
+	}
+	release := m.lineRelease
+	if release != nil {
+		m.mu.Unlock()
+		select {
+		case <-ctx.Done():
+			return "", ctx.Err()
+		case <-release:
+			return "si", nil
+		}
+	}
 	defer m.mu.Unlock()
 	if m.lineErr != nil {
 		return "", m.lineErr

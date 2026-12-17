@@ -108,20 +108,37 @@ func (a *app) runPair(args []string) int {
 	if err != nil {
 		return a.fail(ExitUsage, "%s", err.Error())
 	}
+	if _, err := config.LoadConfig(); err == nil {
+		return a.fail(ExitUsage, "Ya hay un emparejamiento; usa 'vb desemparejar' antes de volver a emparejar.")
+	} else if !errors.Is(err, config.ErrNotPaired) {
+		return a.fail(ExitUsage, "Ya hay una configuración de emparejamiento; usa 'vb desemparejar'.")
+	}
 	if !a.streams.Terminal.Interactive() {
 		return a.fail(ExitUsage, "emparejar requiere una terminal interactiva para confirmar el emparejamiento.")
 	}
 	if err := config.CheckKeyring(); err != nil {
 		return a.fail(ExitUnpaired, "El llavero no está disponible; no se puede emparejar sin él.")
 	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	watcher := sigwatch.New(cancel)
+	defer watcher.Stop()
+	defer cancel()
+
 	token := strings.TrimSpace(a.deps.Getenv("VB_ENROLL_TOKEN"))
 	if token == "" {
-		b, err := a.streams.Terminal.ReadPassword("Token de inscripción: ")
+		b, err := a.streams.Terminal.ReadPassword(ctx, "Token de inscripción: ")
+		if sig := watcher.Pending(); sig != nil {
+			return sigwatch.ExitCodeForSignal(sig)
+		}
 		if err != nil {
 			return a.fail(ExitUsage, "No se pudo leer el token de inscripción de forma oculta.")
 		}
 		token = strings.TrimSpace(string(b))
 		clear(b)
+	}
+	if sig := watcher.Pending(); sig != nil {
+		return sigwatch.ExitCodeForSignal(sig)
 	}
 	if token == "" {
 		return a.fail(ExitUsage, "Falta el token de inscripción (VB_ENROLL_TOKEN o terminal).")
@@ -159,11 +176,6 @@ func (a *app) runPair(args []string) int {
 	if err != nil {
 		pcName = "PC"
 	}
-
-	ctx, cancel := context.WithCancel(context.Background())
-	watcher := sigwatch.New(cancel)
-	defer watcher.Stop()
-	defer cancel()
 
 	mailboxCreated := false
 	cleanup := func() {
@@ -265,7 +277,7 @@ func (a *app) runPair(args []string) int {
 		}
 		code := protocol.SAS(mailbox, pcPub, spki)
 		fmt.Fprintf(a.streams.Out, "Celular: %s\nCódigo de verificación: %s\n", p.Name, code)
-		line, err := a.streams.Terminal.ReadLine("Si coincide con tu celular, escribe 'si' para confirmar: ")
+		line, err := a.streams.Terminal.ReadLine(ctx, "Si coincide con tu celular, escribe 'si' para confirmar: ")
 		if sig := watcher.Pending(); sig != nil {
 			return sigwatch.ExitCodeForSignal(sig)
 		}

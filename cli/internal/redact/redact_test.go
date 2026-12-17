@@ -211,6 +211,48 @@ func TestMultipleOverlappingSecretsAllCuts(t *testing.T) {
 	}
 }
 
+func TestPrefixSecretDoesNotLeakAcrossCuts(t *testing.T) {
+	secrets := [][]byte{[]byte("token"), []byte("token12345")}
+	input := []byte("token12345")
+	// Cada corte posible en dos mitades.
+	for split := 0; split <= len(input); split++ {
+		if got := redactMany(secrets, input[:split], input[split:]); got != "[oculto]" {
+			t.Fatalf("split %d: got %q", split, got)
+		}
+	}
+	// Byte a byte.
+	chunks := make([][]byte, 0, len(input))
+	for i := range input {
+		chunks = append(chunks, input[i:i+1])
+	}
+	if got := redactMany(secrets, chunks...); got != "[oculto]" {
+		t.Fatalf("byte a byte: got %q", got)
+	}
+	// Todas las particiones posibles (cortes en cada frontera).
+	n := len(input)
+	for mask := 0; mask < 1<<(n-1); mask++ {
+		var parts [][]byte
+		start := 0
+		for i := 0; i < n-1; i++ {
+			if mask&(1<<i) != 0 {
+				parts = append(parts, input[start:i+1])
+				start = i + 1
+			}
+		}
+		parts = append(parts, input[start:])
+		if got := redactMany(secrets, parts...); got != "[oculto]" {
+			t.Fatalf("máscara %b: got %q", mask, got)
+		}
+	}
+	// El corto suelto sí se oculta, y el largo no deja restos.
+	if got := redactMany(secrets, []byte("xtokeny")); got != "x[oculto]y" {
+		t.Fatalf("corto suelto: %q", got)
+	}
+	if got := redactMany(secrets, []byte("pre-token12345-post")); got != "pre-[oculto]-post" {
+		t.Fatalf("largo con texto: %q", got)
+	}
+}
+
 func TestMultipleSecretsMultilineAndShort(t *testing.T) {
 	secrets := [][]byte{
 		[]byte("linea-uno-12345\nlinea-dos-67890"),

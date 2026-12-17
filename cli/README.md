@@ -34,7 +34,7 @@ vb aprobar --motivo "desplegar a producción" -- ./desplegar.sh
 vb aprobar --motivo "confirmar operación"
 
 # Preguntar solo textos: imprime un objeto JSON por stdout.
-vb preguntar --motivo "datos de contacto" --texto NOMBRE --texto EMAIL=@email
+vb preguntar --motivo "datos de contacto" --texto NOMBRE --texto EMAIL=@email --vence 5m
 
 # Ver estado y borrar el emparejamiento (Worker y local).
 vb estado
@@ -56,8 +56,9 @@ vb desemparejar
 - Se requieren de 1 a 8 campos y nombres únicos.
 
 `emparejar` exige una terminal interactiva real para confirmar el código de 6
-dígitos que debe coincidir con el del celular. Si se rechaza, falla o se
-interrumpe, borra el buzón en el Worker.
+dígitos que debe coincidir con el del celular. Si ya hay un emparejamiento, sale
+con `2` e indica usar `vb desemparejar`. Si se rechaza, falla o se interrumpe,
+borra el buzón en el Worker.
 
 `--vence` acepta entre `30s` y `15m` (por omisión `5m`). El comando se ejecuta
 directo, sin shell, y su ruta se resuelve antes de molestar a la persona.
@@ -67,14 +68,20 @@ comando, sale con `0` si se aprueba y con `120` si se rechaza.
 
 `preguntar` no ejecuta comandos, solo acepta campos `text` y, al aprobarse,
 imprime por stdout un objeto JSON `{"NOMBRE":"valor"}` solo con esos campos.
-Rechaza campos secretos (`--env` o `--stdin`) bajo cualquier forma.
+Rechaza campos secretos (`--env` o `--stdin`) bajo cualquier forma. Acepta
+`--vence` entre `30s` y `15m` (por omisión `5m`).
+
+Sin `--stdin`, el comando hijo recibe `/dev/null` como entrada estándar (no se le
+pasa la entrada de `vb`, porque lo que entra por stdin no se ve en el celular).
+Si la entrada de `vb` es una tubería o un archivo, se avisa por stderr.
 
 ## Secretos y salida
 
 - No existe ninguna opción para imprimir o guardar el secreto.
 - Se rechazan nombres inválidos o peligrosos (`PATH`, `LD_*`, `DYLD_*`,
   `BASH_ENV`, `ENV`, `IFS`, `NODE_OPTIONS`, `PYTHON*`, `GIT_SSH*` y similares)
-  tanto para `--env` como para `--texto`. Un secreto con byte NUL no se puede
+  tanto para `--env` como para `--texto`. Se permiten expresamente
+  `NODE_AUTH_TOKEN` y `YARN_NPM_AUTH_TOKEN`. Un secreto con byte NUL no se puede
   entregar por entorno.
 - La salida del comando se filtra en stdout y stderr: todos los valores de los
   campos `secret` se reemplazan a la vez por `[oculto]`, también si uno contiene
@@ -97,7 +104,10 @@ Rechaza campos secretos (`--env` o `--stdin`) bajo cualquier forma.
 - El cliente HTTP exige `https` salvo en `localhost`/loopback, no sigue
   redirecciones, limita tiempos y tamaño de respuesta (64 KiB), espera con
   `wait=25` y solo reintenta con espera creciente las operaciones GET seguras de
-  repetir.
+  repetir. Durante la espera de la respuesta, los fallos transitorios de red,
+  tiempos agotados y `429`/`5xx` se reintentan con espera creciente (máximo
+  10 s) hasta que venza la solicitud; `401`, `404`, `410` y las respuestas no
+  verificables terminan de inmediato.
 
 ## Códigos de salida
 

@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -19,6 +20,7 @@ import (
 
 	"github.com/oxakromax/vistobueno/cli/internal/config"
 	"github.com/oxakromax/vistobueno/cli/internal/protocol"
+	"github.com/oxakromax/vistobueno/cli/internal/worker"
 	"github.com/zalando/go-keyring"
 )
 
@@ -141,7 +143,7 @@ func TestPedirSecretStdinMultiline(t *testing.T) {
 	fx := newFixture(t)
 	witness := filepath.Join(t.TempDir(), "witness")
 	secret := []byte("primera-linea-123\nsegunda-linea-456")
-	script := `cat > "$1"; sed -n '1p' "$1"; sed -n '2p' "$1"`
+	script := `cat > "$1"; sed -n '1p' "$1"; printf '|'; sed -n '2p' "$1"`
 	args := []string{"pedir", "--motivo", "leer por stdin", "--stdin", "--", "sh", "-c", script, "sh", witness}
 	res, req, env := runApproved(t, fx, args, secret)
 	if res.code != ExitOK {
@@ -358,6 +360,7 @@ func TestPreguntarSuccess(t *testing.T) {
 		"--texto", "OTRO=@cred-guardada",
 		"--etiqueta", "NOMBRE=Tu nombre",
 		"--etiqueta", "OTRO=Otro dato",
+		"--vence", "2m",
 	}
 	values := []string{"Ada Lovelace", "valor con < & >"}
 	res, req, env := runApprovedValues(t, fx, args, values)
@@ -378,6 +381,9 @@ func TestPreguntarSuccess(t *testing.T) {
 	}
 	if len(req.Command) != 0 || req.EphPub == "" {
 		t.Fatalf("solicitud inesperada: %+v", req)
+	}
+	if req.ExpiresAt-req.CreatedAt != 120 {
+		t.Fatalf("vence de preguntar: expires-created=%d", req.ExpiresAt-req.CreatedAt)
 	}
 	var got map[string]string
 	if err := json.Unmarshal([]byte(res.out), &got); err != nil {
@@ -756,7 +762,7 @@ func TestDangerousEnvNamesRejected(t *testing.T) {
 		"PATH", "LD_PRELOAD", "LD_LIBRARY_PATH", "DYLD_INSERT_LIBRARIES", "BASH_ENV",
 		"ENV", "IFS", "NODE_OPTIONS", "PYTHONPATH", "PYTHONHOME", "GIT_SSH_COMMAND",
 		"NPM_CONFIG_NODE_OPTIONS", "BASH_FUNC_x%%", "1MAL", "MAL-NOMBRE", "A=B", "",
-		"path", "python_token",
+		"path", "python_token", "NODE_DEBUG", "YARN_CACHE_FOLDER",
 	}
 	for _, flag := range []string{"--env", "--texto"} {
 		for _, name := range names {
@@ -827,7 +833,8 @@ func TestUsageErrors(t *testing.T) {
 		{"aprobar", "--motivo", "x", "--"},
 		{"aprobar", "--vence", "10s", "--motivo", "x"},
 		{"preguntar", "--motivo", "x"},
-		{"preguntar", "--motivo", "x", "--texto", "A", "--vence", "5m"},
+		{"preguntar", "--motivo", "x", "--texto", "A", "--vence", "10s"},
+		{"preguntar", "--motivo", "x", "--texto", "A", "--vence", "16m"},
 		{"estado", "extra"},
 		{"desemparejar", "extra"},
 		{"emparejar"},
@@ -979,6 +986,309 @@ func TestVenceAcceptedRange(t *testing.T) {
 		out := awaitResult(t, done, 5*time.Second)
 		if out.code != ExitOK {
 			t.Fatalf("%s: código %d", dur, out.code)
+		}
+	}
+}
+
+func TestWaitRetriesTransientUntilResponse(t *testing.T) {
+	fx := newFixture(t)
+	witness := filepath.Join(t.TempDir(), "witness")
+	var attempts atomic.Int32
+	fx.fake.SetHook(func(w http.ResponseWriter, r *http.Request) bool {
+		if r.Method != http.MethodGet || !strings.HasSuffix(r.URL.Path, "/response") {
+			return false
+		}
+		switch attempts.Add(1) {
+		case 1:
+			if hj, ok := w.(http.Hijacker); ok {
+				if conn, _, err := hj.Hijack(); err == nil {
+					_ = conn.Close()
+					return true
+				}
+			}
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = w.Write([]byte(`{"error":"busy"}`))
+			return true
+		case 2:
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = w.Write([]byte(`{"error":"busy"}`))
+			return true
+		}
+		return false
+	})
+	args := []string{"pedir", "--motivo", "reintento", "--env", "TOKEN", "--", "sh", "-c", `touch "$1"`, "sh", witness}
+	done, _, _ := startCLI(t, args, &mockTerminal{}, defaultTestDeps())
+	env, err := fx.fake.WaitForPendingRequest(fx.mailbox, 3*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, res := approveOne(t, fx, env, []byte("secreto-reintento-123"))
+	if err := fx.fake.PhonePutResponse(fx.phone, fx.mailbox, env.ID, res); err != nil {
+		t.Fatal(err)
+	}
+	out := awaitResult(t, done, 5*time.Second)
+	if out.code != ExitOK {
+		t.Fatalf("código %d, err=%q", out.code, out.err)
+	}
+	if _, err := os.Stat(witness); err != nil {
+		t.Fatalf("el comando no se ejecutó tras recuperarse la red: %v", err)
+	}
+	if attempts.Load() < 3 {
+		t.Fatalf("no reintentó: %d intentos", attempts.Load())
+	}
+	if !fx.fake.WaitForRequestDeleted(fx.mailbox, env.ID, 2*time.Second) {
+		t.Fatal("solicitud no borrada")
+	}
+}
+
+func TestWaitFatalStatusesNotRetried(t *testing.T) {
+	cases := []struct {
+		status int
+		code   string
+		want   int
+	}{
+		{http.StatusUnauthorized, "unauthorized", ExitUnpaired},
+		{http.StatusNotFound, "not_found", ExitExpired},
+		{http.StatusGone, "expired", ExitExpired},
+	}
+	for _, tc := range cases {
+		t.Run(http.StatusText(tc.status), func(t *testing.T) {
+			fx := newFixture(t)
+			var attempts atomic.Int32
+			fx.fake.SetHook(func(w http.ResponseWriter, r *http.Request) bool {
+				if r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/response") {
+					attempts.Add(1)
+					w.WriteHeader(tc.status)
+					_, _ = w.Write([]byte(`{"error":"` + tc.code + `"}`))
+					return true
+				}
+				return false
+			})
+			witness := filepath.Join(t.TempDir(), "witness")
+			args := []string{"pedir", "--motivo", "fatal", "--env", "TOKEN", "--", "sh", "-c", `touch "$1"`, "sh", witness}
+			done, _, _ := startCLI(t, args, &mockTerminal{}, defaultTestDeps())
+			out := awaitResult(t, done, 5*time.Second)
+			if out.code != tc.want {
+				t.Fatalf("código %d, quiero %d", out.code, tc.want)
+			}
+			if attempts.Load() != 1 {
+				t.Fatalf("reintentó un estado fatal: %d intentos", attempts.Load())
+			}
+			if _, err := os.Stat(witness); !errors.Is(err, os.ErrNotExist) {
+				t.Fatal("el comando se ejecutó")
+			}
+		})
+	}
+}
+
+func TestAllowedNodeYarnAuthEnv(t *testing.T) {
+	fx := newFixture(t)
+	witness := filepath.Join(t.TempDir(), "witness")
+	script := `printf '%s|%s' "$NODE_AUTH_TOKEN" "$YARN_NPM_AUTH_TOKEN" > "$1"`
+	args := []string{"pedir", "--motivo", "auth", "--env", "NODE_AUTH_TOKEN", "--env", "YARN_NPM_AUTH_TOKEN", "--", "sh", "-c", script, "sh", witness}
+	res, _, _ := runApprovedValues(t, fx, args, []string{"node-token-falso-1", "yarn-token-falso-2"})
+	if res.code != ExitOK {
+		t.Fatalf("código %d, err=%q", res.code, res.err)
+	}
+	assertFileContent(t, witness, []byte("node-token-falso-1|yarn-token-falso-2"))
+}
+
+func TestStdinDiscardedWarningAndDevNull(t *testing.T) {
+	cases := []string{"tuberia", "archivo"}
+	for _, tc := range cases {
+		t.Run(tc, func(t *testing.T) {
+			fx := newFixture(t)
+			var in *os.File
+			if tc == "tuberia" {
+				r, w, err := os.Pipe()
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := w.WriteString("dato-que-no-debe-llegar"); err != nil {
+					t.Fatal(err)
+				}
+				_ = w.Close()
+				in = r
+			} else {
+				p := filepath.Join(t.TempDir(), "entrada")
+				if err := os.WriteFile(p, []byte("dato-que-no-debe-llegar"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				f, err := os.Open(p)
+				if err != nil {
+					t.Fatal(err)
+				}
+				in = f
+			}
+			defer in.Close()
+			stdinFile := filepath.Join(t.TempDir(), "stdin-recibido")
+			args := []string{"pedir", "--motivo", "stdin descartado", "--env", "TOKEN", "--", "sh", "-c", `cat > "$1"`, "sh", stdinFile}
+			out, errb := &syncBuffer{}, &syncBuffer{}
+			streams := Streams{In: in, Out: out, Err: errb, Terminal: &mockTerminal{}}
+			done := make(chan cliResult, 1)
+			go func() {
+				code := Run(args, streams, defaultTestDeps())
+				done <- cliResult{code: code, out: out.String(), err: errb.String()}
+			}()
+			env, err := fx.fake.WaitForPendingRequest(fx.mailbox, 3*time.Second)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, res := approveOne(t, fx, env, []byte("secreto-falso-123"))
+			if err := fx.fake.PhonePutResponse(fx.phone, fx.mailbox, env.ID, res); err != nil {
+				t.Fatal(err)
+			}
+			result := awaitResult(t, done, 5*time.Second)
+			if result.code != ExitOK {
+				t.Fatalf("código %d, err=%q", result.code, result.err)
+			}
+			assertFileContent(t, stdinFile, []byte{})
+			if !strings.Contains(result.err, "Aviso") || !strings.Contains(result.err, "--stdin") {
+				t.Fatalf("no avisó por stderr: %q", result.err)
+			}
+		})
+	}
+}
+
+func TestStdinWithFlagDoesNotWarn(t *testing.T) {
+	fx := newFixture(t)
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	_, _ = w.WriteString("dato-ignorado")
+	_ = w.Close()
+	witness := filepath.Join(t.TempDir(), "witness")
+	args := []string{"pedir", "--motivo", "stdin secreto", "--stdin", "--", "sh", "-c", `cat > "$1"`, "sh", witness}
+	out, errb := &syncBuffer{}, &syncBuffer{}
+	streams := Streams{In: r, Out: out, Err: errb, Terminal: &mockTerminal{}}
+	done := make(chan cliResult, 1)
+	go func() {
+		code := Run(args, streams, defaultTestDeps())
+		done <- cliResult{code: code, out: out.String(), err: errb.String()}
+	}()
+	env, err := fx.fake.WaitForPendingRequest(fx.mailbox, 3*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	secret := []byte("secreto-por-stdin-123")
+	_, res := approveOne(t, fx, env, secret)
+	if err := fx.fake.PhonePutResponse(fx.phone, fx.mailbox, env.ID, res); err != nil {
+		t.Fatal(err)
+	}
+	result := awaitResult(t, done, 5*time.Second)
+	if result.code != ExitOK {
+		t.Fatalf("código %d, err=%q", result.code, result.err)
+	}
+	assertFileContent(t, witness, secret)
+	if strings.Contains(result.err, "Aviso") {
+		t.Fatalf("avisó aunque había --stdin: %q", result.err)
+	}
+}
+
+type failOutWriter struct{}
+
+func (failOutWriter) Write([]byte) (int, error) { return 0, errors.New("fallo de escritura") }
+
+func TestChildWriteErrorReturnsRealProcessCode(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		cmd  string
+		want int
+	}{
+		{"exito", "echo hola", 0},
+		{"codigo7", "echo hola; exit 7", 7},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fx := newFixture(t)
+			args := []string{"pedir", "--motivo", "escritura", "--env", "TOKEN", "--", "sh", "-c", tc.cmd}
+			out := failOutWriter{}
+			errb := &syncBuffer{}
+			streams := Streams{In: strings.NewReader(""), Out: out, Err: errb, Terminal: &mockTerminal{}}
+			done := make(chan cliResult, 1)
+			go func() {
+				code := Run(args, streams, defaultTestDeps())
+				done <- cliResult{code: code, err: errb.String()}
+			}()
+			env, err := fx.fake.WaitForPendingRequest(fx.mailbox, 3*time.Second)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, res := approveOne(t, fx, env, []byte("secreto-falso-123"))
+			if err := fx.fake.PhonePutResponse(fx.phone, fx.mailbox, env.ID, res); err != nil {
+				t.Fatal(err)
+			}
+			result := awaitResult(t, done, 5*time.Second)
+			if result.code != tc.want {
+				t.Fatalf("código %d, quiero %d (err=%q)", result.code, tc.want, result.err)
+			}
+			if strings.Contains(result.err, "No se pudo ejecutar") {
+				t.Fatalf("informó fallo de ejecución: %q", result.err)
+			}
+			if tc.want == 0 && !strings.Contains(result.err, "Aviso") {
+				t.Fatalf("no avisó del error de escritura: %q", result.err)
+			}
+		})
+	}
+}
+
+func TestWaitRetryStopsAtExpiry(t *testing.T) {
+	fx := newFixture(t)
+	deps := defaultTestDeps()
+	var expired atomic.Bool
+	deps.Now = func() time.Time {
+		if expired.Load() {
+			return time.Now().Add(2 * time.Hour)
+		}
+		return time.Now()
+	}
+	fx.fake.SetHook(func(w http.ResponseWriter, r *http.Request) bool {
+		if r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/response") {
+			expired.Store(true)
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = w.Write([]byte(`{"error":"busy"}`))
+			return true
+		}
+		return false
+	})
+	witness := filepath.Join(t.TempDir(), "witness")
+	args := []string{"pedir", "--motivo", "vencer reintento", "--env", "TOKEN", "--", "sh", "-c", `touch "$1"`, "sh", witness}
+	done, _, _ := startCLI(t, args, &mockTerminal{}, deps)
+	out := awaitResult(t, done, 5*time.Second)
+	if out.code != ExitExpired {
+		t.Fatalf("código %d, quiero %d", out.code, ExitExpired)
+	}
+	if _, err := os.Stat(witness); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("el comando se ejecutó tras vencer")
+	}
+}
+
+func TestRetryableWaitErrorClassification(t *testing.T) {
+	a := &app{}
+	transient := []error{
+		context.DeadlineExceeded,
+		worker.ErrNetwork,
+		&worker.APIError{Status: http.StatusTooManyRequests},
+		&worker.APIError{Status: http.StatusInternalServerError},
+		&worker.APIError{Status: http.StatusServiceUnavailable},
+	}
+	for _, err := range transient {
+		if !a.retryableWaitError(err) {
+			t.Errorf("%v debería ser reintentable", err)
+		}
+	}
+	fatal := []error{
+		context.Canceled,
+		worker.ErrBadPayload,
+		&worker.APIError{Status: http.StatusUnauthorized},
+		&worker.APIError{Status: http.StatusNotFound},
+		&worker.APIError{Status: http.StatusGone},
+		&worker.APIError{Status: http.StatusBadRequest},
+	}
+	for _, err := range fatal {
+		if a.retryableWaitError(err) {
+			t.Errorf("%v no debería ser reintentable", err)
 		}
 	}
 }

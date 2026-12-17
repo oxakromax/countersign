@@ -35,6 +35,20 @@ func New(cancel context.CancelFunc) *Watcher {
 	return w
 }
 
+func SignalProcessGroup(pid int, sig os.Signal) {
+	if pid <= 0 {
+		return
+	}
+	if s, ok := sig.(syscall.Signal); ok {
+		if err := syscall.Kill(-pid, s); err == nil {
+			return
+		}
+	}
+	if p, err := os.FindProcess(pid); err == nil {
+		_ = p.Signal(sig)
+	}
+}
+
 func (w *Watcher) loop() {
 	for {
 		select {
@@ -45,9 +59,9 @@ func (w *Watcher) loop() {
 				return
 			}
 			if w.child != nil {
-				p := w.child
+				pid := w.child.Pid
 				w.mu.Unlock()
-				_ = p.Signal(sig)
+				SignalProcessGroup(pid, sig)
 				continue
 			}
 			if w.pending == nil {

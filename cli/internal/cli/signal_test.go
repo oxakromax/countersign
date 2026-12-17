@@ -31,20 +31,22 @@ func TestCLIHelper(t *testing.T) {
 		return
 	}
 	keyring.MockInit()
-	var kr helperKeyring
-	if err := json.Unmarshal([]byte(os.Getenv("VB_TEST_KEYRING")), &kr); err != nil {
-		fmt.Fprintln(os.Stderr, "helper keyring json")
-		os.Exit(99)
-	}
-	pairSec, err1 := protocol.UnB64(kr.PairSecret)
-	seed, err2 := protocol.UnB64(kr.Seed)
-	if err1 != nil || err2 != nil {
-		fmt.Fprintln(os.Stderr, "helper keyring decode")
-		os.Exit(99)
-	}
-	if err := config.SaveSecrets(pairSec, seed, kr.PCToken); err != nil {
-		fmt.Fprintln(os.Stderr, "helper keyring save")
-		os.Exit(99)
+	if raw := os.Getenv("VB_TEST_KEYRING"); raw != "" {
+		var kr helperKeyring
+		if err := json.Unmarshal([]byte(raw), &kr); err != nil {
+			fmt.Fprintln(os.Stderr, "helper keyring json")
+			os.Exit(99)
+		}
+		pairSec, err1 := protocol.UnB64(kr.PairSecret)
+		seed, err2 := protocol.UnB64(kr.Seed)
+		if err1 != nil || err2 != nil {
+			fmt.Fprintln(os.Stderr, "helper keyring decode")
+			os.Exit(99)
+		}
+		if err := config.SaveSecrets(pairSec, seed, kr.PCToken); err != nil {
+			fmt.Fprintln(os.Stderr, "helper keyring save")
+			os.Exit(99)
+		}
 	}
 	var args []string
 	if err := json.Unmarshal([]byte(os.Getenv("VB_TEST_ARGS")), &args); err != nil {
@@ -85,6 +87,7 @@ func startHelper(t *testing.T, fx *testFixture, args []string) (*exec.Cmd, *sync
 		t.Fatal(err)
 	}
 	cmd := exec.Command(exe, "-test.run=^TestCLIHelper$")
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	kr := helperKeyring{
 		PairSecret: protocol.B64(fx.pairSec),
 		Seed:       protocol.B64(fx.seed),
@@ -162,6 +165,45 @@ func TestSignalWhileWaitingCancelsRequest(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestTerminalLikeGroupSignalReachesChildOnce(t *testing.T) {
+	fx := newFixture(t)
+	dir := t.TempDir()
+	countFile := filepath.Join(dir, "count")
+	pidFile := filepath.Join(dir, "pid")
+	script := `trap 'echo INT >> "$1"; exit 0' INT; echo $$ > "$2"; while :; do sleep 0.05; done`
+	args := []string{"pedir", "--motivo", "una senal", "--env", "TOKEN", "--", "sh", "-c", script, "sh", countFile, pidFile}
+	cmd, out, errb := startHelper(t, fx, args)
+	env, err := fx.fake.WaitForPendingRequest(fx.mailbox, 5*time.Second)
+	if err != nil {
+		t.Fatalf("helper no creó la solicitud: %v (out=%q err=%q)", err, out.String(), errb.String())
+	}
+	secret := []byte("secreto-falso-123")
+	_, res := approveOne(t, fx, env, secret)
+	if err := fx.fake.PhonePutResponse(fx.phone, fx.mailbox, env.ID, res); err != nil {
+		t.Fatal(err)
+	}
+	waitFile(t, pidFile, 5*time.Second)
+	if err := syscall.Kill(-cmd.Process.Pid, syscall.SIGINT); err != nil {
+		t.Fatal(err)
+	}
+	code, err := waitHelper(t, cmd, 5*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if code != 0 {
+		t.Fatalf("código %d, quiero 0 (out=%q err=%q)", code, out.String(), errb.String())
+	}
+	raw, err := os.ReadFile(countFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Count(string(raw), "INT"); got != 1 {
+		t.Fatalf("el hijo recibió SIGINT %d veces (archivo %q)", got, raw)
+	}
+	assertNoSecret(t, "helper stdout", out.String(), secret)
+	assertNoSecret(t, "helper stderr", errb.String(), secret)
 }
 
 func TestSignalPropagatedToChild(t *testing.T) {

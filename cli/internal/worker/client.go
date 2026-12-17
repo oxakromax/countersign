@@ -432,12 +432,13 @@ func (c *Client) CreateRequest(ctx context.Context, pcToken, mailbox string, env
 	return out.Pushed, nil
 }
 
-// GetResponse long-polls for a response with wait=25. Safe GET requests are
-// retried with increasing backoff on transient failures.
+// GetResponse long-polls for a response with wait=25. It performs a single
+// HTTP exchange; the CLI retries transient failures with increasing backoff
+// until the request expires.
 func (c *Client) GetResponse(ctx context.Context, pcToken, mailbox, id string) (*protocol.Response, bool, error) {
 	path := "/v1/mailboxes/" + mailbox + "/requests/" + id + "/response"
 	query := "wait=" + strconv.Itoa(c.opts.LongPollWait)
-	status, data, err := c.do(ctx, http.MethodGet, path, query, pcToken, nil, c.longTimeout, true)
+	status, data, err := c.do(ctx, http.MethodGet, path, query, pcToken, nil, c.longTimeout, false)
 	if err != nil {
 		return nil, false, err
 	}

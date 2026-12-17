@@ -270,6 +270,68 @@ func TestPairingKeyringUnavailable(t *testing.T) {
 	}
 }
 
+func TestPairingAlreadyPaired(t *testing.T) {
+	fx := newFixture(t)
+	term := &mockTerminal{interactive: true, lines: []string{"si"}}
+	res := runCLI(t, []string{"emparejar", "--url", fx.fake.URL()}, term, defaultTestDeps())
+	if res.code != ExitUsage {
+		t.Fatalf("código %d, quiero %d (err=%q)", res.code, ExitUsage, res.err)
+	}
+	if !strings.Contains(res.err, "desemparejar") {
+		t.Fatalf("el error no indica usar desemparejar: %q", res.err)
+	}
+	if fx.fake.Count(http.MethodPost, "/v1/mailboxes") != 0 {
+		t.Fatal("intentó crear un buzón estando ya emparejado")
+	}
+	if !fx.fake.MailboxExists(fx.mailbox) {
+		t.Fatal("el buzón anterior desapareció")
+	}
+	cfg, err := config.LoadConfig()
+	if err != nil || cfg != fx.cfg {
+		t.Fatalf("configuración anterior alterada: %+v %v", cfg, err)
+	}
+	ident, err := config.LoadIdentity(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(ident.PairSec) != string(fx.pairSec) || ident.PCToken != fx.pcToken {
+		t.Fatal("las llaves anteriores fueron reemplazadas")
+	}
+}
+
+func TestPairingCtrlCDuringConfirmationDeletesMailbox(t *testing.T) {
+	fake, deps, term, qrCh := pairingSetup(t)
+	t.Setenv("VB_ENROLL_TOKEN", testEnrollToken)
+	term.lineStarted = make(chan struct{}, 1)
+	term.lineRelease = make(chan struct{})
+	done, _, _ := startCLI(t, []string{"emparejar", "--url", fake.URL()}, term, deps)
+	uri := awaitQR(t, qrCh)
+	p := parsePairingURI(t, uri)
+	phone, _ := makePhoneFromPayload(t, p)
+	if err := fake.PairPhone(phone, p.M, "POCO falso"); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-term.lineStarted:
+	case <-time.After(3 * time.Second):
+		t.Fatal("no llegó a pedir la confirmación")
+	}
+	if err := syscall.Kill(os.Getpid(), syscall.SIGINT); err != nil {
+		t.Fatal(err)
+	}
+	res := awaitResult(t, done, 3*time.Second)
+	close(term.lineRelease)
+	if res.code != 128+int(syscall.SIGINT) {
+		t.Fatalf("código %d, quiero %d (err=%q)", res.code, 128+int(syscall.SIGINT), res.err)
+	}
+	if !fake.WaitForMailboxDeleted(p.M, 2*time.Second) {
+		t.Fatal("el buzón no se borró tras Ctrl+C en la confirmación")
+	}
+	if _, err := config.LoadConfig(); !errors.Is(err, config.ErrNotPaired) {
+		t.Fatalf("config tras Ctrl+C: %v", err)
+	}
+}
+
 func TestPairingInterruptedDeletesMailbox(t *testing.T) {
 	fake, deps, term, qrCh := pairingSetup(t)
 	t.Setenv("VB_ENROLL_TOKEN", testEnrollToken)

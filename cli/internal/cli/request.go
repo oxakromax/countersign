@@ -349,6 +349,16 @@ func parsePreguntarArgs(args []string) (requestOptions, bool, error) {
 			}
 		case "--env", "--stdin":
 			return opts, false, errors.New("preguntar no acepta campos secretos")
+		case "--vence":
+			v, err := flagValue(args, &i, "--vence", val, hasVal)
+			if err != nil {
+				return opts, false, err
+			}
+			d, err := time.ParseDuration(v)
+			if err != nil {
+				return opts, false, errors.New("duración inválida para --vence")
+			}
+			opts.vence = d
 		case "--etiqueta":
 			v, err := flagValue(args, &i, "--etiqueta", val, hasVal)
 			if err != nil {
@@ -372,6 +382,9 @@ func parsePreguntarArgs(args []string) (requestOptions, bool, error) {
 	if len(opts.inputs) > protocol.MaxInputs {
 		return opts, false, errors.New("se permiten como máximo 8 campos")
 	}
+	if err := validateVence(opts.vence); err != nil {
+		return opts, false, err
+	}
 	if err := applyLabels(opts.inputs, labels); err != nil {
 		return opts, false, err
 	}
@@ -386,6 +399,7 @@ Pide de 1 a 8 campos y, solo si se aprueba, ejecuta el comando.
 --env pide un secreto y lo entrega por variable de entorno.
 --texto pide un texto visible y lo entrega por variable de entorno.
 --stdin (máximo uno, campo STDIN) entrega su secreto por la entrada estándar.
+Sin --stdin, el comando recibe /dev/null como entrada estándar.
 @credencial sugiere usar una credencial guardada en el celular; no se admiten
 valores literales. La vigencia de --vence debe estar entre 30s y 15m.
 `)
@@ -395,17 +409,18 @@ func (a *app) printAprobarHelp(w io.Writer) {
 	fmt.Fprint(w, `Uso: vb aprobar --motivo TEXTO [--vence 5m] [-- comando args...]
 
 Pide una aprobación sin campos. Si se indica un comando, lo ejecuta al aprobar;
-sin comando, sale con 0 si se aprueba y 120 si se rechaza.
-La vigencia de --vence debe estar entre 30s y 15m.
+sin comando, sale con 0 si se aprueba y 120 si se rechaza. El comando recibe
+/dev/null como entrada estándar. La vigencia de --vence debe estar entre 30s y 15m.
 `)
 }
 
 func (a *app) printPreguntarHelp(w io.Writer) {
-	fmt.Fprint(w, `Uso: vb preguntar --motivo TEXTO --texto NOMBRE[=@credencial]... [--etiqueta NOMBRE=descripción]...
+	fmt.Fprint(w, `Uso: vb preguntar --motivo TEXTO --texto NOMBRE[=@credencial]... [--etiqueta NOMBRE=descripción]... [--vence 5m]
 
 Sin comando: pide de 1 a 8 campos de texto y, si se aprueba, imprime por stdout
 un objeto JSON {"NOMBRE":"valor"} solo con esos campos. No acepta campos secretos
-(--env ni --stdin) ni valores literales.
+(--env ni --stdin) ni valores literales. La vigencia de --vence debe estar entre
+30s y 15m.
 `)
 }
 
@@ -443,6 +458,34 @@ func (a *app) runPreguntar(args []string) int {
 		return a.fail(ExitUsage, "%s", err.Error())
 	}
 	return a.executeRequest(opts)
+}
+
+func (a *app) retryableWaitError(err error) bool {
+	var apiErr *worker.APIError
+	if errors.As(err, &apiErr) {
+		return apiErr.Status == http.StatusTooManyRequests ||
+			(apiErr.Status >= 500 && apiErr.Status <= 599)
+	}
+	return errors.Is(err, worker.ErrNetwork) || errors.Is(err, context.DeadlineExceeded)
+}
+
+func stdinIsPipeOrFile(in io.Reader) bool {
+	f, ok := in.(*os.File)
+	if !ok {
+		return false
+	}
+	st, err := f.Stat()
+	if err != nil {
+		return false
+	}
+	mode := st.Mode()
+	return mode&os.ModeNamedPipe != 0 || mode.IsRegular()
+}
+
+func (a *app) warnStdinDiscarded() {
+	if stdinIsPipeOrFile(a.streams.In) {
+		fmt.Fprintln(a.streams.Err, "Aviso: sin --stdin, el comando no recibirá la entrada estándar de vb (se usará /dev/null); lo que entra por stdin no se ve en el celular.")
+	}
 }
 
 func (a *app) executeRequest(opts requestOptions) int {
@@ -557,6 +600,7 @@ func (a *app) executeRequest(opts requestOptions) int {
 	}
 	defer cleanup()
 
+	var waitBackoff time.Duration
 	for {
 		if sig := watcher.Pending(); sig != nil {
 			return sigwatch.ExitCodeForSignal(sig)
@@ -576,18 +620,49 @@ func (a *app) executeRequest(opts requestOptions) int {
 					return a.fail(ExitExpired, "La solicitud venció o ya no existe.")
 				case http.StatusUnauthorized:
 					return a.fail(ExitUnpaired, "El Worker rechazó el token; el buzón no existe o no está emparejado.")
-				default:
-					return a.fail(ExitNetwork, "El Worker respondió con un error al esperar la respuesta.")
 				}
 			}
 			if errors.Is(err, worker.ErrBadPayload) {
 				return a.fail(ExitVerification, "La respuesta del Worker no se pudo verificar; no se ejecutó el comando.")
+			}
+			if a.retryableWaitError(err) {
+				if a.deps.Now().Unix() >= pending.Expires {
+					return a.fail(ExitExpired, "La solicitud venció.")
+				}
+				base := a.deps.RetryBase
+				if base <= 0 {
+					base = 200 * time.Millisecond
+				}
+				if base > 10*time.Second {
+					base = 10 * time.Second
+				}
+				if waitBackoff == 0 {
+					waitBackoff = base
+				} else {
+					waitBackoff *= 2
+					if waitBackoff > 10*time.Second {
+						waitBackoff = 10 * time.Second
+					}
+				}
+				sleepDur := waitBackoff
+				remaining := time.Duration(pending.Expires-a.deps.Now().Unix()) * time.Second
+				if remaining > 0 && remaining < sleepDur {
+					sleepDur = remaining
+				}
+				if err := a.sleep(ctx, sleepDur); err != nil {
+					if sig := watcher.Pending(); sig != nil {
+						return sigwatch.ExitCodeForSignal(sig)
+					}
+					return a.fail(ExitNetwork, "La espera fue cancelada.")
+				}
+				continue
 			}
 			if errors.Is(err, context.Canceled) {
 				return a.fail(ExitNetwork, "La espera fue cancelada.")
 			}
 			return a.fail(ExitNetwork, "No se pudo obtener la respuesta del Worker.")
 		}
+		waitBackoff = 0
 		if isPending {
 			if err := a.sleep(ctx, a.deps.PendingDelay); err != nil {
 				if sig := watcher.Pending(); sig != nil {
@@ -634,6 +709,7 @@ func (a *app) executeRequest(opts requestOptions) int {
 			if !opts.hasCmd {
 				return ExitOK
 			}
+			a.warnStdinDiscarded()
 			spec := runner.Spec{Path: resolved, Args: opts.cmd[1:], Dir: cwd}
 			code, err := runner.Run(spec, nil, a.streams.Out, a.streams.Err, watcher)
 			if err != nil {
@@ -686,6 +762,8 @@ func (a *app) executeRequest(opts requestOptions) int {
 			}
 			if hasStdin {
 				spec.UnsetEnv = []string{"STDIN"}
+			} else {
+				a.warnStdinDiscarded()
 			}
 			code, err := runner.Run(spec, secrets, a.streams.Out, a.streams.Err, watcher)
 			if err != nil {

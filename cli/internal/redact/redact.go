@@ -1,7 +1,8 @@
 // Package redact implements a streaming writer that replaces occurrences of
 // secret values (and sufficiently long lines of multiline secrets) with
 // "[oculto]". It retains only at most len(longest pattern)-1 bytes between
-// writes.
+// writes and never resolves a short match while a longer pattern starting at
+// the same or an earlier position could still complete.
 package redact
 
 import (
@@ -57,9 +58,29 @@ func PatternsMany(secrets [][]byte) []string {
 // Patterns returns the patterns for a single secret.
 func Patterns(secret []byte) []string { return PatternsMany([][]byte{secret}) }
 
+type pattern struct {
+	b  []byte
+	pi []int
+}
+
+func prefixFunction(p []byte) []int {
+	pi := make([]int, len(p))
+	for i := 1; i < len(p); i++ {
+		j := pi[i-1]
+		for j > 0 && p[i] != p[j] {
+			j = pi[j-1]
+		}
+		if p[i] == p[j] {
+			j++
+		}
+		pi[i] = j
+	}
+	return pi
+}
+
 type Writer struct {
 	dst      io.Writer
-	patterns [][]byte
+	patterns []pattern
 	maxLen   int
 	buf      []byte
 	closed   bool
@@ -69,12 +90,13 @@ type Writer struct {
 // PatternsMany(secrets).
 func NewWriterMany(dst io.Writer, secrets [][]byte) *Writer {
 	raw := PatternsMany(secrets)
-	pats := make([][]byte, len(raw))
+	pats := make([]pattern, len(raw))
 	maxLen := 0
 	for i, p := range raw {
-		pats[i] = []byte(p)
-		if len(p) > maxLen {
-			maxLen = len(p)
+		b := []byte(p)
+		pats[i] = pattern{b: b, pi: prefixFunction(b)}
+		if len(b) > maxLen {
+			maxLen = len(b)
 		}
 	}
 	return &Writer{dst: dst, patterns: pats, maxLen: maxLen}
@@ -101,28 +123,109 @@ func writeAll(w io.Writer, p []byte) error {
 	return nil
 }
 
-func (w *Writer) drain(final bool) error {
-	for {
-		bestIdx, bestLen := -1, 0
-		for _, pat := range w.patterns {
-			idx := bytes.Index(w.buf, pat)
-			if idx < 0 {
-				continue
+// findMatch returns the earliest complete match and, at the same position, the
+// longest one. Patterns are sorted longest first.
+func (w *Writer) findMatch() (int, int) {
+	bestIdx, bestLen := -1, 0
+	for _, p := range w.patterns {
+		if len(p.b) == 0 {
+			continue
+		}
+		if bestIdx < 0 {
+			if idx := bytes.Index(w.buf, p.b); idx >= 0 {
+				bestIdx, bestLen = idx, len(p.b)
 			}
-			if bestIdx < 0 || idx < bestIdx || (idx == bestIdx && len(pat) > bestLen) {
-				bestIdx, bestLen = idx, len(pat)
+			continue
+		}
+		if bestIdx == 0 {
+			break
+		}
+		if idx := bytes.Index(w.buf[:bestIdx], p.b); idx >= 0 {
+			bestIdx, bestLen = idx, len(p.b)
+		}
+	}
+	return bestIdx, bestLen
+}
+
+// longestProperPrefixSuffix returns the largest k < len(pat) such that
+// buf ends with pat[:k]. It uses the KMP prefix function and only scans the
+// supplied tail (which must cover at least maxLen-1 bytes).
+func longestProperPrefixSuffix(tail, pat []byte, pi []int) int {
+	q := 0
+	for _, c := range tail {
+		for q > 0 && pat[q] != c {
+			q = pi[q-1]
+		}
+		if pat[q] == c {
+			q++
+		}
+		if q == len(pat) {
+			q = pi[q-1]
+		}
+	}
+	return q
+}
+
+// earliestPotential returns the earliest position in buf where a partial
+// pattern could still complete with future bytes, or -1 if none.
+func (w *Writer) earliestPotential() int {
+	if w.maxLen <= 1 || len(w.buf) == 0 {
+		return -1
+	}
+	tailLen := w.maxLen - 1
+	if tailLen > len(w.buf) {
+		tailLen = len(w.buf)
+	}
+	tail := w.buf[len(w.buf)-tailLen:]
+	base := len(w.buf) - tailLen
+	best := -1
+	for _, p := range w.patterns {
+		if len(p.b) == 0 {
+			continue
+		}
+		k := longestProperPrefixSuffix(tail, p.b, p.pi)
+		if k <= 0 || k >= len(p.b) {
+			continue
+		}
+		start := base + tailLen - k
+		if best < 0 || start < best {
+			best = start
+			if best == 0 {
+				break
 			}
 		}
-		if bestIdx >= 0 {
-			if bestIdx > 0 {
-				if err := writeAll(w.dst, w.buf[:bestIdx]); err != nil {
+	}
+	return best
+}
+
+func (w *Writer) shrink() {
+	if cap(w.buf) > 4*w.maxLen+4096 {
+		nb := make([]byte, len(w.buf))
+		copy(nb, w.buf)
+		w.buf = nb
+	}
+}
+
+func (w *Writer) drain(final bool) error {
+	for {
+		mIdx, mLen := w.findMatch()
+		if mIdx >= 0 {
+			if !final {
+				if pIdx := w.earliestPotential(); pIdx >= 0 && pIdx <= mIdx {
+					// A longer/earlier pattern could still complete.
+					w.shrink()
+					return nil
+				}
+			}
+			if mIdx > 0 {
+				if err := writeAll(w.dst, w.buf[:mIdx]); err != nil {
 					return err
 				}
 			}
 			if err := writeAll(w.dst, []byte(Replacement)); err != nil {
 				return err
 			}
-			w.buf = w.buf[bestIdx+bestLen:]
+			w.buf = w.buf[mIdx+mLen:]
 			continue
 		}
 		if final {
@@ -134,23 +237,23 @@ func (w *Writer) drain(final bool) error {
 			}
 			return nil
 		}
-		keep := w.maxLen - 1
-		if keep < 0 {
-			keep = 0
+		pIdx := w.earliestPotential()
+		if pIdx < 0 {
+			if len(w.buf) > 0 {
+				if err := writeAll(w.dst, w.buf); err != nil {
+					return err
+				}
+				w.buf = nil
+			}
+			return nil
 		}
-		if len(w.buf) > keep {
-			n := len(w.buf) - keep
-			if err := writeAll(w.dst, w.buf[:n]); err != nil {
+		if pIdx > 0 {
+			if err := writeAll(w.dst, w.buf[:pIdx]); err != nil {
 				return err
 			}
-			w.buf = append(w.buf[:0], w.buf[n:]...)
+			w.buf = append(w.buf[:0], w.buf[pIdx:]...)
 		}
-		// Do not keep a huge backing array alive after a big write.
-		if cap(w.buf) > 4*w.maxLen+4096 {
-			nb := make([]byte, len(w.buf))
-			copy(nb, w.buf)
-			w.buf = nb
-		}
+		w.shrink()
 		return nil
 	}
 }
@@ -164,7 +267,6 @@ func (w *Writer) Write(p []byte) (int, error) {
 	if len(p) == 0 {
 		return 0, nil
 	}
-	// Process large writes in bounded pieces to avoid holding the whole chunk.
 	const chunk = 32 * 1024
 	consumed := 0
 	for len(p) > 0 {

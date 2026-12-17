@@ -5,6 +5,7 @@ package runner
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -72,6 +73,9 @@ func Run(spec Spec, secrets [][]byte, stdout, stderr io.Writer, watcher *sigwatc
 	}
 	cmd := exec.Command(spec.Path, spec.Args...)
 	cmd.Dir = spec.Dir
+	// Own process group: terminal-generated signals reach only vb, which
+	// forwards them once to the child's group.
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	if len(spec.Env) > 0 || len(spec.UnsetEnv) > 0 {
 		cmd.Env = buildEnv(spec.Env, spec.UnsetEnv)
 	}
@@ -87,35 +91,41 @@ func Run(spec Spec, secrets [][]byte, stdout, stderr io.Writer, watcher *sigwatc
 	}
 	if watcher != nil {
 		if sig := watcher.AttachChild(cmd.Process); sig != nil {
-			_ = cmd.Process.Signal(sig)
+			sigwatch.SignalProcessGroup(cmd.Process.Pid, sig)
 		}
 	}
 	err := cmd.Wait()
 	if watcher != nil {
 		watcher.DetachChild()
 	}
-	_ = outR.Close()
-	_ = errR.Close()
-	if err == nil {
-		return 0, nil
-	}
-	var ee *exec.ExitError
-	if errors.As(err, &ee) {
-		if ws, ok := ee.Sys().(syscall.WaitStatus); ok {
-			if ws.Signaled() {
-				return 128 + int(ws.Signal()), nil
+	outCloseErr := outR.Close()
+	errCloseErr := errR.Close()
+	if cmd.ProcessState != nil {
+		code := processExitCode(cmd.ProcessState)
+		if err != nil {
+			var ee *exec.ExitError
+			if !errors.As(err, &ee) {
+				fmt.Fprintln(stderr, "Aviso: hubo un error escribiendo la salida del comando; se devuelve su código real.")
 			}
-			code := ws.ExitStatus()
-			if code < 0 {
-				code = 1
-			}
-			return code, nil
-		}
-		code := ee.ExitCode()
-		if code < 0 {
-			code = 1
+		} else if outCloseErr != nil || errCloseErr != nil {
+			fmt.Fprintln(stderr, "Aviso: hubo un error escribiendo la salida del comando; se devuelve su código real.")
 		}
 		return code, nil
 	}
 	return 0, err
+}
+
+func processExitCode(ps *os.ProcessState) int {
+	if ws, ok := ps.Sys().(syscall.WaitStatus); ok {
+		if ws.Signaled() {
+			return 128 + int(ws.Signal())
+		}
+		if code := ws.ExitStatus(); code >= 0 {
+			return code
+		}
+	}
+	if code := ps.ExitCode(); code >= 0 {
+		return code
+	}
+	return 1
 }

@@ -30,8 +30,8 @@ const (
 // Terminal abstracts interactive terminal operations for testability.
 type Terminal interface {
 	Interactive() bool
-	ReadPassword(prompt string) ([]byte, error)
-	ReadLine(prompt string) (string, error)
+	ReadPassword(ctx context.Context, prompt string) ([]byte, error)
+	ReadLine(ctx context.Context, prompt string) (string, error)
 }
 
 // Streams groups the CLI's input/output streams.
@@ -201,6 +201,7 @@ Comandos:
       sin comando, sale con 0 si se aprueba y 120 si se rechaza.
 
   preguntar --motivo TEXTO --texto NOMBRE[=@credencial]... [--etiqueta NOMBRE=descripción]...
+            [--vence 5m]
       Sin comando: pide solo campos de texto y, si se aprueba, imprime por
       stdout un objeto JSON {"NOMBRE":"valor"}. No acepta campos secretos.
 
@@ -225,10 +226,10 @@ Códigos de salida:
 type nonInteractiveTerminal struct{}
 
 func (nonInteractiveTerminal) Interactive() bool { return false }
-func (nonInteractiveTerminal) ReadPassword(string) ([]byte, error) {
+func (nonInteractiveTerminal) ReadPassword(context.Context, string) ([]byte, error) {
 	return nil, errors.New("no hay terminal interactiva")
 }
-func (nonInteractiveTerminal) ReadLine(string) (string, error) {
+func (nonInteractiveTerminal) ReadLine(context.Context, string) (string, error) {
 	return "", errors.New("no hay terminal interactiva")
 }
 
@@ -246,23 +247,36 @@ func (t *realTerminal) Interactive() bool {
 	return term.IsTerminal(int(t.in.Fd())) && term.IsTerminal(int(t.out.Fd()))
 }
 
-func (t *realTerminal) ReadPassword(prompt string) ([]byte, error) {
+func (t *realTerminal) ReadPassword(ctx context.Context, prompt string) ([]byte, error) {
 	fmt.Fprint(t.out, prompt)
-	b, err := term.ReadPassword(int(t.in.Fd()))
+	b, err := readPasswordContext(int(t.in.Fd()), ctx)
 	fmt.Fprintln(t.out)
 	return b, err
 }
 
-func (t *realTerminal) ReadLine(prompt string) (string, error) {
+func (t *realTerminal) ReadLine(ctx context.Context, prompt string) (string, error) {
 	fmt.Fprint(t.out, prompt)
-	line, err := t.reader.ReadString('\n')
-	if err != nil {
-		if errors.Is(err, io.EOF) && line != "" {
-			return strings.TrimRight(line, "\r\n"), nil
-		}
-		return "", err
+	type lineResult struct {
+		line string
+		err  error
 	}
-	return strings.TrimRight(line, "\r\n"), nil
+	ch := make(chan lineResult, 1)
+	go func() {
+		line, err := t.reader.ReadString('\n')
+		ch <- lineResult{line: line, err: err}
+	}()
+	select {
+	case <-ctx.Done():
+		return "", ctx.Err()
+	case r := <-ch:
+		if r.err != nil {
+			if errors.Is(r.err, io.EOF) && r.line != "" {
+				return strings.TrimRight(r.line, "\r\n"), nil
+			}
+			return "", r.err
+		}
+		return strings.TrimRight(r.line, "\r\n"), nil
+	}
 }
 
 func workerClient(cfgURL string, deps *Deps) (*worker.Client, error) {

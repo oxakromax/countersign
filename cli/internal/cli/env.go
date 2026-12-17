@@ -62,6 +62,9 @@ var dangerousEnvPrefixes = []string{
 
 func isDangerousName(name string) bool {
 	upper := strings.ToUpper(name)
+	if upper == "NODE_AUTH_TOKEN" || upper == "YARN_NPM_AUTH_TOKEN" {
+		return false
+	}
 	if dangerousEnvExact[upper] {
 		return true
 	}
