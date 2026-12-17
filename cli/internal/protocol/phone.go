@@ -16,17 +16,17 @@ type SimulatedPhone struct {
 	Mailbox string
 }
 
-func (s SimulatedPhone) Approve(r Request, hash, secret []byte, now time.Time) (Response, error) {
+func (s SimulatedPhone) Approve(r Request, hash []byte, values []string, now time.Time) (Response, error) {
 	eph, err := ecdh.X25519().GenerateKey(rand.Reader)
 	if err != nil {
 		return Response{}, err
 	}
-	return s.approve(r, hash, secret, now.Unix(), eph, randomBytes(12))
+	return s.approve(r, hash, values, now.Unix(), eph, randomBytes(12))
 }
 
-func (s SimulatedPhone) approve(r Request, hash, secret []byte, at int64, eph *ecdh.PrivateKey, nonce []byte) (Response, error) {
+func (s SimulatedPhone) approve(r Request, hash []byte, values []string, at int64, eph *ecdh.PrivateKey, nonce []byte) (Response, error) {
 	b := ResponseBody{V: Version, ID: r.ID, RequestHash: B64(hash), Decision: Approve, DecidedAt: at}
-	if r.Kind == KindSecret {
+	if len(r.Inputs) > 0 {
 		pcEph, err := UnB64(r.EphPub)
 		if err != nil {
 			return Response{}, ErrInvalid
@@ -36,7 +36,11 @@ func (s SimulatedPhone) approve(r Request, hash, secret []byte, at int64, eph *e
 		if err != nil {
 			return Response{}, err
 		}
-		plain, err := pad(secret)
+		raw, err := json.Marshal(values)
+		if err != nil {
+			return Response{}, err
+		}
+		plain, err := pad(raw)
 		if err != nil {
 			return Response{}, err
 		}

@@ -19,21 +19,24 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"strconv"
 	"time"
+	"unicode/utf8"
 )
 
 const (
-	Version      = 1
-	KindSecret   = "secret"
-	KindApproval = "approval"
-	Approve      = "approve"
-	Deny         = "deny"
-	AlgES256     = "ES256"
-	AlgHS256     = "HS256"
-	MaxSecret    = 16384
-	padBlock     = 256
-	prefix       = "vistobueno/v1/"
+	Version    = 1
+	TypeSecret = "secret"
+	TypeText   = "text"
+	MaxInputs  = 8
+	Approve    = "approve"
+	Deny       = "deny"
+	AlgES256   = "ES256"
+	AlgHS256   = "HS256"
+	MaxValues  = 16384
+	padBlock   = 256
+	prefix     = "vistobueno/v1/"
 )
 
 // ErrInvalid is returned for every verification failure, without saying which check failed.
@@ -134,13 +137,42 @@ func parseP256(spki []byte) (*ecdsa.PublicKey, error) {
 	return p, nil
 }
 
+// Input is one value the person is asked for. Saved names a credential kept on the phone, if any.
+type Input struct {
+	Name  string `json:"name"`
+	Label string `json:"label"`
+	Type  string `json:"type"`
+	Saved string `json:"saved"`
+}
+
+var (
+	nameRE  = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,63}$`)
+	savedRE = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}$`)
+)
+
+// ValidInputs reports whether the inputs follow the protocol rules.
+func ValidInputs(in []Input) bool {
+	if in == nil || len(in) > MaxInputs {
+		return false
+	}
+	seen := map[string]bool{}
+	for _, i := range in {
+		if !nameRE.MatchString(i.Name) || seen[i.Name] || (i.Type != TypeSecret && i.Type != TypeText) ||
+			!utf8.ValidString(i.Label) || utf8.RuneCountInString(i.Label) > 80 ||
+			(i.Saved != "" && !savedRE.MatchString(i.Saved)) {
+			return false
+		}
+		seen[i.Name] = true
+	}
+	return true
+}
+
 type Request struct {
 	V         int      `json:"v"`
 	ID        string   `json:"id"`
-	Kind      string   `json:"kind"`
-	Label     string   `json:"label"`
 	Reason    string   `json:"reason"`
 	Command   []string `json:"command"`
+	Inputs    []Input  `json:"inputs"`
 	Cwd       string   `json:"cwd"`
 	Host      string   `json:"host"`
 	Requester string   `json:"requester"`
@@ -161,7 +193,7 @@ type Envelope struct {
 type Pending struct {
 	Mailbox string
 	ID      string
-	Kind    string
+	Inputs  []Input
 	Expires int64
 	Hash    []byte
 	eph     *ecdh.PrivateKey
@@ -211,7 +243,7 @@ func gcm(key []byte) (cipher.AEAD, error) {
 // SealRequest fills V, ID and EphPub, then signs and encrypts the request.
 func SealRequest(k Keys, pc ed25519.PrivateKey, mailbox string, r Request) (Envelope, *Pending, error) {
 	var eph *ecdh.PrivateKey
-	if r.Kind == KindSecret {
+	if len(r.Inputs) > 0 {
 		var err error
 		if eph, err = ecdh.X25519().GenerateKey(rand.Reader); err != nil {
 			return Envelope{}, nil, err
@@ -223,13 +255,17 @@ func SealRequest(k Keys, pc ed25519.PrivateKey, mailbox string, r Request) (Enve
 
 func sealRequest(k Keys, pc ed25519.PrivateKey, mailbox string, r Request, eph *ecdh.PrivateKey, nonce []byte) (Envelope, *Pending, error) {
 	r.V, r.EphPub = Version, ""
-	switch {
-	case r.Kind == KindSecret && eph != nil:
-		r.EphPub = B64(eph.PublicKey().Bytes())
-	case r.Kind == KindApproval && eph == nil:
-		r.Label = ""
-	default:
+	if r.Inputs == nil {
+		r.Inputs = []Input{}
+	}
+	if r.Command == nil {
+		r.Command = []string{}
+	}
+	if !ValidInputs(r.Inputs) || (len(r.Inputs) > 0) != (eph != nil) {
 		return Envelope{}, nil, ErrInvalid
+	}
+	if eph != nil {
+		r.EphPub = B64(eph.PublicKey().Bytes())
 	}
 	p, err := json.Marshal(r)
 	if err != nil {
@@ -246,7 +282,7 @@ func sealRequest(k Keys, pc ed25519.PrivateKey, mailbox string, r Request, eph *
 	}
 	h := sha256.Sum256(msg)
 	return Envelope{ID: r.ID, ExpiresAt: r.ExpiresAt, Nonce: B64(nonce), Box: B64(box)},
-		&Pending{Mailbox: mailbox, ID: r.ID, Kind: r.Kind, Expires: r.ExpiresAt, Hash: h[:], eph: eph}, nil
+		&Pending{Mailbox: mailbox, ID: r.ID, Inputs: r.Inputs, Expires: r.ExpiresAt, Hash: h[:], eph: eph}, nil
 }
 
 // OpenRequest is the phone side; the PC uses it only in tests.
@@ -273,7 +309,7 @@ func OpenRequest(k Keys, pcPub ed25519.PublicKey, mailbox string, e Envelope, no
 	}
 	if json.Unmarshal(p, &r) != nil || r.V != Version || r.ID != e.ID || r.ExpiresAt != e.ExpiresAt ||
 		now.Unix() >= r.ExpiresAt || r.CreatedAt > now.Unix()+120 ||
-		(r.Kind != KindSecret && r.Kind != KindApproval) {
+		!ValidInputs(r.Inputs) || (len(r.Inputs) > 0) != (r.EphPub != "") {
 		return Request{}, nil, ErrInvalid
 	}
 	h := sha256.Sum256(msg)
@@ -319,7 +355,7 @@ func secretKey(priv *ecdh.PrivateKey, peer, hash, pcEph, phEph []byte) ([]byte, 
 }
 
 func pad(secret []byte) ([]byte, error) {
-	if len(secret) > MaxSecret {
+	if len(secret) > MaxValues {
 		return nil, ErrInvalid
 	}
 	n := (4 + len(secret) + padBlock - 1) / padBlock * padBlock
@@ -334,15 +370,15 @@ func unpad(b []byte) ([]byte, error) {
 		return nil, ErrInvalid
 	}
 	n := int(binary.BigEndian.Uint32(b))
-	if n > MaxSecret || n > len(b)-4 || len(bytes.Trim(b[4+n:], "\x00")) != 0 {
+	if n > MaxValues || n > len(b)-4 || len(bytes.Trim(b[4+n:], "\x00")) != 0 {
 		return nil, ErrInvalid
 	}
 	return b[4 : 4+n], nil
 }
 
 // OpenResponse authenticates the response before using any of its content.
-// It returns the decision and, for an approved secret, the secret itself.
-func (p *Pending) OpenResponse(k Keys, phoneSPKI []byte, res Response, now time.Time) (string, []byte, error) {
+// It returns the decision and, when approved, one value per requested input in the same order.
+func (p *Pending) OpenResponse(k Keys, phoneSPKI []byte, res Response, now time.Time) (string, []string, error) {
 	if now.Unix() >= p.Expires {
 		return "", nil, ErrInvalid
 	}
@@ -374,7 +410,7 @@ func (p *Pending) OpenResponse(k Keys, phoneSPKI []byte, res Response, now time.
 		b.RequestHash != B64(p.Hash) || b.Decision != allowed {
 		return "", nil, ErrInvalid
 	}
-	if b.Decision == Deny || p.Kind == KindApproval {
+	if b.Decision == Deny || len(p.Inputs) == 0 {
 		if b.EphPub != "" || b.Nonce != "" || b.CT != "" {
 			return "", nil, ErrInvalid
 		}
@@ -394,9 +430,20 @@ func (p *Pending) OpenResponse(k Keys, phoneSPKI []byte, res Response, now time.
 	if err != nil {
 		return "", nil, ErrInvalid
 	}
-	secret, err := unpad(plain)
+	raw, err := unpad(plain)
 	if err != nil {
 		return "", nil, ErrInvalid
 	}
-	return Approve, secret, nil
+	var values []*string // pointers so that a null value is rejected
+	if json.Unmarshal(raw, &values) != nil || len(values) != len(p.Inputs) {
+		return "", nil, ErrInvalid
+	}
+	out := make([]string, len(values))
+	for i, v := range values {
+		if v == nil {
+			return "", nil, ErrInvalid
+		}
+		out[i] = *v
+	}
+	return Approve, out, nil
 }

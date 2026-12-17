@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"flag"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -28,6 +29,11 @@ func seq(start byte, n int) []byte {
 	}
 	return b
 }
+
+var (
+	one  = Input{Name: "TOKEN", Type: TypeSecret, Saved: "npm"}
+	user = Input{Name: "USUARIO", Label: "Usuario", Type: TypeText}
+)
 
 type fixture struct {
 	k       Keys
@@ -51,9 +57,9 @@ func setup(t *testing.T) fixture {
 	return fixture{k, pc, SimulatedPhone{ec, k, mb}, spki, mb, time.Unix(1800000000, 0)}
 }
 
-func (f fixture) request(t *testing.T, kind string) (Envelope, *Pending, Request, []byte) {
+func (f fixture) request(t *testing.T, inputs ...Input) (Envelope, *Pending, Request, []byte) {
 	t.Helper()
-	e, p, err := SealRequest(f.k, f.pc, f.mailbox, Request{Kind: kind, Label: "X", Reason: "prueba", Command: []string{"true"},
+	e, p, err := SealRequest(f.k, f.pc, f.mailbox, Request{Inputs: inputs, Reason: "prueba", Command: []string{"true"},
 		CreatedAt: f.now.Unix(), ExpiresAt: f.now.Unix() + 300})
 	if err != nil {
 		t.Fatal(err)
@@ -70,34 +76,34 @@ func (f fixture) request(t *testing.T, kind string) (Envelope, *Pending, Request
 
 func TestRoundTrip(t *testing.T) {
 	f := setup(t)
-	for _, n := range []int{0, 1, 251, 252, 253, 256, MaxSecret} {
-		_, p, r, h := f.request(t, KindSecret)
-		want := randomBytes(n)
+	for _, n := range []int{0, 1, 247, 248, 249, 256, MaxValues - 10} {
+		_, p, r, h := f.request(t, one, user)
+		want := []string{strings.Repeat("x", n), "ñ<&>"[:2]}
 		res, err := f.phone.Approve(r, h, want, f.now)
 		if err != nil {
 			t.Fatal(err)
 		}
 		d, got, err := p.OpenResponse(f.k, f.spki, res, f.now)
-		if err != nil || d != Approve || !bytes.Equal(got, want) {
+		if err != nil || d != Approve || !slices.Equal(got, want) {
 			t.Fatalf("n=%d: %s %v", n, d, err)
 		}
 	}
-	_, _, r, h := f.request(t, KindSecret)
-	if _, err := f.phone.Approve(r, h, make([]byte, MaxSecret+1), f.now); err == nil {
+	_, _, r, h := f.request(t, one)
+	if _, err := f.phone.Approve(r, h, []string{strings.Repeat("x", MaxValues)}, f.now); err == nil {
 		t.Fatal("aceptó un secreto demasiado largo")
 	}
 }
 
 func TestApprovalAndDeny(t *testing.T) {
 	f := setup(t)
-	for _, kind := range []string{KindSecret, KindApproval} {
-		_, p, r, h := f.request(t, kind)
+	for _, in := range [][]Input{{one}, {one, user}, {}} {
+		_, p, r, h := f.request(t, in...)
 		res, _ := f.phone.Deny(r, h, f.now)
 		if d, s, err := p.OpenResponse(f.k, f.spki, res, f.now); err != nil || d != Deny || s != nil {
-			t.Fatal(kind, d, err)
+			t.Fatal(in, d, err)
 		}
 	}
-	_, p, r, h := f.request(t, KindApproval)
+	_, p, r, h := f.request(t)
 	res, _ := f.phone.Approve(r, h, nil, f.now)
 	if d, _, err := p.OpenResponse(f.k, f.spki, res, f.now); err != nil || d != Approve {
 		t.Fatal(d, err)
@@ -106,9 +112,9 @@ func TestApprovalAndDeny(t *testing.T) {
 
 func TestResponseRejections(t *testing.T) {
 	f := setup(t)
-	_, p, r, h := f.request(t, KindSecret)
-	good, _ := f.phone.Approve(r, h, []byte("falso"), f.now)
-	_, p2, _, _ := f.request(t, KindSecret)
+	_, p, r, h := f.request(t, one)
+	good, _ := f.phone.Approve(r, h, []string{"falso"}, f.now)
+	_, p2, _, _ := f.request(t, one)
 	other := setup(t)
 
 	check := func(name string, p *Pending, spki []byte, res Response, at time.Time) {
@@ -132,7 +138,7 @@ func TestResponseRejections(t *testing.T) {
 		check("cuerpo alterado", p, f.spki, Response{B64(b), good.Alg, good.Sig}, f.now)
 	}
 	// An approval request must not accept an attached secret.
-	_, pa, ra, ha := f.request(t, KindApproval)
+	_, pa, ra, ha := f.request(t)
 	var rb ResponseBody
 	json.Unmarshal(body, &rb)
 	rb.ID, rb.RequestHash = ra.ID, B64(ha)
@@ -144,7 +150,7 @@ func TestResponseRejections(t *testing.T) {
 
 func TestRequestRejections(t *testing.T) {
 	f := setup(t)
-	e, _, _, _ := f.request(t, KindSecret)
+	e, _, _, _ := f.request(t, one)
 	pub := f.pc.Public().(ed25519.PublicKey)
 	other := setup(t)
 	try := func(name string, k Keys, pub ed25519.PublicKey, mb string, e Envelope, at time.Time) {
@@ -212,7 +218,7 @@ type vectors struct {
 	SAS        string   `json:"sas"`
 	PcEphPriv  string   `json:"pcEphPriv"`
 	PhEphPriv  string   `json:"phoneEphPriv"`
-	Secret     string   `json:"secretUtf8"`
+	Values     []string `json:"values"`
 	Request    Request  `json:"request"`
 	Envelope   Envelope `json:"envelope"`
 	ReqHash    string   `json:"requestHash"`
@@ -224,7 +230,7 @@ func TestVectors(t *testing.T) {
 	if *update {
 		v := vectors{Nota: "Claves de prueba, públicas a propósito. No usarlas nunca.", Now: 1800000000,
 			Mailbox: B64(seq(0x10, 16)), PairSecret: B64(seq(0x20, 32)), PcSeed: B64(seq(0x40, 32)), PhoneD: B64(seq(0x60, 32)),
-			PcEphPriv: B64(seq(0x80, 32)), PhEphPriv: B64(seq(0xa0, 32)), Name: "POCO de prueba ñ", Secret: "valor-falso-ñ-123"}
+			PcEphPriv: B64(seq(0x80, 32)), PhEphPriv: B64(seq(0xa0, 32)), Name: "POCO de prueba ñ", Values: []string{"valor-falso-ñ-123", "usuario <de> prueba & ñ"}}
 		ps, _ := UnB64(v.PairSecret)
 		k, _ := DeriveKeys(ps, v.Mailbox)
 		pc := ed25519.NewKeyFromSeed(seq(0x40, 32))
@@ -238,7 +244,7 @@ func TestVectors(t *testing.T) {
 		v.PairMAC, v.SAS = B64(PairMAC(k.Mac, v.Mailbox, spki, v.Name)), SAS(v.Mailbox, pc.Public().(ed25519.PublicKey), spki)
 		e1, _ := ecdh.X25519().NewPrivateKey(seq(0x80, 32))
 		e2, _ := ecdh.X25519().NewPrivateKey(seq(0xa0, 32))
-		env, _, err := sealRequest(k, pc, v.Mailbox, Request{ID: B64(seq(0x30, 16)), Kind: KindSecret, Label: "NPM_TOKEN", Reason: "publicar <paquete> & probar ñ",
+		env, _, err := sealRequest(k, pc, v.Mailbox, Request{ID: B64(seq(0x30, 16)), Inputs: []Input{{"NPM_TOKEN", "Token de npm", TypeSecret, "npm-publicar"}, {"NPM_USER", "", TypeText, ""}}, Reason: "publicar <paquete> & probar ñ",
 			Command: []string{"npm", "publish"}, Cwd: "/tmp/demo", Host: "pc", Requester: "claude", CreatedAt: v.Now, ExpiresAt: v.Now + 300}, e1, seq(0xc0, 12))
 		if err != nil {
 			t.Fatal(err)
@@ -249,7 +255,7 @@ func TestVectors(t *testing.T) {
 		}
 		ph := SimulatedPhone{ec, k, v.Mailbox}
 		v.Envelope, v.Request, v.ReqHash = env, r, B64(h)
-		v.Approve, _ = ph.approve(r, h, []byte(v.Secret), v.Now+5, e2, seq(0xd0, 12))
+		v.Approve, _ = ph.approve(r, h, v.Values, v.Now+5, e2, seq(0xd0, 12))
 		v.Deny, _ = ph.Deny(r, h, time.Unix(v.Now+5, 0))
 		out, _ := json.MarshalIndent(v, "", "  ")
 		if err := os.WriteFile(vectorsPath, append(out, '\n'), 0o644); err != nil {
@@ -283,9 +289,9 @@ func TestVectors(t *testing.T) {
 		t.Fatal("solicitud distinta", err)
 	}
 	eph, _ := ecdh.X25519().NewPrivateKey(un(v.PcEphPriv))
-	p := &Pending{v.Mailbox, v.Envelope.ID, KindSecret, v.Envelope.ExpiresAt, h, eph}
+	p := &Pending{v.Mailbox, v.Envelope.ID, v.Request.Inputs, v.Envelope.ExpiresAt, h, eph}
 	d, s, err := p.OpenResponse(k, un(v.SPKI), v.Approve, time.Unix(v.Now+6, 0))
-	if err != nil || d != Approve || string(s) != v.Secret {
+	if err != nil || d != Approve || !slices.Equal(s, v.Values) {
 		t.Fatal("aprobación distinta", err)
 	}
 	if d, _, err := p.OpenResponse(k, un(v.SPKI), v.Deny, time.Unix(v.Now+6, 0)); err != nil || d != Deny {
@@ -293,5 +299,36 @@ func TestVectors(t *testing.T) {
 	}
 	if strings.Contains(string(raw), "\\u003c") {
 		t.Log("el motivo usa escapes JSON: se verifica sobre bytes exactos")
+	}
+}
+
+func TestValuesMustMatchInputs(t *testing.T) {
+	f := setup(t)
+	for _, values := range [][]string{nil, {}, {"a"}, {"a", "b", "c"}} {
+		_, p, r, h := f.request(t, one, user)
+		res, err := f.phone.Approve(r, h, values, f.now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, got, err := p.OpenResponse(f.k, f.spki, res, f.now); err != ErrInvalid || got != nil {
+			t.Errorf("aceptó %d valores para 2 campos", len(values))
+		}
+	}
+}
+
+func TestInvalidInputs(t *testing.T) {
+	f := setup(t)
+	nine := make([]Input, 9)
+	for i := range nine {
+		nine[i] = Input{Name: "A" + string(rune('0'+i)), Type: TypeText}
+	}
+	for name, in := range map[string][]Input{
+		"repetido": {one, one}, "nombre": {{Name: "A-B", Type: TypeText}}, "vacío": {{Type: TypeText}},
+		"tipo": {{Name: "A", Type: "archivo"}}, "credencial": {{Name: "A", Type: TypeSecret, Saved: "../x"}},
+		"salto": {{Name: "A\n", Type: TypeText}}, "etiqueta": {{Name: "A", Type: TypeText, Label: strings.Repeat("ñ", 81)}}, "demasiados": nine,
+	} {
+		if _, _, err := SealRequest(f.k, f.pc, f.mailbox, Request{Inputs: in, ExpiresAt: f.now.Unix() + 300}); err != ErrInvalid {
+			t.Errorf("%s: aceptado", name)
+		}
 	}
 }
