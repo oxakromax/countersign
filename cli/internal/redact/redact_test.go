@@ -1,0 +1,172 @@
+package redact
+
+import (
+	"bytes"
+	"strings"
+	"testing"
+)
+
+func redactAll(secret []byte, chunks ...[]byte) string {
+	var out bytes.Buffer
+	w := NewWriter(&out, secret)
+	for _, c := range chunks {
+		if _, err := w.Write(c); err != nil {
+			panic(err)
+		}
+	}
+	if err := w.Close(); err != nil {
+		panic(err)
+	}
+	return out.String()
+}
+
+func TestEverySingleSplit(t *testing.T) {
+	secret := []byte("SECRETO-falso-12345")
+	input := []byte("A" + string(secret) + "B")
+	for split := 0; split <= len(input); split++ {
+		got := redactAll(secret, input[:split], input[split:])
+		if got != "A[oculto]B" {
+			t.Fatalf("split %d: got %q", split, got)
+		}
+	}
+}
+
+func TestByteByByte(t *testing.T) {
+	secret := []byte("SECRETO-falso-12345")
+	input := []byte("pre-" + string(secret) + "-mid-" + string(secret) + "-post")
+	chunks := make([][]byte, 0, len(input))
+	for i := range input {
+		chunks = append(chunks, input[i:i+1])
+	}
+	got := redactAll(secret, chunks...)
+	want := "pre-[oculto]-mid-[oculto]-post"
+	if got != want {
+		t.Fatalf("got %q want %q", got, want)
+	}
+}
+
+func TestEveryPartition(t *testing.T) {
+	secret := []byte("abcd1234")
+	input := []byte("x" + string(secret) + "y")
+	n := len(input)
+	for mask := 0; mask < 1<<(n-1); mask++ {
+		var chunks [][]byte
+		start := 0
+		for i := 0; i < n-1; i++ {
+			if mask&(1<<i) != 0 {
+				chunks = append(chunks, input[start:i+1])
+				start = i + 1
+			}
+		}
+		chunks = append(chunks, input[start:])
+		got := redactAll(secret, chunks...)
+		if got != "x[oculto]y" {
+			t.Fatalf("mask %b chunks %q: got %q", mask, chunks, got)
+		}
+	}
+}
+
+func TestNoMatchAndBoundary(t *testing.T) {
+	secret := []byte("abcdefgh")
+	cases := []struct {
+		input string
+		want  string
+	}{
+		{"", ""},
+		{"abcdefg", "abcdefg"},
+		{"abcdefgx", "abcdefgx"},
+		{"xabcdefg", "xabcdefg"},
+		{"abcdefgh", "[oculto]"},
+		{"xabcdefghy", "x[oculto]y"},
+		{"abcdefghabcdefgh", "[oculto][oculto]"},
+		{"aaaaabcdefgh", "aaaa[oculto]"},
+	}
+	for _, tc := range cases {
+		got := redactAll(secret, []byte(tc.input))
+		if got != tc.want {
+			t.Errorf("%q: got %q want %q", tc.input, got, tc.want)
+		}
+	}
+}
+
+func TestMultilineLines(t *testing.T) {
+	secret := []byte("linea-uno-12345\nlinea-dos-67890\ncorta")
+	input := []byte("linea-uno-12345|linea-dos-67890|corta|linea-uno-12345")
+	want := "[oculto]|[oculto]|corta|[oculto]"
+	if got := redactAll(secret, input); got != want {
+		t.Fatalf("got %q want %q", got, want)
+	}
+	// A line shorter than 8 characters is not hidden on its own.
+	if got := redactAll(secret, []byte("corta")); got != "corta" {
+		t.Fatalf("línea corta alterada: %q", got)
+	}
+	// The complete multiline secret is always hidden as one pattern.
+	full := []byte("pre-" + string(secret) + "-post")
+	if got := redactAll(secret, full); got != "pre-[oculto]-post" {
+		t.Fatalf("secreto completo: %q", got)
+	}
+	// CRLF lines hide the line without the carriage return.
+	crlf := []byte("linea-crlf-12345\r\nlinea-crlf-67890")
+	if got := redactAll(crlf, []byte("linea-crlf-12345\nlinea-crlf-67890")); !strings.Contains(got, "[oculto]") || strings.Contains(got, "linea-crlf") {
+		t.Fatalf("CRLF no ocultado: %q", got)
+	}
+}
+
+func TestShortSecretNotHidden(t *testing.T) {
+	for _, s := range []string{"", "a", "ab", "abc"} {
+		if got := redactAll([]byte(s), []byte("abc-"+s)); got != "abc-"+s {
+			t.Fatalf("secreto corto %q fue alterado: %q", s, got)
+		}
+		if len(Patterns([]byte(s))) != 0 {
+			t.Fatalf("patrones para secreto corto %q", s)
+		}
+	}
+	if got := redactAll([]byte("abcd"), []byte("xabcdy")); got != "x[oculto]y" {
+		t.Fatalf("secreto de 4 no ocultado: %q", got)
+	}
+}
+
+type countingWriter struct {
+	writes []int
+	buf    bytes.Buffer
+}
+
+func (c *countingWriter) Write(p []byte) (int, error) {
+	c.writes = append(c.writes, len(p))
+	return c.buf.Write(p)
+}
+
+func TestBoundedBuffering(t *testing.T) {
+	secret := []byte("SECRETO-falso-12345")
+	dst := &countingWriter{}
+	w := NewWriter(dst, secret)
+	input := bytes.Repeat([]byte("x"), 100000)
+	if _, err := w.Write(input); err != nil {
+		t.Fatal(err)
+	}
+	keep := MaxBuffered(secret)
+	if len(w.buf) > keep {
+		t.Fatalf("buf retiene %d bytes, máximo esperado %d", len(w.buf), keep)
+	}
+	emitted := dst.buf.Len()
+	if emitted < len(input)-keep {
+		t.Fatalf("emitió solo %d de %d bytes antes de Close", emitted, len(input))
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if dst.buf.Len() != len(input) {
+		t.Fatalf("salida total %d != %d", dst.buf.Len(), len(input))
+	}
+}
+
+func TestWriteAfterClose(t *testing.T) {
+	var out bytes.Buffer
+	w := NewWriter(&out, []byte("abcd"))
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.Write([]byte("x")); err == nil {
+		t.Fatal("escritura tras Close aceptada")
+	}
+}
