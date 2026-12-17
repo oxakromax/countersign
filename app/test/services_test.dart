@@ -1,12 +1,13 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:typed_data';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:vistobueno/protocol/protocol.dart';
 import 'package:vistobueno/services/push_service.dart';
+import 'package:vistobueno/services/security_service.dart';
 import 'package:vistobueno/services/worker_client.dart';
 import 'package:vistobueno/state/stored_state.dart';
 
@@ -49,6 +50,77 @@ void main() {
       expect(await service.onMessage.isEmpty, isTrue);
       await service.dispose();
     });
+  });
+
+  group('canal de seguridad', () {
+    test(
+      'tres textos, createIfMissing y error permanente del almacén',
+      () async {
+        TestWidgetsFlutterBinding.ensureInitialized();
+        final calls = <MethodCall>[];
+        const channel = MethodChannel('dev.oxakromax.vistobueno/security');
+        final messenger =
+            TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+        messenger.setMockMethodCallHandler(channel, (call) async {
+          calls.add(call);
+          switch (call.method) {
+            case 'beginApproval':
+              return <String, dynamic>{'ok': true};
+            case 'ensurePhoneKey':
+              return <String, dynamic>{
+                'spki': b64Decode(testPhSpki),
+                'level': 'strongbox',
+              };
+            case 'encryptCredential':
+              return 'cifrado';
+            case 'secureRead':
+              throw PlatformException(code: 'secureStorePermanent');
+            default:
+              return null;
+          }
+        });
+        addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+        final service = MethodChannelSecurityService(channel: channel);
+        final auth = await service.authorizeApproval(
+          title: 'Aprobar en oxa-pc',
+          subtitle: '/usr/bin/rm -rf /datos',
+          description: 'Aprobar la solicitud · dice ser claude',
+        );
+        expect(auth.succeeded, isTrue);
+        expect(calls.last.method, 'beginApproval');
+        expect(calls.last.arguments, <String, dynamic>{
+          'title': 'Aprobar en oxa-pc',
+          'subtitle': '/usr/bin/rm -rf /datos',
+          'description': 'Aprobar la solicitud · dice ser claude',
+        });
+        await service.ensurePhoneKey(createIfMissing: false);
+        expect(calls.last.arguments, <String, dynamic>{
+          'createIfMissing': false,
+        });
+        await service.encryptCredential(
+          value: utf8Bytes('falso'),
+          aad: utf8Bytes('aad'),
+          prompt: 'Guardar',
+          createIfMissing: false,
+        );
+        expect(calls.last.arguments, <String, dynamic>{
+          'value': utf8Bytes('falso'),
+          'aad': utf8Bytes('aad'),
+          'prompt': 'Guardar',
+          'createIfMissing': false,
+        });
+        await expectLater(
+          service.readSecure('vb_state_v1'),
+          throwsA(
+            isA<SecurityException>().having(
+              (e) => e.code,
+              'code',
+              'secureStorePermanent',
+            ),
+          ),
+        );
+      },
+    );
   });
 
   group('Worker HTTP', () {

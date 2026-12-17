@@ -74,11 +74,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
       }
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text(
-            error.code == 'stateUnavailable'
-                ? 'No se pudieron leer los datos guardados. No se desemparejó.'
-                : 'No se pudo guardar en este teléfono. El PC no se desemparejó.',
-          ),
+          content: Text(switch (error.code) {
+            'stateUnavailable' =>
+              'No se pudieron leer los datos guardados. No se desemparejó.',
+            'keyDeleteFailed' => 'No se pudieron borrar las llaves del teléfono. El PC no se desemparejó.',
+            _ =>
+              'No se pudo guardar en este teléfono. El PC no se desemparejó.',
+          }),
         ),
       );
     }
@@ -97,6 +99,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
         PairingCheckOutcome.offline =>
           'No se pudo comprobar. Revisa la conexión e inténtalo de nuevo.',
         PairingCheckOutcome.gone => 'El emparejamiento ya no existe en el servidor. Bórralo de este teléfono.',
+        PairingCheckOutcome.expired =>
+          'El emparejamiento venció. Bórralo y genera otro código en el PC.',
         PairingCheckOutcome.failed =>
           'No se pudo comprobar el emparejamiento. Inténtalo de nuevo.',
       };
@@ -168,11 +172,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
       }
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text(
-            error.code == 'stateUnavailable'
-                ? 'No se pudieron leer los datos guardados. No se borró.'
-                : 'No se pudo borrar en este teléfono. No se canceló el emparejamiento.',
-          ),
+          content: Text(switch (error.code) {
+            'stateUnavailable' =>
+              'No se pudieron leer los datos guardados. No se borró.',
+            'keyDeleteFailed' =>
+              'No se pudieron borrar las llaves del teléfono. No se borró.',
+            _ => 'No se pudo borrar en este teléfono. No se canceló el emparejamiento.',
+          }),
         ),
       );
     }

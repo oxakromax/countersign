@@ -58,7 +58,11 @@ abstract class SecurityService {
   Future<void> deletePhoneKey();
   Future<String> deviceName();
 
-  Future<AuthOutcome> authorizeApproval({required String summary});
+  Future<AuthOutcome> authorizeApproval({
+    required String title,
+    required String subtitle,
+    required String description,
+  });
   Future<SignOutcome> completeApproval({required Uint8List data});
   Future<void> cancelApproval();
 
@@ -153,10 +157,16 @@ class MethodChannelSecurityService implements SecurityService {
   }
 
   @override
-  Future<AuthOutcome> authorizeApproval({required String summary}) async {
+  Future<AuthOutcome> authorizeApproval({
+    required String title,
+    required String subtitle,
+    required String description,
+  }) async {
     try {
       final raw = await _channel.invokeMethod<Object?>('beginApproval', {
-        'summary': summary,
+        'title': title,
+        'subtitle': subtitle,
+        'description': description,
       });
       final map = _asMap(raw);
       if (map['ok'] == true) {
@@ -292,8 +302,12 @@ class MethodChannelSecurityService implements SecurityService {
   Future<String?> readSecure(String key) async {
     try {
       return await _channel.invokeMethod<String>('secureRead', {'key': key});
-    } on PlatformException {
-      throw const SecurityException('secureStore');
+    } on PlatformException catch (error) {
+      throw SecurityException(
+        error.code == 'secureStorePermanent'
+            ? 'secureStorePermanent'
+            : 'secureStore',
+      );
     }
   }
 

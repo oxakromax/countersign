@@ -55,15 +55,18 @@ class _VistobuenoAppState extends State<VistobuenoApp>
   }
 
   Future<void> _handleOpenTarget(PushTarget target) async {
-    final pending = await controller.resolvePushTarget(target);
+    final result = await controller.resolvePushTargetResult(target);
     if (!mounted) {
       return;
     }
-    if (pending == null) {
+    final pending = result.request;
+    if (pending == null || result.status != PushResolveStatus.found) {
       _messengerKey.currentState?.showSnackBar(
-        const SnackBar(
+        SnackBar(
           content: Text(
-            'La solicitud ya no está disponible (venció o ya se respondió).',
+            result.status == PushResolveStatus.unavailable
+                ? 'No se pudo comprobar la solicitud. Revisa la conexión.'
+                : 'La solicitud ya no está disponible (venció o ya se respondió).',
           ),
         ),
       );

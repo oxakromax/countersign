@@ -53,11 +53,13 @@ class SecurityChannel(
             }
 
             "beginApproval" -> {
-                val summary = call.argument<String>("summary")
-                if (summary == null) {
+                val title = call.argument<String>("title")
+                val subtitle = call.argument<String>("subtitle")
+                val description = call.argument<String>("description")
+                if (title == null || subtitle == null || description == null) {
                     result.success(mapOf("ok" to false, "code" to "error"))
                 } else {
-                    hardware.beginApproval(summary, result)
+                    hardware.beginApproval(title, subtitle, description, result)
                 }
             }
 
@@ -126,6 +128,8 @@ class SecurityChannel(
                 }
                 try {
                     result.success(secureStore.read(key))
+                } catch (_: SecureStorePermanentException) {
+                    result.error("secureStorePermanent", null, null)
                 } catch (_: Exception) {
                     result.error("secureStore", null, null)
                 }

@@ -121,11 +121,19 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         final colors = VbColors.of(context);
         final now = controller.nowSeconds();
         final visiblePending = controller.pending
-            .where(
-              (pending) =>
-                  now < pending.expiresAt &&
-                  !controller.isAnswered(pending.mailbox, pending.id),
-            )
+            .where((pending) {
+              if (now >= pending.expiresAt) {
+                return false;
+              }
+              final finalState = controller.finalStateFor(
+                pending.mailbox,
+                pending.id,
+              );
+              if (finalState != null) {
+                return finalState == RequestFinalState.unconfirmed;
+              }
+              return !controller.isAnswered(pending.mailbox, pending.id);
+            })
             .toList(growable: false);
         return Scaffold(
           appBar: AppBar(
@@ -258,6 +266,19 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                                         child: const Text('Revisar en PC'),
                                       ),
                               )
+                            else if (visiblePending.isEmpty &&
+                                (controller.offline || controller.hasSyncError))
+                              _EmptyHome(
+                                icon: Icons.cloud_off,
+                                title: 'No se pudo comprobar',
+                                message:
+                                    'No se pudieron consultar las solicitudes. '
+                                    'Revisa la conexión y desliza hacia abajo '
+                                    'para reintentar.',
+                                footer:
+                                    'Última conexión: '
+                                    '${formatLastConnection(controller.lastConnectedAt, now)}',
+                              )
                             else if (visiblePending.isEmpty)
                               _EmptyHome(
                                 icon: Icons.check_circle_outline,
@@ -276,6 +297,12 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                                   pending: pending,
                                   nowSeconds: now,
                                   summary: _inputSummary(pending),
+                                  unconfirmed:
+                                      controller.finalStateFor(
+                                        pending.mailbox,
+                                        pending.id,
+                                      ) ==
+                                      RequestFinalState.unconfirmed,
                                   onTap: () => _openRequest(pending),
                                 ),
                                 const SizedBox(height: VbSpace.s12),
@@ -360,12 +387,14 @@ class _PendingCard extends StatelessWidget {
     required this.pending,
     required this.nowSeconds,
     required this.summary,
+    required this.unconfirmed,
     required this.onTap,
   });
 
   final PendingRequest pending;
   final int nowSeconds;
   final String summary;
+  final bool unconfirmed;
   final VoidCallback onTap;
 
   @override
@@ -376,10 +405,13 @@ class _PendingCard extends StatelessWidget {
     final command = payload.command.map(escapeUntrusted).join(' ');
     return VbCard(
       onTap: onTap,
-      semanticLabel:
-          'Abrir solicitud de ${escapeUntrusted(payload.requester)}, '
-          'dice ser, desde ${escapeUntrusted(pending.pairing.pcName)}: '
-          '${escapeUntrustedReason(payload.reason)}',
+      semanticLabel: unconfirmed
+          ? 'Solicitud sin confirmar de '
+                '${escapeUntrusted(payload.requester)}: '
+                '${escapeUntrustedReason(payload.reason)}'
+          : 'Abrir solicitud de ${escapeUntrusted(payload.requester)}, '
+                'dice ser, desde ${escapeUntrusted(pending.pairing.pcName)}: '
+                '${escapeUntrustedReason(payload.reason)}',
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -412,18 +444,28 @@ class _PendingCard extends StatelessWidget {
                   ],
                 ),
               ),
-              Semantics(
-                label: 'Tiempo restante: ${spokenRemaining(remaining)}',
-                child: Text(
-                  'Vence en ${formatRemaining(remaining)}',
-                  key: ValueKey('countdown-${pending.id}'),
+              if (unconfirmed)
+                Text(
+                  'Sin confirmar',
+                  key: ValueKey('unconfirmed-${pending.id}'),
                   style: VbType.secondary.copyWith(
-                    color: colors.secondary,
-                    fontFamily: VbType.mono,
-                    fontWeight: FontWeight.w500,
+                    color: colors.warningText,
+                    fontWeight: FontWeight.w700,
+                  ),
+                )
+              else
+                Semantics(
+                  label: 'Tiempo restante: ${spokenRemaining(remaining)}',
+                  child: Text(
+                    'Vence en ${formatRemaining(remaining)}',
+                    key: ValueKey('countdown-${pending.id}'),
+                    style: VbType.secondary.copyWith(
+                      color: colors.secondary,
+                      fontFamily: VbType.mono,
+                      fontWeight: FontWeight.w500,
+                    ),
                   ),
                 ),
-              ),
             ],
           ),
           const SizedBox(height: VbSpace.s4),
@@ -452,7 +494,7 @@ class _PendingCard extends StatelessWidget {
           ],
           const SizedBox(height: VbSpace.s8),
           Text(
-            summary,
+            unconfirmed ? 'No sabemos si llegó tu respuesta.' : summary,
             style: VbType.secondary.copyWith(color: colors.secondary),
           ),
         ],

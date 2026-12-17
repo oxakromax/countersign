@@ -49,7 +49,11 @@ void main() {
       0x17B4,
       0x17B5,
       0xFFFD,
-      0x0338,
+      for (var r = 0x0334; r <= 0x0338; r++) r,
+      0x2044,
+      0x2215,
+      0x29F8,
+      0xFF0F,
       for (var r = 0xFFF0; r <= 0xFFF8; r++) r,
       for (var r = 0x1BCA0; r <= 0x1BCA3; r++) r,
       0x1D159,
@@ -83,9 +87,13 @@ void main() {
 
   test('detecta letras no latinas sin alarmar tildes, ñ ni emojis', () {
     expect(hasNonLatinLetters('ñandú áéí óúü 😀 claude'), isFalse);
+    expect(hasNonLatinLetters('ŉ Ā ſ'), isFalse);
     expect(hasNonLatinLetters('привет'), isTrue);
+    expect(hasNonLatinLetters('а'), isTrue);
     expect(hasNonLatinLetters('αβγ'), isTrue);
     expect(hasNonLatinLetters('中文'), isTrue);
+    expect(hasNonLatinLetters('ɡit'), isTrue);
+    expect(hasNonLatinLetters('ｎ'), isTrue);
     expect(hasNonLatinLetters('123 /usr/bin/npm --access public'), isFalse);
   });
 
