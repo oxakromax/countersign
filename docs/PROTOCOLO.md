@@ -154,7 +154,7 @@ JSON, `Authorization: Bearer <token>`. Errores: `{"error":"codigo"}`. Cuerpo má
 | `GET /v1/mailboxes/:m/requests/:id/response?wait=0..25` | PC | 200 `{body, alg, sig}`; 204 si sigue pendiente; 410 si venció; 404 si no existe |
 | `DELETE /v1/mailboxes/:m/requests/:id` | PC | → 204 (confirma recepción o cancela) |
 
-`body` es b64(`B`), `box` es b64 y `sig` es b64. Límites: vigencia de 30 a 900 s, 10 pendientes por buzón.
+`body` es b64(`B`), `box` es b64 y `sig` es b64. Límites: vigencia de 30 a 900 s (el Worker tolera 5 s de diferencia de reloj), 10 pendientes por buzón.
 Al vencer, una alarma borra la solicitud y su respuesta. Emparejamiento sin confirmar en 5 minutos: se borra
 el buzón. Al confirmar se borran `pairToken`, la oferta y lo revelado. 401 para token ausente o inválido **y también** para buzón inexistente, sin distinguirlos.
 

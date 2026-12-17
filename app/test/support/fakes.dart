@@ -206,7 +206,11 @@ class FakeSecurityService implements SecurityService {
   SecurityException? ensureKeyError;
   bool throwStatusError = false;
   bool failRead = false;
+  String readErrorCode = 'secureStore';
   bool failWrite = false;
+  Future<void> Function()? onWrite;
+  Future<void> Function()? onCancel;
+  bool failDeleteKey = false;
   int writeCalls = 0;
   String securityLevel = 'strongbox';
   Uint8List spki = b64Decode(testPhSpki);
@@ -223,10 +227,11 @@ class FakeSecurityService implements SecurityService {
   int deleteKeyCalls = 0;
   final List<String> callOrder = <String>[];
   final List<String> authorizeSummaries = <String>[];
+  final List<ApprovalPromptTexts> authorizePrompts = <ApprovalPromptTexts>[];
   final List<Uint8List> completeInputs = <Uint8List>[];
   final Map<String, String> storage = <String, String>{};
 
-  Future<AuthOutcome> Function(String summary)? onAuthorize;
+  Future<AuthOutcome> Function(ApprovalPromptTexts prompt)? onAuthorize;
   Future<SignOutcome> Function(Uint8List data)? onComplete;
   Future<String> Function(Uint8List value, Uint8List aad, String prompt)?
   onEncryptCredential;
@@ -272,17 +277,30 @@ class FakeSecurityService implements SecurityService {
   @override
   Future<void> deletePhoneKey() async {
     deleteKeyCalls++;
+    if (failDeleteKey) {
+      throw const SecurityException('keyDeleteFailed');
+    }
     hasKey = false;
   }
 
   @override
-  Future<AuthOutcome> authorizeApproval({required String summary}) async {
+  Future<AuthOutcome> authorizeApproval({
+    required String title,
+    required String subtitle,
+    required String description,
+  }) async {
     authorizeCalls++;
     callOrder.add('authorize');
-    authorizeSummaries.add(summary);
+    final prompt = ApprovalPromptTexts(
+      title: title,
+      subtitle: subtitle,
+      description: description,
+    );
+    authorizePrompts.add(prompt);
+    authorizeSummaries.add(description);
     final handler = onAuthorize;
     if (handler != null) {
-      return handler(summary);
+      return handler(prompt);
     }
     if (biometric != BiometricAvailability.available) {
       return AuthOutcome.failure(
@@ -310,6 +328,7 @@ class FakeSecurityService implements SecurityService {
   Future<void> cancelApproval() async {
     cancelCalls++;
     callOrder.add('cancel');
+    await onCancel?.call();
   }
 
   @override
@@ -371,7 +390,7 @@ class FakeSecurityService implements SecurityService {
   @override
   Future<String?> readSecure(String key) async {
     if (failRead) {
-      throw const SecurityException('secureStore');
+      throw SecurityException(readErrorCode);
     }
     return storage[key];
   }
@@ -382,6 +401,7 @@ class FakeSecurityService implements SecurityService {
     if (failWrite) {
       throw const SecurityException('secureStore');
     }
+    await onWrite?.call();
     storage[key] = value;
   }
 
@@ -435,6 +455,8 @@ class FakeWorkerClient implements WorkerClient {
   final List<String> deletedMailboxes = <String>[];
   final List<String> deletedTokens = <String>[];
   bool offline = false;
+  Duration? getRequestsDelay;
+  Future<List<RequestEnvelope>> Function(String mailbox)? onGetRequests;
   WorkerException? pairError;
   WorkerException? requestError;
   WorkerException? deleteError;
@@ -510,12 +532,20 @@ class FakeWorkerClient implements WorkerClient {
     required String token,
   }) async {
     getRequestsCalls++;
+    final delay = getRequestsDelay;
+    if (delay != null) {
+      await Future<void>.delayed(delay);
+    }
     if (offline) {
       throw const WorkerException(WorkerErrorKind.offline);
     }
     final error = requestError;
     if (error != null) {
       throw error;
+    }
+    final handler = onGetRequests;
+    if (handler != null) {
+      return handler(mailbox);
     }
     return List<RequestEnvelope>.of(
       envelopesByMailbox[mailbox] ?? fallbackEnvelopes,

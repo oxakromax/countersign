@@ -19,8 +19,9 @@ GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build -o /tmp/vb-mac ./cmd/vb
 ## Uso
 
 ```sh
-# Emparejar: lee VB_ENROLL_TOKEN o pide el token de forma oculta en la terminal.
-VB_ENROLL_TOKEN=... vb emparejar --url https://worker.example
+# Emparejar: pide el token de forma oculta. No lo escribas en la línea de
+# comandos: quedaría en el historial del shell. VB_ENROLL_TOKEN también sirve.
+vb emparejar --url https://worker.example
 
 # Pedir un secreto y entregarlo por variable de entorno al comando aprobado.
 vb pedir --motivo "publicar el paquete" --env NPM_TOKEN -- npm publish
@@ -129,8 +130,12 @@ Si la entrada de `vb` es una tubería o un archivo, se avisa por stderr.
   (incluido SIGHUP, código `129`), se cancela la solicitud en el Worker. En una
   terminal, Ctrl+C no se reenvía dos veces al hijo; el comando conserva el
   grupo y la terminal de control para que `/dev/tty` funcione.
-- El proceso desactiva volcados de memoria (`RLIMIT_CORE 0` y
-  `PR_SET_DUMPABLE 0`).
+- En Linux se desactivan los volcados de memoria de `vb` y del comando
+  (`RLIMIT_CORE 1`, porque con 0 systemd-coredump guarda igual el entorno con
+  los secretos) y `vb` usa `PR_SET_DUMPABLE 0`.
+- Si el comando termina pero deja procesos en segundo plano con su salida
+  heredada, `vb` espera 2 s y termina con el código del comando (si fue 0,
+  también avisa).
 
 ## Almacenamiento y red
 

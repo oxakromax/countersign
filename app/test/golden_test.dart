@@ -76,6 +76,7 @@ class GoldenHarness {
 Future<GoldenHarness> makeHarness({
   List<StoredPairing>? pairings,
   List<PendingPairing>? pendingPairings,
+  List<StoredPendingResponse>? pendingResponses,
   AnsweredIds? answered,
   bool preload = true,
   int nowSeconds = baseNow,
@@ -96,6 +97,7 @@ Future<GoldenHarness> makeHarness({
       StoredState(
         pairings: pairings ?? <StoredPairing>[testStoredPairing()],
         pendingPairings: pendingPairings,
+        pendingResponses: pendingResponses,
         answered: answered ?? AnsweredIds(),
       ),
     );
@@ -844,6 +846,7 @@ Future<AppController> pumpScenario(
         pcSigPub: testPcPub,
         root: testRoot,
         pairToken: '7jEbHd_Lz-kfFYiILCb6yeIBYzapG67EwqYJLAkiqJc',
+        createdAt: baseNow,
       );
       final h = await makeHarness(
         pairings: [testStoredPairing(pcName: 'oxa-pc')],
@@ -903,6 +906,59 @@ Future<AppController> pumpScenario(
           controller: h.controller,
           request: h.controller.pending.single,
         ),
+        brightness: brightness,
+        textScale: textScale,
+      );
+      return h.controller;
+    case 'inicio_sin_confirmar':
+      final payload = await testPayload(
+        requester: 'Claude',
+        host: 'oxa-pc',
+        reason: 'Publicar la versión 1.2.0',
+        command: const ['/usr/bin/npm', 'publish'],
+        inputs: const [],
+        createdAt: baseNow,
+        expiresAt: baseNow + 272,
+      );
+      final h = await makeHarness(
+        pairings: [testStoredPairing(pcName: 'oxa-pc')],
+        envelopes: [await makeEnvelope(payload: payload)],
+        pendingResponses: [
+          StoredPendingResponse(
+            mailbox: testMailbox,
+            id: payload.id,
+            expiresAt: payload.expiresAt,
+            decision: decisionApprove,
+          ),
+        ],
+      );
+      await pumpScreen(
+        tester,
+        MainShell(controller: h.controller),
+        brightness: brightness,
+        textScale: textScale,
+      );
+      return h.controller;
+    case 'estado_llave_perdida':
+      final h = await makeHarness(
+        pairings: [
+          testStoredPairing(
+            pcName: 'oxa-pc',
+            credentials: [
+              credentialFor(
+                name: 'npm-publicar',
+                value: 'valor-falso',
+                savedAt: baseNow - 100,
+              ),
+            ],
+          ),
+        ],
+      );
+      h.security.hasKey = false;
+      await h.controller.checkSecurityStatus();
+      await pumpScreen(
+        tester,
+        MainShell(controller: h.controller),
         brightness: brightness,
         textScale: textScale,
       );
@@ -976,6 +1032,8 @@ void main() {
     'estado_ya_respondida',
     'estado_huella_no_disponible',
     'estado_huellas_cambiadas',
+    'estado_llave_perdida',
+    'inicio_sin_confirmar',
     'estado_cancelada_pc',
     'pc_sin_confirmar',
     'solicitud_host_distinto',

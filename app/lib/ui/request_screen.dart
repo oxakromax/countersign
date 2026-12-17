@@ -94,18 +94,21 @@ class _RequestScreenState extends State<RequestScreen>
     _commandSeen = payload.command.isEmpty;
     _initEntries();
     final now = controller.nowSeconds();
-    if (now >= request.expiresAt) {
+    _state = _RequestState.active;
+    if (controller.finalStateFor(request.mailbox, request.id) != null) {
+      _applyControllerFinalState();
+    } else if (now >= request.expiresAt) {
       _expiredFlag = true;
       _state = _RequestState.expired;
     } else if (controller.isAnswered(request.mailbox, request.id)) {
       _answeredFlag = true;
       _state = _RequestState.alreadyAnswered;
-    } else {
-      _state = _RequestState.active;
     }
-    _ticker = Timer.periodic(const Duration(seconds: 1), (_) => _tick());
-    if (_state == _RequestState.active && _offline) {
-      _startOfflineRetry();
+    if (_state == _RequestState.active) {
+      _ticker = Timer.periodic(const Duration(seconds: 1), (_) => _tick());
+      if (_offline) {
+        _startOfflineRetry();
+      }
     }
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) {
@@ -395,6 +398,23 @@ class _RequestScreenState extends State<RequestScreen>
     }
   }
 
+  bool _isDuplicateSave(_InputEntry entry) {
+    if (!entry.save ||
+        entry.mode != _InputMode.typed ||
+        entry.input.saved.isEmpty) {
+      return false;
+    }
+    return _entries.any(
+      (other) =>
+          !identical(other, entry) &&
+          other.save &&
+          other.mode == _InputMode.typed &&
+          other.input.saved == entry.input.saved,
+    );
+  }
+
+  bool get _hasDuplicateSave => _entries.any(_isDuplicateSave);
+
   bool _entryComplete(_InputEntry entry) {
     switch (entry.mode) {
       case _InputMode.saved:
@@ -438,7 +458,9 @@ class _RequestScreenState extends State<RequestScreen>
     }
     final missing = _missingFieldTitles();
     String? fieldsHint;
-    if (missing.isNotEmpty) {
+    if (_hasDuplicateSave) {
+      fieldsHint = 'Revisa los nombres de guardar duplicados';
+    } else if (missing.isNotEmpty) {
       if (missing.length == 1 && _entries.length == 1) {
         fieldsHint = 'Falta un dato: ${missing.single}';
       } else if (missing.length == 1) {
@@ -665,7 +687,9 @@ class _RequestScreenState extends State<RequestScreen>
         });
       case SubmitOutcome.failed:
         setState(() {
-          _message = 'No se pudo enviar la respuesta. Inténtalo de nuevo.';
+          _message =
+              result.message ??
+              'No se pudo enviar la respuesta. Inténtalo de nuevo.';
           _messageIsError = true;
         });
     }
@@ -711,9 +735,9 @@ class _RequestScreenState extends State<RequestScreen>
 
   String _nonLatinMessage(List<String> fields) {
     if (fields.length == 1) {
-      return 'Hay letras que no son latinas en ${fields.single}.';
+      return 'Hay letras poco comunes en ${fields.single}.';
     }
-    return 'Hay letras que no son latinas en ${fields.join(', ')}.';
+    return 'Hay letras poco comunes en ${fields.join(', ')}.';
   }
 
   List<String> _invisibleArgumentLabels() {
@@ -796,7 +820,8 @@ class _RequestScreenState extends State<RequestScreen>
         final responsePending = _responsePending;
         final unavailable = controller.biometricUnavailable;
         final commandReady = payload.command.isEmpty || _commandSeen;
-        final fieldsReady = _entries.every(_entryComplete);
+        final fieldsReady =
+            _entries.every(_entryComplete) && !_hasDuplicateSave;
         final canDeny = !_busy && !responsePending && !offline;
         final canApprove =
             canDeny && !unavailable && commandReady && fieldsReady;
@@ -924,7 +949,7 @@ class _RequestScreenState extends State<RequestScreen>
                           WarningNotice(
                             key: const ValueKey('non-latin-warning'),
                             icon: Icons.warning_amber_rounded,
-                            title: 'Hay letras que no son latinas',
+                            title: 'Hay letras poco comunes',
                             message: _nonLatinMessage(nonLatin),
                           ),
                           const SizedBox(height: VbSpace.s12),
@@ -1457,6 +1482,16 @@ class _RequestScreenState extends State<RequestScreen>
                 });
               },
             ),
+            if (_isDuplicateSave(entry)) ...[
+              const SizedBox(height: VbSpace.s4),
+              Text(
+                'Otro campo también guarda como '
+                '${escapeUntrusted(input.saved)}. Cambia el nombre o apaga '
+                '«Guardar».',
+                key: ValueKey('duplicate-save-${input.name}'),
+                style: VbType.secondary.copyWith(color: colors.bad),
+              ),
+            ],
           ],
         ],
       ],

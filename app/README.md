@@ -43,29 +43,40 @@ crea `android/key.properties` con `storeFile`, `storePassword`, `keyAlias` y `ke
   constante antes de aceptar el nombre del PC, deriva `R` y el código de 6 dígitos, y
   descarta `S`, `kPair`, el efímero y el nonce. Guarda `R`, nunca el secreto del QR. Un
   compromiso distinto muestra un error claro y borra el buzón y lo creado. El nombre del
-  celular se adapta al contrato (1 a 64 caracteres imprimibles).
+  celular se adapta al contrato (1 a 64 caracteres imprimibles). La generación del intento
+  se comprueba después de cada espera: un intento cancelado no borra la llave ni guarda
+  nada ni cambia al intento nuevo.
 - **Emparejamiento sin confirmar:** al derivar el código queda como pendiente, no como PC
-  activo. Al volver a la app aparece como «sin confirmar» en Inicio y en PC, con las
-  opciones «Comprobar» y «Borrar». «Ya lo escribí» consulta las solicitudes con `phoneToken`:
-  200 confirma y pasa a activo; 401 muestra «El PC todavía no confirma. Revisa que
-  escribiste el código». Borrar antes de confirmar usa `pairToken`; desemparejar un PC
-  activo usa `phoneToken`.
+  activo. Guarda la hora en que se inició el intento. Al volver a la app aparece como «sin
+  confirmar» en Inicio y en PC, con las opciones «Comprobar» y «Borrar». «Ya lo escribí»
+  consulta las solicitudes con `phoneToken`: 200 confirma y pasa a activo; 401 antes de 5
+  minutos muestra «El PC todavía no confirma. Revisa que escribiste el código» y pasados 5
+  minutos «El emparejamiento venció. Bórralo y genera otro código en el PC». Borrar antes
+  de confirmar usa `pairToken`; desemparejar un PC activo usa `phoneToken`.
 - **Keystore:** `phSig` EC P-256 vive en Android Keystore con protección hardware
   (StrongBox o TEE), biometría fuerte en cada uso (`timeout 0`) e invalidación al cambiar
   huellas. Solo `KeyPermanentlyInvalidatedException` (directa o como causa) significa
   «huellas cambiadas». Alias ausente, `UnrecoverableKeyException` u otros errores son «no
-  disponible»: se reintenta sin borrar nada. Agregar un segundo PC reutiliza la llave
+  disponible»: se reintenta sin borrar nada. Si hay PC emparejados, la huella está
+  disponible y `hasKey` es falso, se muestra «No encontramos la llave de este celular…» con
+  la sugerencia de reiniciar antes y confirmación; «necesitas configurar una huella» queda
+  solo para cuando la huella de verdad falta. Agregar un segundo PC reutiliza la llave
   existente y nunca la reemplaza. Volver a emparejar explica qué emparejamientos y
   credenciales se perderán y pide confirmación antes de borrar. Si el estado de los
   fragmentos está guardado (`isStateSaved`), el diálogo de huella no se abre y responde
-  `cancelled`, dejando todo listo para reintentar.
+  `cancelled`, dejando todo listo para reintentar. Borrar una llave verifica que el alias
+  ya no exista; si sigue, devuelve error y no se informa «desemparejado».
 - **Aprobación:** una sola huella en el orden del protocolo: `initSign` →
   `BiometricPrompt` con `CryptoObject(Signature)` → descifrar credenciales → cifrar la
-  respuesta → `update` y `sign`. El diálogo muestra primero el PC emparejado y el comando;
-  el motivo no aparece ahí. Rechazar no pide huella ni espera a ver el comando. Si ya hay una
-  respuesta en camino (`isResponsePending`), Aprobar, Rechazar y los campos quedan
-  bloqueados. Un 409 solo confirma la decisión si esa es la única que se firmó para la
-  solicitud.
+  respuesta → `update` y `sign`. El diálogo recibe por el canal tres textos escapados:
+  título «Aprobar en <PC>», subtítulo solo con el comando («Sin comando» si no hay) y
+  descripción con la acción y «dice ser <solicitante>»; el motivo no aparece ahí. Rechazar
+  no pide huella ni espera a ver el comando. Si ya hay una respuesta en camino
+  (`isResponsePending`), Aprobar, Rechazar y los campos quedan bloqueados. Un 409 solo
+  confirma la decisión si esa es la única que se firmó para la solicitud. Si el PC canceló
+  una solicitud con el diálogo de huella abierto, el diálogo se cierra, no se firma ni se
+  envía nada y se muestra «El PC canceló»; una vez firmada la respuesta, manda el resultado
+  del envío.
 - **Credenciales guardadas:** viven por emparejamiento en el estado cifrado con AES-GCM y
   sus valores con una clave AES-256-GCM propia de Android Keystore, no exportable, con
   `setUserAuthenticationParameters(10, AUTH_BIOMETRIC_STRONG)` e invalidación al cambiar
@@ -74,12 +85,17 @@ crea `android/key.properties` con `storeFile`, `storePassword`, `keyAlias` y `ke
   `secret` nunca se ofrece ni se acepta en un campo `text`. Los valores nunca se muestran
   después de guardados. Guardar, reemplazar, renombrar y usar exigen huella; desemparejar
   borra las credenciales del PC y, si no quedan PCs ni pendientes, las llaves. Si falla la
-  escritura local al desemparejar, se avisa y no se da por borrado.
-- **Estado guardado:** los emparejamientos activos, pendientes, credenciales cifradas y los
-  `id` respondidos se guardan con una clave AES-GCM de Android Keystore.
-  `allowBackup="false"` y las reglas de copia excluyen todo. Un fallo de lectura bloquea
-  escrituras y emparejamiento hasta reintentar; un estado dañado se puede borrar con
-  confirmación.
+  escritura local o el borrado de llaves al desemparejar, se avisa y no se da por borrado.
+  Dos campos no pueden guardar con el mismo nombre: se explica junto al campo y no se
+  aprueba.
+- **Estado guardado:** los emparejamientos activos, pendientes, credenciales cifradas, los
+  `id` respondidos y las respuestas pendientes de confirmar se guardan con una clave
+  AES-GCM de Android Keystore. `allowBackup="false"` y las reglas de copia excluyen todo.
+  Leer el almacén nunca crea una llave: si hay datos cifrados y falta la llave es un error
+  permanente, distinto de uno pasajero. La pantalla de error de lectura ofrece «Reintentar»
+  y, con confirmación que explica qué se pierde, «Borrar y empezar de nuevo». Un estado
+  dañado se puede borrar con confirmación. No hay `_persistSafe` para datos que la persona
+  pidió guardar: si la escritura falla antes de enviar, no se envía nada y se dice.
 - **Pantalla y foco:** toda la app usa `FLAG_SECURE` y oculta superposiciones
   (`HIDE_OVERLAY_WINDOWS` y `setHideOverlayWindows`). Los campos `secret` están ocultos, sin
   autocorrección, sugerencias, autocompletado ni aprendizaje del teclado, con botón de
@@ -91,24 +107,35 @@ crea `android/key.properties` con `storeFile`, `storePassword`, `keyAlias` y `ke
   muestran el nombre del PC emparejado. El solicitante aparece como «dice ser …». Si la
   solicitud declara otro `host`, se avisa.
 - **Texto engañoso:** todo texto ajeno se escapa con `escapeUntrusted`: controles,
-  bidireccionales, U+FFFD, U+0338, U+FFF0–U+FFF8, U+1BCA0–U+1BCA3, U+1D159,
-  U+1D173–U+1D17A, U+13430–U+1343F, invisibles y espacios no ASCII se ven como `[U+XXXX]`.
-  Se avisa si el comando, la carpeta o el solicitante tienen letras no latinas; las tildes,
-  la ñ y los emojis comunes no alarman en el motivo. El protocolo descarta solicitudes con
-  surrogates sueltos.
+  bidireccionales, U+FFFD, U+0334–U+0338, U+FFF0–U+FFF8, U+1BCA0–U+1BCA3, U+1D159,
+  U+1D173–U+1D17A, U+13430–U+1343F, las barras U+2044, U+2215, U+29F8, U+FF0F,
+  invisibles y espacios no ASCII se ven como `[U+XXXX]`. Se avisa «Hay letras poco comunes
+  en el comando» (o carpeta/solicitante) cuando hay letras fuera de ASCII y U+00C0–U+017F;
+  las tildes, la ñ y los emojis comunes no alarman en el motivo. El protocolo descarta
+  solicitudes con surrogates sueltos.
 - **Transporte y protocolo:** solo HTTPS; en builds debug también se permite
   `http://localhost` y `http://127.0.0.1` (validado en Dart y en
   `network_security_config`). El protocolo está en `lib/protocol/` en Dart puro
   (`cryptography` para X25519, Ed25519, HKDF, AES-GCM y HMAC; `pointycastle` solo para
   verificar firmas P-256 DER en vectores y respuestas). La lectura de respuestas HTTP se
   corta en cuanto supera 512 KiB, sin cargar todo en memoria.
-- **Envío incierto:** si falla la red, vence el tiempo, o el Worker responde 429 o 5xx al
-  responder, se conserva y reenvía la misma respuesta firmada con espera creciente hasta
-  que venza; un 204 o 409 del reenvío cuenta como enviada. Un 404 o 410 en el primer envío
-  (o tras un envío sin confirmar), un error definitivo o el vencimiento tras un envío sin
-  confirmar muestran «No sabemos si llegó tu respuesta», nunca «El PC canceló» ni «No se
-  envió nada», y aplican igual lo autorizado (guardar credencial y registrar uso). «El PC
-  canceló la solicitud» queda solo para cuando desaparece sin haberse enviado nada.
+- **Envío incierto y memoria:** antes de enviar se guarda en una sola escritura el id, el
+  vencimiento, la decisión, las credenciales marcadas «Guardar» y el uso de credenciales. Si
+  esa escritura falla, no se envía nada y se dice; nunca se muestra «Aprobaste» sin haber
+  guardado. Al volver a abrir tras un cierre a mitad del envío, la solicitud aparece como
+  «sin confirmar» y no se puede contestar otra cosa aunque el Worker la siga mostrando; no
+  se reenvía tras reiniciar. Un 204 la cierra con su resultado real. Si falla la red, vence
+  el tiempo, o el Worker responde 429 o 5xx al responder, se conserva y reenvía la misma
+  respuesta firmada con espera creciente hasta que venza; 204 o 409 cuentan como enviada.
+  Desde que sale el primer byte, **cualquier** error definitivo (incluido 401) deja «No
+  sabemos si llegó tu respuesta», nunca «El PC canceló» ni «No se envió nada», conserva la
+  decisión firmada y no permite responder otra. «El PC canceló la solicitud» queda solo para
+  cuando desaparece sin haberse enviado nada.
+- **Red y notificaciones:** si un buzón no respondió, se conservan en la lista las
+  solicitudes vigentes ya vistas y nunca se dice «Nada por responder». Una notificación
+  espera la consulta en curso y hace otra si hace falta; si no se pudo comprobar dice «No se
+  pudo comprobar la solicitud. Revisa la conexión», no que venció. Desemparejar durante una
+  consulta no repone sus solicitudes.
 
 ## Tipografías
 

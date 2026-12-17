@@ -22,6 +22,8 @@ servicio de push que lean, alteren o reenvíen datos; reutilizar aprobaciones vi
 
 **Emparejamiento:** quien vea el QR durante los 5 minutos puede estorbar, pero no quedar emparejado: para eso el código que
 muestra tu celular tendría que coincidir por azar (1 en un millón por intento). Terminado el emparejamiento, el QR no sirve.
+El celular sabe que el PC confirmó porque lo dice el Worker. Si miente, la app muestra un PC emparejado que no funciona, pero
+el Worker no obtiene ninguna llave.
 
 **Credenciales guardadas:** un agente engañado puede pedir una credencial válida para un comando dañino. Por eso cada
 uso muestra el comando exacto, exige huella y advierte si el programa es nuevo para esa credencial. Perder el celular

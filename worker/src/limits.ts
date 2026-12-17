@@ -5,6 +5,8 @@ export const MIN_ENROLL_TOKEN_LENGTH = 32;
 export const PAIRING_TTL_SECONDS = 5 * 60;
 export const REQUEST_MIN_TTL_SECONDS = 30;
 export const REQUEST_MAX_TTL_SECONDS = 900;
+/** Diferencia tolerada entre el reloj del PC y el del Worker. */
+export const CLOCK_SKEW_SECONDS = 5;
 export const MAX_PENDING_REQUESTS = 10;
 export const MAX_WAIT_SECONDS = 25;
 
