@@ -186,7 +186,9 @@ func (a *app) printMainHelp(w io.Writer) {
 
 Comandos:
   emparejar --url URL
-      Crea el buzón y muestra el QR para emparejar el celular.
+      Crea el buzón, muestra el QR y espera la oferta del celular. Publica la
+      revelación y pide escribir el código de 6 dígitos que muestra el celular
+      (nunca muestra el del PC); tras 3 intentos fallidos borra el buzón.
       El token de inscripción se lee de VB_ENROLL_TOKEN o se pide oculto.
 
   pedir --motivo TEXTO [--env NOMBRE[=@credencial]]... [--texto NOMBRE[=@credencial]]...
@@ -208,16 +210,17 @@ Comandos:
   estado
       Muestra el estado del emparejamiento.
 
-  desemparejar
-      Borra el buzón en el Worker y el emparejamiento local.
+  desemparejar [--solo-local]
+      Borra el buzón en el Worker y el emparejamiento local. Con --solo-local
+      borra solo lo local aunque el Worker no responda.
 
 Códigos de salida:
   0    éxito (si se ejecuta un comando, se devuelve su código tal cual)
-  2    uso incorrecto
-  120  solicitud rechazada por el celular
+  2    uso incorrecto (incluye textos que no son UTF-8 válido)
+  120  solicitud rechazada, emparejamiento rechazado o código incorrecto 3 veces
   121  solicitud vencida
   122  sin emparejar (o llavero no disponible)
-  123  fallo de verificación
+  123  fallo de verificación, ejecutable cambiado o ilegible, o secreto con NUL
   124  fallo de red o del servidor
   Si el comando muere por una señal, se devuelve 128+N.
 `)

@@ -18,7 +18,7 @@ import (
 
 const (
 	service       = "vistobueno"
-	userPair      = "pair-secret"
+	userRoot      = "root"
 	userPCSigSeed = "pc-sig-seed"
 	userPCToken   = "pc-token"
 )
@@ -47,7 +47,7 @@ type Config struct {
 // Identity is the complete in-memory pairing state needed to make requests.
 type Identity struct {
 	Config    Config
-	PairSec   []byte
+	Root      []byte
 	PCSig     ed25519.PrivateKey
 	PCToken   string
 	Keys      protocol.Keys
@@ -159,22 +159,22 @@ func wrapKeyring(err error) error {
 	return ErrKeyringUnavailable
 }
 
-// SaveSecrets stores the pairing secret, the Ed25519 seed and the PC token in
+// SaveSecrets stores the pairing root, the Ed25519 seed and the PC token in
 // the Secret Service. On failure it cleans up partial writes and fails closed.
-func SaveSecrets(pairSecret, seed []byte, pcToken string) error {
-	if len(pairSecret) != 32 || len(seed) != ed25519.SeedSize || pcToken == "" {
+func SaveSecrets(root, seed []byte, pcToken string) error {
+	if len(root) != 32 || len(seed) != ed25519.SeedSize || pcToken == "" {
 		return errors.New("material de emparejamiento inválido")
 	}
 	set := func(user, value string) error { return keyring.Set(service, user, value) }
-	if err := set(userPair, protocol.B64(pairSecret)); err != nil {
+	if err := set(userRoot, protocol.B64(root)); err != nil {
 		return wrapKeyring(err)
 	}
 	if err := set(userPCSigSeed, protocol.B64(seed)); err != nil {
-		_ = keyring.Delete(service, userPair)
+		_ = keyring.Delete(service, userRoot)
 		return wrapKeyring(err)
 	}
 	if err := set(userPCToken, pcToken); err != nil {
-		_ = keyring.Delete(service, userPair)
+		_ = keyring.Delete(service, userRoot)
 		_ = keyring.Delete(service, userPCSigSeed)
 		return wrapKeyring(err)
 	}
@@ -197,7 +197,7 @@ func LoadIdentity(cfg Config) (*Identity, error) {
 	if cfg.Version != 1 {
 		return nil, fmt.Errorf("%w: versión de configuración desconocida", ErrInvalidIdentity)
 	}
-	pairB64, err := loadSecret(userPair)
+	rootB64, err := loadSecret(userRoot)
 	if err != nil {
 		return nil, err
 	}
@@ -209,11 +209,11 @@ func LoadIdentity(cfg Config) (*Identity, error) {
 	if err != nil {
 		return nil, err
 	}
-	pairSecret, err := protocol.UnB64(pairB64)
-	if err != nil || len(pairSecret) != 32 {
-		return nil, fmt.Errorf("%w: secreto de emparejamiento ilegible", ErrInvalidIdentity)
+	root, err := protocol.UnB64(rootB64)
+	if err != nil || len(root) != 32 {
+		return nil, fmt.Errorf("%w: raíz de emparejamiento ilegible", ErrInvalidIdentity)
 	}
-	keys, err := protocol.DeriveKeys(pairSecret, cfg.Mailbox)
+	keys, err := protocol.DeriveKeys(root, cfg.Mailbox)
 	if err != nil {
 		return nil, fmt.Errorf("%w: no se pudieron derivar las claves", ErrInvalidIdentity)
 	}
@@ -232,7 +232,7 @@ func LoadIdentity(cfg Config) (*Identity, error) {
 	}
 	return &Identity{
 		Config:    cfg,
-		PairSec:   pairSecret,
+		Root:      root,
 		PCSig:     priv,
 		PCToken:   pcToken,
 		Keys:      keys,
@@ -243,7 +243,7 @@ func LoadIdentity(cfg Config) (*Identity, error) {
 // DeleteSecrets removes all pairing keys from the Secret Service.
 func DeleteSecrets() error {
 	var firstErr error
-	for _, user := range []string{userPair, userPCSigSeed, userPCToken} {
+	for _, user := range []string{userRoot, userPCSigSeed, userPCToken} {
 		err := keyring.Delete(service, user)
 		if err != nil && !errors.Is(err, keyring.ErrNotFound) && firstErr == nil {
 			firstErr = fmt.Errorf("%w", ErrKeyringUnavailable)

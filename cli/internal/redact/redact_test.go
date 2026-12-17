@@ -253,6 +253,56 @@ func TestPrefixSecretDoesNotLeakAcrossCuts(t *testing.T) {
 	}
 }
 
+func TestTrimmedSecretVersions(t *testing.T) {
+	// Espacios y saltos de línea al principio/final se ocultan también sin ellos.
+	secret := []byte("  \n token12345 \n ")
+	trimmed := []byte("token12345")
+	for split := 0; split <= len(trimmed); split++ {
+		if got := redactAll(secret, trimmed[:split], trimmed[split:]); got != "[oculto]" {
+			t.Fatalf("recortado split %d: got %q", split, got)
+		}
+	}
+	if got := redactAll(secret, secret); got != "[oculto]" {
+		t.Fatalf("original: %q", got)
+	}
+	// Recortes de 0, 1 o 2 caracteres no se tapan.
+	for _, tc := range []struct {
+		secret string
+		out    string
+	}{
+		{" ab ", "ab"},
+		{" a ", "a"},
+		{"  a  ", "a"},
+		{"  ab  ", "ab"},
+		{"   ", " "},
+		{"   \n  ", ""},
+	} {
+		got := redactAll([]byte(tc.secret), []byte(tc.out))
+		if tc.out != "" && got != tc.out {
+			t.Errorf("secreto %q tapó %q", tc.secret, tc.out)
+		}
+		if tc.out == "" {
+			// Nada que emitir; el secreto recortado vacío no es patrón.
+			for _, p := range Patterns([]byte(tc.secret)) {
+				if p == "" {
+					t.Fatal("patrón vacío")
+				}
+			}
+		}
+	}
+	// Un recorte de 3 caracteres sí se tapa.
+	if got := redactAll([]byte(" abc "), []byte("abc")); got != "[oculto]" {
+		t.Fatalf("recorte de 3: %q", got)
+	}
+	// Un secreto de menos de 4 no se oculta; el recorte de 2 tampoco.
+	if got := redactAll([]byte(" ab "), []byte(" ab ")); got != "[oculto]" {
+		t.Fatalf("secreto original de 4 alterado: %q", got)
+	}
+	if got := redactAll([]byte(" abc"), []byte("abc")); got != "[oculto]" {
+		t.Fatalf("recorte de 3 de un secreto de 4: %q", got)
+	}
+}
+
 func TestMultipleSecretsMultilineAndShort(t *testing.T) {
 	secrets := [][]byte{
 		[]byte("linea-uno-12345\nlinea-dos-67890"),

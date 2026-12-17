@@ -5,7 +5,6 @@ package fakeworker
 import (
 	"bytes"
 	"crypto/hmac"
-	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -20,12 +19,6 @@ import (
 	"github.com/oxakromax/vistobueno/cli/internal/protocol"
 )
 
-type pairRecord struct {
-	SPKI string `json:"spki"`
-	Name string `json:"name"`
-	MAC  string `json:"mac"`
-}
-
 type requestRecord struct {
 	env       protocol.Envelope
 	response  *protocol.Response
@@ -34,9 +27,11 @@ type requestRecord struct {
 
 type mailbox struct {
 	pcTokenHash      string
+	pairTokenHash    string
 	phoneTokenHash   string
 	pairingExpiresAt int64
-	pairing          *pairRecord
+	offer            *protocol.PairOffer
+	reveal           *protocol.PairReveal
 	confirmed        bool
 	requests         map[string]*requestRecord
 	order            []string
@@ -66,6 +61,8 @@ func New(enrollToken string) *Fake {
 	mux.HandleFunc("POST /v1/mailboxes", f.handleCreateMailbox)
 	mux.HandleFunc("PUT /v1/mailboxes/{m}/pairing", f.handlePutPairing)
 	mux.HandleFunc("GET /v1/mailboxes/{m}/pairing", f.handleGetPairing)
+	mux.HandleFunc("PUT /v1/mailboxes/{m}/pairing/reveal", f.handlePutReveal)
+	mux.HandleFunc("GET /v1/mailboxes/{m}/pairing/reveal", f.handleGetReveal)
 	mux.HandleFunc("POST /v1/mailboxes/{m}/pairing/confirm", f.handleConfirmPairing)
 	mux.HandleFunc("PUT /v1/mailboxes/{m}/push", f.handlePutPush)
 	mux.HandleFunc("DELETE /v1/mailboxes/{m}", f.handleDeleteMailbox)
@@ -182,8 +179,10 @@ func (f *Fake) authLocked(w http.ResponseWriter, r *http.Request, id, kind strin
 		ok = tokenMatches(tok, mb.pcTokenHash)
 	case "phone":
 		ok = tokenMatches(tok, mb.phoneTokenHash)
+	case "pair":
+		ok = tokenMatches(tok, mb.pairTokenHash)
 	case "any":
-		ok = tokenMatches(tok, mb.pcTokenHash) || tokenMatches(tok, mb.phoneTokenHash)
+		ok = tokenMatches(tok, mb.pcTokenHash) || tokenMatches(tok, mb.phoneTokenHash) || tokenMatches(tok, mb.pairTokenHash)
 	}
 	if !ok {
 		writeErr(w, http.StatusUnauthorized, "unauthorized")
@@ -199,14 +198,14 @@ func (f *Fake) handleCreateMailbox(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body struct {
-		Mailbox        string `json:"mailbox"`
-		PCTokenHash    string `json:"pcTokenHash"`
-		PhoneTokenHash string `json:"phoneTokenHash"`
+		Mailbox       string `json:"mailbox"`
+		PCTokenHash   string `json:"pcTokenHash"`
+		PairTokenHash string `json:"pairTokenHash"`
 	}
 	if !readJSON(w, r, &body) {
 		return
 	}
-	if body.Mailbox == "" || body.PCTokenHash == "" || body.PhoneTokenHash == "" {
+	if body.Mailbox == "" || body.PCTokenHash == "" || body.PairTokenHash == "" {
 		writeErr(w, http.StatusBadRequest, "bad_request")
 		return
 	}
@@ -219,7 +218,7 @@ func (f *Fake) handleCreateMailbox(w http.ResponseWriter, r *http.Request) {
 	exp := f.nowLocked().Add(5 * time.Minute).Unix()
 	f.mailboxes[body.Mailbox] = &mailbox{
 		pcTokenHash:      body.PCTokenHash,
-		phoneTokenHash:   body.PhoneTokenHash,
+		pairTokenHash:    body.PairTokenHash,
 		pairingExpiresAt: exp,
 		requests:         make(map[string]*requestRecord),
 		notify:           make(chan struct{}),
@@ -231,7 +230,7 @@ func (f *Fake) handlePutPairing(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("m")
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	mb, ok := f.authLocked(w, r, id, "phone")
+	mb, ok := f.authLocked(w, r, id, "pair")
 	if !ok {
 		return
 	}
@@ -239,12 +238,13 @@ func (f *Fake) handlePutPairing(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusGone, "expired")
 		return
 	}
-	if mb.pairing != nil {
+	if mb.offer != nil {
 		writeErr(w, http.StatusConflict, "exists")
 		return
 	}
 	var body struct {
 		SPKI      string `json:"spki"`
+		EphPub    string `json:"ephPub"`
 		Name      string `json:"name"`
 		MAC       string `json:"mac"`
 		PushToken string `json:"pushToken"`
@@ -252,11 +252,11 @@ func (f *Fake) handlePutPairing(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &body) {
 		return
 	}
-	if body.SPKI == "" || body.MAC == "" {
+	if body.SPKI == "" || body.EphPub == "" || body.MAC == "" {
 		writeErr(w, http.StatusBadRequest, "bad_request")
 		return
 	}
-	mb.pairing = &pairRecord{SPKI: body.SPKI, Name: body.Name, MAC: body.MAC}
+	mb.offer = &protocol.PairOffer{SPKI: body.SPKI, EphPub: body.EphPub, Name: body.Name, MAC: body.MAC}
 	f.notifyLocked(mb)
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -273,11 +273,59 @@ func (f *Fake) handleGetPairing(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusGone, "expired")
 		return
 	}
-	if mb.pairing == nil {
+	if mb.offer == nil {
 		writeErr(w, http.StatusNotFound, "not_found")
 		return
 	}
-	writeJSON(w, http.StatusOK, mb.pairing)
+	writeJSON(w, http.StatusOK, mb.offer)
+}
+
+func (f *Fake) handlePutReveal(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("m")
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	mb, ok := f.authLocked(w, r, id, "pc")
+	if !ok {
+		return
+	}
+	if f.nowLocked().Unix() >= mb.pairingExpiresAt {
+		writeErr(w, http.StatusGone, "expired")
+		return
+	}
+	if mb.offer == nil || mb.reveal != nil {
+		writeErr(w, http.StatusConflict, "no_offer_or_revealed")
+		return
+	}
+	var body protocol.PairReveal
+	if !readJSON(w, r, &body) {
+		return
+	}
+	if body.SigPub == "" || body.EphPub == "" || body.Nonce == "" || body.Name == "" {
+		writeErr(w, http.StatusBadRequest, "bad_request")
+		return
+	}
+	mb.reveal = &body
+	f.notifyLocked(mb)
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (f *Fake) handleGetReveal(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("m")
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	mb, ok := f.authLocked(w, r, id, "pair")
+	if !ok {
+		return
+	}
+	if f.nowLocked().Unix() >= mb.pairingExpiresAt {
+		writeErr(w, http.StatusGone, "expired")
+		return
+	}
+	if mb.reveal == nil {
+		writeErr(w, http.StatusNotFound, "not_found")
+		return
+	}
+	writeJSON(w, http.StatusOK, mb.reveal)
 }
 
 func (f *Fake) handleConfirmPairing(w http.ResponseWriter, r *http.Request) {
@@ -292,11 +340,25 @@ func (f *Fake) handleConfirmPairing(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusGone, "expired")
 		return
 	}
-	if mb.pairing == nil {
-		writeErr(w, http.StatusConflict, "no_pairing")
+	if mb.reveal == nil || mb.confirmed {
+		writeErr(w, http.StatusConflict, "not_revealed")
 		return
 	}
+	var body struct {
+		PhoneTokenHash string `json:"phoneTokenHash"`
+	}
+	if !readJSON(w, r, &body) {
+		return
+	}
+	if body.PhoneTokenHash == "" {
+		writeErr(w, http.StatusBadRequest, "bad_request")
+		return
+	}
+	mb.phoneTokenHash = body.PhoneTokenHash
 	mb.confirmed = true
+	mb.pairTokenHash = ""
+	mb.offer = nil
+	mb.reveal = nil
 	f.notifyLocked(mb)
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -508,7 +570,7 @@ func (f *Fake) handleDeleteRequest(w http.ResponseWriter, r *http.Request) {
 }
 
 // SeedPaired installs an already-confirmed pairing directly in memory.
-func (f *Fake) SeedPaired(mailboxID, pcToken, phoneToken, spki, name, mac string) {
+func (f *Fake) SeedPaired(mailboxID, pcToken, phoneToken, spki, name string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	exp := f.nowLocked().Add(5 * time.Minute).Unix()
@@ -516,44 +578,83 @@ func (f *Fake) SeedPaired(mailboxID, pcToken, phoneToken, spki, name, mac string
 		pcTokenHash:      protocol.TokenHash(pcToken),
 		phoneTokenHash:   protocol.TokenHash(phoneToken),
 		pairingExpiresAt: exp,
-		pairing:          &pairRecord{SPKI: spki, Name: name, MAC: mac},
 		confirmed:        true,
 		requests:         make(map[string]*requestRecord),
 		notify:           make(chan struct{}),
 	}
 }
 
-// PutPairingRaw sends the phone's pairing PUT with explicit fields.
-func (f *Fake) PutPairingRaw(phoneToken, mailboxID, spki, name, mac string) error {
-	body, _ := json.Marshal(map[string]string{
-		"spki": spki, "name": name, "mac": mac, "pushToken": "",
-	})
-	req, err := http.NewRequest(http.MethodPut, f.URL()+"/v1/mailboxes/"+mailboxID+"/pairing", bytes.NewReader(body))
-	if err != nil {
-		return err
+func (f *Fake) doRaw(method, path, token string, body any, out any) (int, error) {
+	var rd io.Reader
+	if body != nil {
+		raw, err := json.Marshal(body)
+		if err != nil {
+			return 0, err
+		}
+		rd = bytes.NewReader(raw)
 	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", "Bearer "+phoneToken)
+	req, err := http.NewRequest(method, f.URL()+path, rd)
+	if err != nil {
+		return 0, err
+	}
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	defer resp.Body.Close()
-	io.Copy(io.Discard, resp.Body)
-	if resp.StatusCode != http.StatusNoContent {
-		return fmt.Errorf("PUT pairing: HTTP %d", resp.StatusCode)
+	if out != nil && resp.StatusCode == http.StatusOK {
+		if err := json.NewDecoder(io.LimitReader(resp.Body, 64*1024)).Decode(out); err != nil {
+			return resp.StatusCode, err
+		}
+		return resp.StatusCode, nil
 	}
-	return nil
+	_, _ = io.Copy(io.Discard, resp.Body)
+	return resp.StatusCode, nil
 }
 
-// PairPhone sends the simulated phone's pairing submission.
-func (f *Fake) PairPhone(phone protocol.SimulatedPhone, mailboxID, name string) error {
-	spki, err := x509.MarshalPKIXPublicKey(&phone.Key.PublicKey)
-	if err != nil {
-		return err
+// PutOfferRaw sends the phone's pairing offer with the pair token.
+func (f *Fake) PutOfferRaw(pairToken, mailboxID string, offer protocol.PairOffer) (int, error) {
+	body := map[string]string{
+		"spki": offer.SPKI, "ephPub": offer.EphPub, "name": offer.Name, "mac": offer.MAC, "pushToken": "",
 	}
-	mac := protocol.PairMAC(phone.Keys.Mac, mailboxID, spki, name)
-	return f.PutPairingRaw(phone.Keys.PhoneToken, mailboxID, protocol.B64(spki), name, protocol.B64(mac))
+	return f.doRaw(http.MethodPut, "/v1/mailboxes/"+mailboxID+"/pairing", pairToken, body, nil)
+}
+
+// PutRevealRaw sends the PC's reveal with the PC token.
+func (f *Fake) PutRevealRaw(pcToken, mailboxID string, reveal protocol.PairReveal) (int, error) {
+	return f.doRaw(http.MethodPut, "/v1/mailboxes/"+mailboxID+"/pairing/reveal", pcToken, reveal, nil)
+}
+
+// GetReveal fetches the reveal as the phone using the pair token.
+func (f *Fake) GetReveal(pairToken, mailboxID string) (protocol.PairReveal, int, error) {
+	var out protocol.PairReveal
+	status, err := f.doRaw(http.MethodGet, "/v1/mailboxes/"+mailboxID+"/pairing/reveal", pairToken, nil, &out)
+	return out, status, err
+}
+
+// WaitForReveal polls until the PC publishes the reveal.
+func (f *Fake) WaitForReveal(pairToken, mailboxID string, timeout time.Duration) (protocol.PairReveal, error) {
+	deadline := time.Now().Add(timeout)
+	for {
+		reveal, status, err := f.GetReveal(pairToken, mailboxID)
+		if err != nil {
+			return protocol.PairReveal{}, err
+		}
+		if status == http.StatusOK {
+			return reveal, nil
+		}
+		if status != http.StatusNotFound {
+			return protocol.PairReveal{}, fmt.Errorf("GET reveal: HTTP %d", status)
+		}
+		if time.Now().After(deadline) {
+			return protocol.PairReveal{}, errors.New("timeout esperando la revelación")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
 }
 
 // PhoneRequests fetches pending requests as the phone.

@@ -763,6 +763,7 @@ func TestDangerousEnvNamesRejected(t *testing.T) {
 		"ENV", "IFS", "NODE_OPTIONS", "PYTHONPATH", "PYTHONHOME", "GIT_SSH_COMMAND",
 		"NPM_CONFIG_NODE_OPTIONS", "BASH_FUNC_x%%", "1MAL", "MAL-NOMBRE", "A=B", "",
 		"path", "python_token", "NODE_DEBUG", "YARN_CACHE_FOLDER",
+		"GIT_CONFIG_COUNT", "GIT_PROXY_COMMAND",
 	}
 	for _, flag := range []string{"--env", "--texto"} {
 		for _, name := range names {
@@ -915,7 +916,7 @@ func TestEstadoYDesemparejar(t *testing.T) {
 				t.Fatalf("estado sin %q: %q", want, res.out)
 			}
 		}
-		assertNoSecret(t, "estado", res.out, []byte(protocol.B64(fx.pairSec)))
+		assertNoSecret(t, "estado", res.out, []byte(protocol.B64(fx.root)))
 		assertNoSecret(t, "estado", res.out, []byte(fx.pcToken))
 		res = runCLI(t, []string{"desemparejar"}, &mockTerminal{}, defaultTestDeps())
 		if res.code != ExitOK {

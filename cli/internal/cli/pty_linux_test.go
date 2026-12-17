@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -77,9 +78,9 @@ func startHelperPTY(t *testing.T, fx *testFixture, args []string) (*exec.Cmd, *o
 	}
 	cmd := exec.Command(exe, "-test.run=^TestCLIHelper$")
 	kr := helperKeyring{
-		PairSecret: protocol.B64(fx.pairSec),
-		Seed:       protocol.B64(fx.seed),
-		PCToken:    fx.pcToken,
+		Root:    protocol.B64(fx.root),
+		Seed:    protocol.B64(fx.seed),
+		PCToken: fx.pcToken,
 	}
 	cmd.Env = helperEnv(fx.home, kr, args)
 	cmd.Stdin = slave
@@ -313,6 +314,104 @@ func TestHiddenTokenCtrlCRestoresEcho(t *testing.T) {
 	}
 	if ids := fake.MailboxIDs(); len(ids) != 0 {
 		t.Fatalf("creó un buzón tras Ctrl+C en el token: %v", ids)
+	}
+}
+
+func TestPairingQRClearedOnTerminal(t *testing.T) {
+	for _, mode := range []string{"exito", "fallo", "interrupcion"} {
+		t.Run(mode, func(t *testing.T) {
+			fake, deps, term, qrCh := pairingSetup(t)
+			t.Setenv("VB_ENROLL_TOKEN", testEnrollToken)
+			master, slave := openPTY(t)
+			defer master.Close()
+			defer slave.Close()
+
+			var mu sync.Mutex
+			var out bytes.Buffer
+			readDone := make(chan struct{})
+			go func() {
+				defer close(readDone)
+				buf := make([]byte, 4096)
+				for {
+					n, err := master.Read(buf)
+					if n > 0 {
+						mu.Lock()
+						out.Write(buf[:n])
+						mu.Unlock()
+					}
+					if err != nil {
+						return
+					}
+				}
+			}()
+			codeCh := make(chan string, 1)
+			if mode == "exito" {
+				codeLineTerminal(term, codeCh)
+			}
+			if mode == "fallo" {
+				fake.SetHook(func(w http.ResponseWriter, r *http.Request) bool {
+					if r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/pairing") {
+						w.WriteHeader(http.StatusOK)
+						_, _ = w.Write([]byte("no-es-json"))
+						return true
+					}
+					return false
+				})
+			}
+			streams := Streams{In: strings.NewReader(""), Out: slave, Err: &syncBuffer{}, Terminal: term}
+			resultCh := make(chan cliResult, 1)
+			go func() {
+				code := Run([]string{"emparejar", "--url", fake.URL()}, streams, deps)
+				resultCh <- cliResult{code: code}
+			}()
+			uri := awaitQR(t, qrCh)
+			switch mode {
+			case "exito":
+				p := parsePairingURI(t, uri)
+				sp, pairToken, _ := newPhonePairing(t, p, "POCO falso")
+				phoneOffer(t, fake, sp, pairToken, p.M)
+				paired := phoneFinish(t, fake, sp, pairToken, p.M)
+				codeCh <- paired.SAS
+			case "interrupcion":
+				if err := syscall.Kill(os.Getpid(), syscall.SIGINT); err != nil {
+					t.Fatal(err)
+				}
+			}
+			res := awaitResult(t, resultCh, 5*time.Second)
+			wantCode := ExitOK
+			if mode == "fallo" {
+				wantCode = ExitVerification
+			} else if mode == "interrupcion" {
+				wantCode = 128 + int(syscall.SIGINT)
+			}
+			if res.code != wantCode {
+				t.Fatalf("código %d, quiero %d", res.code, wantCode)
+			}
+			deadline := time.Now().Add(2 * time.Second)
+			for {
+				mu.Lock()
+				s := out.String()
+				mu.Unlock()
+				if strings.Contains(s, "\x1b[?1049l") {
+					break
+				}
+				if time.Now().After(deadline) {
+					t.Fatalf("no salió de la pantalla alternativa: %q", s)
+				}
+				time.Sleep(5 * time.Millisecond)
+			}
+			_ = master.Close()
+			_ = slave.Close()
+			<-readDone
+			mu.Lock()
+			s := out.String()
+			mu.Unlock()
+			enter := strings.Index(s, "\x1b[?1049h")
+			leave := strings.Index(s, "\x1b[?1049l")
+			if enter < 0 || leave < 0 || leave < enter {
+				t.Fatalf("secuencias de limpieza del QR incorrectas: %q", s)
+			}
+		})
 	}
 }
 

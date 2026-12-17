@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -402,6 +403,12 @@ Pide de 1 a 8 campos y, solo si se aprueba, ejecuta el comando.
 Sin --stdin, el comando recibe /dev/null como entrada estándar.
 @credencial sugiere usar una credencial guardada en el celular; no se admiten
 valores literales. La vigencia de --vence debe estar entre 30s y 15m.
+El motivo, los argumentos, la carpeta y las etiquetas deben ser UTF-8 válido.
+Se verifica el SHA-256 del ejecutable al pedir y otra vez antes de ejecutar; si
+cambia o no se puede leer, no se ejecuta (código 123). La carpeta se resuelve a
+su ruta real sin confiar en $PWD. El entorno heredado se limpia de variables
+peligrosas y de entradas vacías o relativas de PATH, avisando por stderr solo
+con los nombres.
 `)
 }
 
@@ -410,7 +417,8 @@ func (a *app) printAprobarHelp(w io.Writer) {
 
 Pide una aprobación sin campos. Si se indica un comando, lo ejecuta al aprobar;
 sin comando, sale con 0 si se aprueba y 120 si se rechaza. El comando recibe
-/dev/null como entrada estándar. La vigencia de --vence debe estar entre 30s y 15m.
+/dev/null como entrada estándar. Se verifica el SHA-256 del ejecutable al pedir
+y antes de ejecutar. La vigencia de --vence debe estar entre 30s y 15m.
 `)
 }
 
@@ -488,8 +496,60 @@ func (a *app) warnStdinDiscarded() {
 	}
 }
 
+func realCwd() (string, error) {
+	wd, err := os.Getwd()
+	if err != nil {
+		return "", err
+	}
+	real, err := filepath.EvalSymlinks(wd)
+	if err != nil {
+		return "", err
+	}
+	abs, err := filepath.Abs(real)
+	if err != nil {
+		return "", err
+	}
+	return abs, nil
+}
+
+func hashExecutable(path string) ([32]byte, error) {
+	var out [32]byte
+	f, err := os.Open(path)
+	if err != nil {
+		return out, err
+	}
+	defer f.Close()
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return out, err
+	}
+	copy(out[:], h.Sum(nil))
+	return out, nil
+}
+
 func (a *app) executeRequest(opts requestOptions) int {
+	if !utf8.ValidString(opts.reason) {
+		return a.fail(ExitUsage, "El motivo no es UTF-8 válido.")
+	}
+	for _, arg := range opts.cmd {
+		if !utf8.ValidString(arg) {
+			return a.fail(ExitUsage, "Un argumento del comando no es UTF-8 válido.")
+		}
+	}
+	for _, in := range opts.inputs {
+		if !utf8.ValidString(in.Label) {
+			return a.fail(ExitUsage, "Una etiqueta no es UTF-8 válida.")
+		}
+	}
+	cwd, err := realCwd()
+	if err != nil {
+		return a.fail(ExitUsage, "No se pudo obtener el directorio actual.")
+	}
+	if !utf8.ValidString(cwd) {
+		return a.fail(ExitUsage, "La carpeta actual no es UTF-8 válida.")
+	}
 	resolved := ""
+	var exeHash [32]byte
 	if opts.hasCmd {
 		p, err := exec.LookPath(opts.cmd[0])
 		if err != nil {
@@ -499,10 +559,13 @@ func (a *app) executeRequest(opts requestOptions) int {
 		if err != nil {
 			return a.fail(ExitUsage, "No se pudo resolver la ruta del comando.")
 		}
-	}
-	cwd, err := os.Getwd()
-	if err != nil {
-		return a.fail(ExitUsage, "No se pudo obtener el directorio actual.")
+		if !utf8.ValidString(resolved) {
+			return a.fail(ExitUsage, "La ruta del comando no es UTF-8 válida.")
+		}
+		exeHash, err = hashExecutable(resolved)
+		if err != nil {
+			return a.fail(ExitVerification, "No se puede leer el ejecutable para calcular su huella; no se pidió nada.")
+		}
 	}
 	host, _ := os.Hostname()
 	requester := proc.DetectRequester(a.deps.ProcRoot, os.Getpid())
@@ -539,7 +602,7 @@ func (a *app) executeRequest(opts requestOptions) int {
 		}
 		return a.fail(ExitUnpaired, "No hay ningún emparejamiento válido.")
 	}
-	defer clear(ident.PairSec)
+	defer clear(ident.Root)
 	defer clear([]byte(ident.PCSig))
 
 	client, err := workerClient(cfg.URL, a.deps)
@@ -572,6 +635,17 @@ func (a *app) executeRequest(opts requestOptions) int {
 	if sig := watcher.Pending(); sig != nil {
 		return sigwatch.ExitCodeForSignal(sig)
 	}
+	cleaned := false
+	cleanup := func() {
+		if cleaned {
+			return
+		}
+		cleaned = true
+		dctx, dcancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer dcancel()
+		_ = client.DeleteRequest(dctx, ident.PCToken, cfg.Mailbox, pending.ID)
+	}
+	defer cleanup()
 	if _, err := client.CreateRequest(ctx, ident.PCToken, cfg.Mailbox, env); err != nil {
 		if sig := watcher.Pending(); sig != nil {
 			return sigwatch.ExitCodeForSignal(sig)
@@ -588,17 +662,6 @@ func (a *app) executeRequest(opts requestOptions) int {
 		}
 		return a.fail(ExitNetwork, "No se pudo crear la solicitud en el Worker.")
 	}
-	cleaned := false
-	cleanup := func() {
-		if cleaned {
-			return
-		}
-		cleaned = true
-		dctx, dcancel := context.WithTimeout(context.Background(), 3*time.Second)
-		defer dcancel()
-		_ = client.DeleteRequest(dctx, ident.PCToken, cfg.Mailbox, pending.ID)
-	}
-	defer cleanup()
 
 	var waitBackoff time.Duration
 	for {
@@ -713,6 +776,9 @@ func (a *app) executeRequest(opts requestOptions) int {
 			if !opts.hasCmd {
 				return ExitOK
 			}
+			if cur, err := hashExecutable(resolved); err != nil || cur != exeHash {
+				return a.fail(ExitVerification, "El ejecutable cambió o ya no se puede leer desde que se pidió; no se ejecutó el comando.")
+			}
 			a.warnStdinDiscarded()
 			spec := runner.Spec{Path: resolved, Args: opts.cmd[1:], Dir: cwd}
 			code, err := runner.Run(spec, nil, a.streams.Out, a.streams.Err, watcher)
@@ -768,6 +834,9 @@ func (a *app) executeRequest(opts requestOptions) int {
 				spec.UnsetEnv = []string{"STDIN"}
 			} else {
 				a.warnStdinDiscarded()
+			}
+			if cur, err := hashExecutable(resolved); err != nil || cur != exeHash {
+				return a.fail(ExitVerification, "El ejecutable cambió o ya no se puede leer desde que se pidió; no se ejecutó el comando.")
 			}
 			code, err := runner.Run(spec, secrets, a.streams.Out, a.streams.Err, watcher)
 			if err != nil {

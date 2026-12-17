@@ -19,9 +19,9 @@ import (
 )
 
 type helperKeyring struct {
-	PairSecret string `json:"pairSecret"`
-	Seed       string `json:"seed"`
-	PCToken    string `json:"pcToken"`
+	Root    string `json:"root"`
+	Seed    string `json:"seed"`
+	PCToken string `json:"pcToken"`
 }
 
 // TestCLIHelper is re-executed as a subprocess by signal tests. It uses a
@@ -37,13 +37,13 @@ func TestCLIHelper(t *testing.T) {
 			fmt.Fprintln(os.Stderr, "helper keyring json")
 			os.Exit(99)
 		}
-		pairSec, err1 := protocol.UnB64(kr.PairSecret)
+		root, err1 := protocol.UnB64(kr.Root)
 		seed, err2 := protocol.UnB64(kr.Seed)
 		if err1 != nil || err2 != nil {
 			fmt.Fprintln(os.Stderr, "helper keyring decode")
 			os.Exit(99)
 		}
-		if err := config.SaveSecrets(pairSec, seed, kr.PCToken); err != nil {
+		if err := config.SaveSecrets(root, seed, kr.PCToken); err != nil {
 			fmt.Fprintln(os.Stderr, "helper keyring save")
 			os.Exit(99)
 		}
@@ -90,9 +90,9 @@ func startHelper(t *testing.T, fx *testFixture, args []string) (*exec.Cmd, *sync
 	// Nueva sesión sin terminal de control: /dev/tty no está disponible.
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	kr := helperKeyring{
-		PairSecret: protocol.B64(fx.pairSec),
-		Seed:       protocol.B64(fx.seed),
-		PCToken:    fx.pcToken,
+		Root:    protocol.B64(fx.root),
+		Seed:    protocol.B64(fx.seed),
+		PCToken: fx.pcToken,
 	}
 	cmd.Env = helperEnv(fx.home, kr, args)
 	out, errb := &syncBuffer{}, &syncBuffer{}

@@ -195,7 +195,7 @@ func TestMissingKeyEntry(t *testing.T) {
 	if err := SaveSecrets(pair, seed, token); err != nil {
 		t.Fatal(err)
 	}
-	if err := keyring.Delete(service, userPair); err != nil {
+	if err := keyring.Delete(service, userRoot); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := LoadIdentity(cfg); !errors.Is(err, ErrNotPaired) {

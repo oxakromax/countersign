@@ -47,6 +47,56 @@ func TestWriteErrorWithNonZeroExitReturnsProcessCode(t *testing.T) {
 	}
 }
 
+func TestInheritedEnvSanitized(t *testing.T) {
+	sh, err := exec.LookPath("sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("LD_PRELOAD", "valor-ld-secreto")
+	t.Setenv("BASH_FUNC_x%%", "() { echo malo; }")
+	t.Setenv("GIT_CONFIG_GLOBAL", "/tmp/gitconfig-malo")
+	t.Setenv("GIT_CONFIG_COUNT", "1")
+	t.Setenv("GIT_PROXY_COMMAND", "/tmp/proxy-malo")
+	t.Setenv("NODE_ENV", "produccion")
+	t.Setenv("PNPM_HOME", "/tmp/pnpm-home")
+	t.Setenv("NODE_AUTH_TOKEN", "token-node-falso")
+	t.Setenv("PATH", "/usr/bin::relativo:bin:/bin")
+	var out, errb bytes.Buffer
+	code, runErr := Run(Spec{Path: sh, Args: []string{"-c", "env"}, Dir: t.TempDir()}, nil, &out, &errb, nil)
+	if runErr != nil || code != 0 {
+		t.Fatalf("código %d err %v", code, runErr)
+	}
+	envOut := out.String()
+	for _, want := range []string{
+		"NODE_ENV=produccion",
+		"PNPM_HOME=/tmp/pnpm-home",
+		"NODE_AUTH_TOKEN=token-node-falso",
+		"PATH=/usr/bin:/bin",
+	} {
+		if !strings.Contains(envOut, want) {
+			t.Errorf("falta %q en el entorno del hijo", want)
+		}
+	}
+	for _, forbidden := range []string{
+		"LD_PRELOAD=", "BASH_FUNC_x%%=", "GIT_CONFIG_GLOBAL=", "GIT_CONFIG_COUNT=", "GIT_PROXY_COMMAND=",
+	} {
+		if strings.Contains(envOut, forbidden) {
+			t.Errorf("el hijo heredó %q", forbidden)
+		}
+	}
+	warn := errb.String()
+	for _, name := range []string{"LD_PRELOAD", "BASH_FUNC_x%%", "GIT_CONFIG_GLOBAL", "GIT_CONFIG_COUNT", "GIT_PROXY_COMMAND", "PATH"} {
+		if !strings.Contains(warn, name) {
+			t.Errorf("el aviso no nombra %q: %q", name, warn)
+		}
+	}
+	for _, value := range []string{"valor-ld-secreto", "/tmp/gitconfig-malo", "/tmp/proxy-malo", "relativo", "echo malo"} {
+		if strings.Contains(warn, value) {
+			t.Errorf("el aviso incluyó un valor (%q): %q", value, warn)
+		}
+	}
+}
+
 func TestStartFailureStillReturnsError(t *testing.T) {
 	spec := Spec{Path: "/ruta/que/no/existe", Dir: t.TempDir()}
 	var out bytes.Buffer
