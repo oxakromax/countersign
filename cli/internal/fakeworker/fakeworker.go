@@ -1,0 +1,708 @@
+// Package fakeworker is an in-memory httptest Worker implementing the v1 API
+// for CLI tests. It is test-only support code, never used by the binary.
+package fakeworker
+
+import (
+	"bytes"
+	"crypto/hmac"
+	"crypto/x509"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"sort"
+	"strconv"
+	"sync"
+	"time"
+
+	"github.com/oxakromax/vistobueno/cli/internal/protocol"
+)
+
+type pairRecord struct {
+	SPKI string `json:"spki"`
+	Name string `json:"name"`
+	MAC  string `json:"mac"`
+}
+
+type requestRecord struct {
+	env       protocol.Envelope
+	response  *protocol.Response
+	responded bool
+}
+
+type mailbox struct {
+	pcTokenHash      string
+	phoneTokenHash   string
+	pairingExpiresAt int64
+	pairing          *pairRecord
+	confirmed        bool
+	requests         map[string]*requestRecord
+	order            []string
+	notify           chan struct{}
+}
+
+// Fake is an in-memory Worker exposed over httptest.
+type Fake struct {
+	mu        sync.Mutex
+	server    *httptest.Server
+	mux       *http.ServeMux
+	enrollH   string
+	mailboxes map[string]*mailbox
+	offset    time.Duration
+	hook      func(http.ResponseWriter, *http.Request) bool
+	counts    map[string]int
+}
+
+// New starts a fake Worker that accepts enrollToken for mailbox creation.
+func New(enrollToken string) *Fake {
+	f := &Fake{
+		enrollH:   protocol.TokenHash(enrollToken),
+		mailboxes: make(map[string]*mailbox),
+		counts:    make(map[string]int),
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /v1/mailboxes", f.handleCreateMailbox)
+	mux.HandleFunc("PUT /v1/mailboxes/{m}/pairing", f.handlePutPairing)
+	mux.HandleFunc("GET /v1/mailboxes/{m}/pairing", f.handleGetPairing)
+	mux.HandleFunc("POST /v1/mailboxes/{m}/pairing/confirm", f.handleConfirmPairing)
+	mux.HandleFunc("PUT /v1/mailboxes/{m}/push", f.handlePutPush)
+	mux.HandleFunc("DELETE /v1/mailboxes/{m}", f.handleDeleteMailbox)
+	mux.HandleFunc("POST /v1/mailboxes/{m}/requests", f.handleCreateRequest)
+	mux.HandleFunc("GET /v1/mailboxes/{m}/requests", f.handleListRequests)
+	mux.HandleFunc("PUT /v1/mailboxes/{m}/requests/{id}/response", f.handlePutResponse)
+	mux.HandleFunc("GET /v1/mailboxes/{m}/requests/{id}/response", f.handleGetResponse)
+	mux.HandleFunc("DELETE /v1/mailboxes/{m}/requests/{id}", f.handleDeleteRequest)
+	f.mux = mux
+	f.server = httptest.NewServer(http.HandlerFunc(f.serveHTTP))
+	return f
+}
+
+// Close shuts down the httptest server.
+func (f *Fake) Close() { f.server.Close() }
+
+// URL returns the base URL of the fake Worker.
+func (f *Fake) URL() string { return f.server.URL }
+
+// SetHook installs a hook that can intercept requests before the normal
+// handler. Returning true means the hook fully handled the request.
+func (f *Fake) SetHook(h func(http.ResponseWriter, *http.Request) bool) {
+	f.mu.Lock()
+	f.hook = h
+	f.mu.Unlock()
+}
+
+// Advance moves the fake Worker's clock forward.
+func (f *Fake) Advance(d time.Duration) {
+	f.mu.Lock()
+	f.offset += d
+	f.mu.Unlock()
+}
+
+// SetOffset sets the fake Worker's clock offset from real time.
+func (f *Fake) SetOffset(d time.Duration) {
+	f.mu.Lock()
+	f.offset = d
+	f.mu.Unlock()
+}
+
+func (f *Fake) nowLocked() time.Time { return time.Now().Add(f.offset) }
+
+func (f *Fake) serveHTTP(w http.ResponseWriter, r *http.Request) {
+	f.mu.Lock()
+	hook := f.hook
+	key := r.Method + " " + r.URL.Path
+	f.counts[key]++
+	f.mu.Unlock()
+	if hook != nil && hook(w, r) {
+		return
+	}
+	f.mux.ServeHTTP(w, r)
+}
+
+// Count returns how many requests matched method+" "+path reached the fake
+// Worker (including hooked requests).
+func (f *Fake) Count(method, path string) int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.counts[method+" "+path]
+}
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+func writeErr(w http.ResponseWriter, status int, code string) {
+	writeJSON(w, status, map[string]string{"error": code})
+}
+
+func readJSON(w http.ResponseWriter, r *http.Request, dst any) bool {
+	r.Body = http.MaxBytesReader(w, r.Body, 64*1024)
+	if err := json.NewDecoder(r.Body).Decode(dst); err != nil {
+		writeErr(w, http.StatusBadRequest, "bad_request")
+		return false
+	}
+	return true
+}
+
+func tokenFrom(r *http.Request) string {
+	h := r.Header.Get("Authorization")
+	const prefix = "Bearer "
+	if len(h) <= len(prefix) || h[:len(prefix)] != prefix {
+		return ""
+	}
+	return h[len(prefix):]
+}
+
+func tokenMatches(token, hash string) bool {
+	if token == "" || hash == "" {
+		return false
+	}
+	return hmac.Equal([]byte(protocol.TokenHash(token)), []byte(hash))
+}
+
+func (f *Fake) notifyLocked(mb *mailbox) {
+	close(mb.notify)
+	mb.notify = make(chan struct{})
+}
+
+func (f *Fake) authLocked(w http.ResponseWriter, r *http.Request, id, kind string) (*mailbox, bool) {
+	mb := f.mailboxes[id]
+	if mb == nil {
+		writeErr(w, http.StatusUnauthorized, "unauthorized")
+		return nil, false
+	}
+	tok := tokenFrom(r)
+	ok := false
+	switch kind {
+	case "pc":
+		ok = tokenMatches(tok, mb.pcTokenHash)
+	case "phone":
+		ok = tokenMatches(tok, mb.phoneTokenHash)
+	case "any":
+		ok = tokenMatches(tok, mb.pcTokenHash) || tokenMatches(tok, mb.phoneTokenHash)
+	}
+	if !ok {
+		writeErr(w, http.StatusUnauthorized, "unauthorized")
+		return nil, false
+	}
+	return mb, true
+}
+
+func (f *Fake) handleCreateMailbox(w http.ResponseWriter, r *http.Request) {
+	tok := tokenFrom(r)
+	if !tokenMatches(tok, f.enrollH) {
+		writeErr(w, http.StatusUnauthorized, "unauthorized")
+		return
+	}
+	var body struct {
+		Mailbox        string `json:"mailbox"`
+		PCTokenHash    string `json:"pcTokenHash"`
+		PhoneTokenHash string `json:"phoneTokenHash"`
+	}
+	if !readJSON(w, r, &body) {
+		return
+	}
+	if body.Mailbox == "" || body.PCTokenHash == "" || body.PhoneTokenHash == "" {
+		writeErr(w, http.StatusBadRequest, "bad_request")
+		return
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if _, exists := f.mailboxes[body.Mailbox]; exists {
+		writeErr(w, http.StatusConflict, "exists")
+		return
+	}
+	exp := f.nowLocked().Add(5 * time.Minute).Unix()
+	f.mailboxes[body.Mailbox] = &mailbox{
+		pcTokenHash:      body.PCTokenHash,
+		phoneTokenHash:   body.PhoneTokenHash,
+		pairingExpiresAt: exp,
+		requests:         make(map[string]*requestRecord),
+		notify:           make(chan struct{}),
+	}
+	writeJSON(w, http.StatusCreated, map[string]int64{"pairingExpiresAt": exp})
+}
+
+func (f *Fake) handlePutPairing(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("m")
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	mb, ok := f.authLocked(w, r, id, "phone")
+	if !ok {
+		return
+	}
+	if f.nowLocked().Unix() >= mb.pairingExpiresAt {
+		writeErr(w, http.StatusGone, "expired")
+		return
+	}
+	if mb.pairing != nil {
+		writeErr(w, http.StatusConflict, "exists")
+		return
+	}
+	var body struct {
+		SPKI      string `json:"spki"`
+		Name      string `json:"name"`
+		MAC       string `json:"mac"`
+		PushToken string `json:"pushToken"`
+	}
+	if !readJSON(w, r, &body) {
+		return
+	}
+	if body.SPKI == "" || body.MAC == "" {
+		writeErr(w, http.StatusBadRequest, "bad_request")
+		return
+	}
+	mb.pairing = &pairRecord{SPKI: body.SPKI, Name: body.Name, MAC: body.MAC}
+	f.notifyLocked(mb)
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (f *Fake) handleGetPairing(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("m")
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	mb, ok := f.authLocked(w, r, id, "pc")
+	if !ok {
+		return
+	}
+	if f.nowLocked().Unix() >= mb.pairingExpiresAt {
+		writeErr(w, http.StatusGone, "expired")
+		return
+	}
+	if mb.pairing == nil {
+		writeErr(w, http.StatusNotFound, "not_found")
+		return
+	}
+	writeJSON(w, http.StatusOK, mb.pairing)
+}
+
+func (f *Fake) handleConfirmPairing(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("m")
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	mb, ok := f.authLocked(w, r, id, "pc")
+	if !ok {
+		return
+	}
+	if f.nowLocked().Unix() >= mb.pairingExpiresAt {
+		writeErr(w, http.StatusGone, "expired")
+		return
+	}
+	if mb.pairing == nil {
+		writeErr(w, http.StatusConflict, "no_pairing")
+		return
+	}
+	mb.confirmed = true
+	f.notifyLocked(mb)
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (f *Fake) handlePutPush(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("m")
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if _, ok := f.authLocked(w, r, id, "phone"); !ok {
+		return
+	}
+	var body struct {
+		PushToken string `json:"pushToken"`
+	}
+	if !readJSON(w, r, &body) {
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (f *Fake) handleDeleteMailbox(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("m")
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	mb, ok := f.authLocked(w, r, id, "any")
+	if !ok {
+		return
+	}
+	close(mb.notify)
+	delete(f.mailboxes, id)
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (f *Fake) handleCreateRequest(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("m")
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	mb, ok := f.authLocked(w, r, id, "pc")
+	if !ok {
+		return
+	}
+	if !mb.confirmed {
+		writeErr(w, http.StatusConflict, "not_confirmed")
+		return
+	}
+	var env protocol.Envelope
+	if !readJSON(w, r, &env) {
+		return
+	}
+	if env.ID == "" || env.Nonce == "" || env.Box == "" || env.ExpiresAt <= 0 {
+		writeErr(w, http.StatusBadRequest, "bad_request")
+		return
+	}
+	if _, exists := mb.requests[env.ID]; exists {
+		writeErr(w, http.StatusConflict, "exists")
+		return
+	}
+	pending := 0
+	now := f.nowLocked().Unix()
+	for _, rec := range mb.requests {
+		if !rec.responded && rec.env.ExpiresAt > now {
+			pending++
+		}
+	}
+	if pending >= 10 {
+		writeErr(w, http.StatusConflict, "too_many")
+		return
+	}
+	mb.requests[env.ID] = &requestRecord{env: env}
+	mb.order = append(mb.order, env.ID)
+	f.notifyLocked(mb)
+	writeJSON(w, http.StatusCreated, map[string]bool{"pushed": false})
+}
+
+func (f *Fake) handleListRequests(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("m")
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	mb, ok := f.authLocked(w, r, id, "phone")
+	if !ok {
+		return
+	}
+	now := f.nowLocked().Unix()
+	out := make([]protocol.Envelope, 0)
+	for _, rid := range mb.order {
+		rec := mb.requests[rid]
+		if rec == nil || rec.responded || rec.env.ExpiresAt <= now {
+			continue
+		}
+		out = append(out, rec.env)
+	}
+	writeJSON(w, http.StatusOK, map[string][]protocol.Envelope{"requests": out})
+}
+
+func (f *Fake) handlePutResponse(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("m")
+	rid := r.PathValue("id")
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	mb, ok := f.authLocked(w, r, id, "phone")
+	if !ok {
+		return
+	}
+	rec := mb.requests[rid]
+	if rec == nil {
+		writeErr(w, http.StatusNotFound, "not_found")
+		return
+	}
+	if f.nowLocked().Unix() >= rec.env.ExpiresAt {
+		writeErr(w, http.StatusGone, "expired")
+		return
+	}
+	if rec.responded {
+		writeErr(w, http.StatusConflict, "already_responded")
+		return
+	}
+	var res protocol.Response
+	if !readJSON(w, r, &res) {
+		return
+	}
+	rec.response = &res
+	rec.responded = true
+	f.notifyLocked(mb)
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (f *Fake) handleGetResponse(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("m")
+	rid := r.PathValue("id")
+	wait := 0
+	if raw := r.URL.Query().Get("wait"); raw != "" {
+		if n, err := strconv.Atoi(raw); err == nil {
+			wait = n
+		}
+	}
+	if wait < 0 {
+		wait = 0
+	}
+	if wait > 25 {
+		wait = 25
+	}
+	deadline := time.Now().Add(time.Duration(wait) * time.Second)
+	tok := tokenFrom(r)
+	for {
+		f.mu.Lock()
+		mb := f.mailboxes[id]
+		if mb == nil {
+			f.mu.Unlock()
+			writeErr(w, http.StatusUnauthorized, "unauthorized")
+			return
+		}
+		if !tokenMatches(tok, mb.pcTokenHash) {
+			f.mu.Unlock()
+			writeErr(w, http.StatusUnauthorized, "unauthorized")
+			return
+		}
+		rec := mb.requests[rid]
+		if rec == nil {
+			f.mu.Unlock()
+			writeErr(w, http.StatusNotFound, "not_found")
+			return
+		}
+		if rec.responded {
+			res := *rec.response
+			f.mu.Unlock()
+			writeJSON(w, http.StatusOK, res)
+			return
+		}
+		if f.nowLocked().Unix() >= rec.env.ExpiresAt {
+			f.mu.Unlock()
+			writeErr(w, http.StatusGone, "expired")
+			return
+		}
+		ch := mb.notify
+		remaining := time.Until(deadline)
+		f.mu.Unlock()
+		if remaining <= 0 {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		timer := time.NewTimer(remaining)
+		select {
+		case <-ch:
+			timer.Stop()
+		case <-r.Context().Done():
+			timer.Stop()
+			return
+		case <-timer.C:
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+	}
+}
+
+func (f *Fake) handleDeleteRequest(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("m")
+	rid := r.PathValue("id")
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	mb, ok := f.authLocked(w, r, id, "pc")
+	if !ok {
+		return
+	}
+	if _, exists := mb.requests[rid]; exists {
+		delete(mb.requests, rid)
+		f.notifyLocked(mb)
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// SeedPaired installs an already-confirmed pairing directly in memory.
+func (f *Fake) SeedPaired(mailboxID, pcToken, phoneToken, spki, name, mac string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	exp := f.nowLocked().Add(5 * time.Minute).Unix()
+	f.mailboxes[mailboxID] = &mailbox{
+		pcTokenHash:      protocol.TokenHash(pcToken),
+		phoneTokenHash:   protocol.TokenHash(phoneToken),
+		pairingExpiresAt: exp,
+		pairing:          &pairRecord{SPKI: spki, Name: name, MAC: mac},
+		confirmed:        true,
+		requests:         make(map[string]*requestRecord),
+		notify:           make(chan struct{}),
+	}
+}
+
+// PutPairingRaw sends the phone's pairing PUT with explicit fields.
+func (f *Fake) PutPairingRaw(phoneToken, mailboxID, spki, name, mac string) error {
+	body, _ := json.Marshal(map[string]string{
+		"spki": spki, "name": name, "mac": mac, "pushToken": "",
+	})
+	req, err := http.NewRequest(http.MethodPut, f.URL()+"/v1/mailboxes/"+mailboxID+"/pairing", bytes.NewReader(body))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+phoneToken)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	io.Copy(io.Discard, resp.Body)
+	if resp.StatusCode != http.StatusNoContent {
+		return fmt.Errorf("PUT pairing: HTTP %d", resp.StatusCode)
+	}
+	return nil
+}
+
+// PairPhone sends the simulated phone's pairing submission.
+func (f *Fake) PairPhone(phone protocol.SimulatedPhone, mailboxID, name string) error {
+	spki, err := x509.MarshalPKIXPublicKey(&phone.Key.PublicKey)
+	if err != nil {
+		return err
+	}
+	mac := protocol.PairMAC(phone.Keys.Mac, mailboxID, spki, name)
+	return f.PutPairingRaw(phone.Keys.PhoneToken, mailboxID, protocol.B64(spki), name, protocol.B64(mac))
+}
+
+// PhoneRequests fetches pending requests as the phone.
+func (f *Fake) PhoneRequests(phone protocol.SimulatedPhone, mailboxID string) ([]protocol.Envelope, error) {
+	req, err := http.NewRequest(http.MethodGet, f.URL()+"/v1/mailboxes/"+mailboxID+"/requests", nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Authorization", "Bearer "+phone.Keys.PhoneToken)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("GET requests: HTTP %d", resp.StatusCode)
+	}
+	var out struct {
+		Requests []protocol.Envelope `json:"requests"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 64*1024)).Decode(&out); err != nil {
+		return nil, err
+	}
+	if out.Requests == nil {
+		out.Requests = []protocol.Envelope{}
+	}
+	return out.Requests, nil
+}
+
+// PhonePutResponse uploads a response as the phone.
+func (f *Fake) PhonePutResponse(phone protocol.SimulatedPhone, mailboxID, id string, res protocol.Response) error {
+	body, err := json.Marshal(res)
+	if err != nil {
+		return err
+	}
+	req, err := http.NewRequest(http.MethodPut, f.URL()+"/v1/mailboxes/"+mailboxID+"/requests/"+id+"/response", bytes.NewReader(body))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+phone.Keys.PhoneToken)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	io.Copy(io.Discard, resp.Body)
+	if resp.StatusCode != http.StatusNoContent {
+		return fmt.Errorf("PUT response: HTTP %d", resp.StatusCode)
+	}
+	return nil
+}
+
+// MailboxIDs returns the current mailbox IDs.
+func (f *Fake) MailboxIDs() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	ids := make([]string, 0, len(f.mailboxes))
+	for id := range f.mailboxes {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	return ids
+}
+
+// MailboxExists reports whether a mailbox exists.
+func (f *Fake) MailboxExists(id string) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	_, ok := f.mailboxes[id]
+	return ok
+}
+
+// RequestExists reports whether a request record exists in a mailbox.
+func (f *Fake) RequestExists(mailboxID, id string) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	mb := f.mailboxes[mailboxID]
+	if mb == nil {
+		return false
+	}
+	_, ok := mb.requests[id]
+	return ok
+}
+
+// WaitForMailbox waits until a mailbox exists and returns its ID.
+func (f *Fake) WaitForMailbox(timeout time.Duration) (string, error) {
+	deadline := time.Now().Add(timeout)
+	for {
+		ids := f.MailboxIDs()
+		if len(ids) > 0 {
+			return ids[0], nil
+		}
+		if time.Now().After(deadline) {
+			return "", errors.New("timeout esperando buzón")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+// WaitForPendingRequest waits for a pending request envelope in mailboxID.
+func (f *Fake) WaitForPendingRequest(mailboxID string, timeout time.Duration) (protocol.Envelope, error) {
+	deadline := time.Now().Add(timeout)
+	for {
+		f.mu.Lock()
+		mb := f.mailboxes[mailboxID]
+		if mb != nil {
+			now := f.nowLocked().Unix()
+			for _, rid := range mb.order {
+				rec := mb.requests[rid]
+				if rec != nil && !rec.responded && rec.env.ExpiresAt > now {
+					env := rec.env
+					f.mu.Unlock()
+					return env, nil
+				}
+			}
+		}
+		f.mu.Unlock()
+		if time.Now().After(deadline) {
+			return protocol.Envelope{}, errors.New("timeout esperando solicitud")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+// WaitForRequestDeleted waits until the request is deleted from the mailbox.
+func (f *Fake) WaitForRequestDeleted(mailboxID, id string, timeout time.Duration) bool {
+	deadline := time.Now().Add(timeout)
+	for {
+		if !f.RequestExists(mailboxID, id) {
+			return true
+		}
+		if time.Now().After(deadline) {
+			return false
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+// WaitForMailboxDeleted waits until the mailbox is deleted.
+func (f *Fake) WaitForMailboxDeleted(id string, timeout time.Duration) bool {
+	deadline := time.Now().Add(timeout)
+	for {
+		if !f.MailboxExists(id) {
+			return true
+		}
+		if time.Now().After(deadline) {
+			return false
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}

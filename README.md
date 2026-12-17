@@ -13,4 +13,8 @@ vb pedir --motivo "subir respaldo" --env AWS_KEY=@aws-id --env AWS_SECRET=@aws-c
 vb aprobar --motivo "¿Borro la rama vieja?"
 ```
 
+Funciona con cualquier herramienta que ejecute comandos. La [skill](skills/vistobueno/SKILL.md) enseña a usarlo a
+Claude Code, OpenCode, Antigravity y Codex; `scripts/instalar-skill.sh` la instala para todas cuando `vb` ya está
+emparejado.
+
 En construcción. Ver [plan](docs/PLAN.md), [protocolo](docs/PROTOCOLO.md) y [amenazas](docs/AMENAZAS.md).

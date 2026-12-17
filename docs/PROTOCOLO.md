@@ -94,6 +94,9 @@ Viven solo en el celular, por emparejamiento, y el PC únicamente conoce el nomb
   "Guardar en este celular", **apagada** por defecto. La persona siempre puede escribir otro valor.
 - **Cada uso requiere huella** y ver la solicitud completa. No hay aprobación automática ni "recordar permiso".
 - La app guarda con cada credencial los pares (ejecutable `command[0]`, `name`) ya aprobados y advierte cuando el par es nuevo.
+- Cada credencial recuerda su tipo, `secret` o `text`: el del campo con que se guardó, o el que eligió la persona al
+  agregarla a mano (por defecto `secret`). Una credencial `secret` **nunca** se ofrece ni se acepta en un campo `text`,
+  porque quien lo pide vería el valor. Una `text` sí puede usarse en un campo `secret`.
 - La respuesta es idéntica si el valor se escribió o estaba guardado. La app no informa al PC qué credenciales existen.
 - Los valores se cifran con una clave AES-256-GCM de Android Keystore propia, no exportable, que exige biometría fuerte
   reciente (10 s) y se invalida si cambian las huellas registradas. No se respaldan ni se muestran: solo se usan,
