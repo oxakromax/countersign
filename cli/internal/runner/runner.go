@@ -1,0 +1,100 @@
+// Package runner executes the approved command directly (never through a
+// shell), delivers the secret, redacts child output and propagates signals.
+package runner
+
+import (
+	"bytes"
+	"errors"
+	"io"
+	"os"
+	"os/exec"
+	"strings"
+	"syscall"
+
+	"github.com/oxakromax/vistobueno/cli/internal/redact"
+	"github.com/oxakromax/vistobueno/cli/internal/sigwatch"
+)
+
+// Spec describes the already-resolved command to run.
+type Spec struct {
+	Path        string
+	Args        []string // arguments after argv[0]
+	Dir         string
+	EnvName     string // empty when delivering through stdin or for approval
+	StdinSecret bool
+}
+
+func buildEnv(envName string, secret []byte) []string {
+	base := os.Environ()
+	out := make([]string, 0, len(base)+1)
+	prefix := envName + "="
+	for _, kv := range base {
+		if strings.HasPrefix(kv, prefix) {
+			continue
+		}
+		out = append(out, kv)
+	}
+	return append(out, prefix+string(secret))
+}
+
+// Run executes the command and returns its exit code (128+signal if it dies
+// by signal). A non-nil error means the command could not be started.
+func Run(spec Spec, secret []byte, stdout, stderr io.Writer, watcher *sigwatch.Watcher) (int, error) {
+	outR := redact.NewWriter(stdout, secret)
+	errR := redact.NewWriter(stderr, secret)
+	if watcher != nil {
+		if sig := watcher.Pending(); sig != nil {
+			_ = outR.Close()
+			_ = errR.Close()
+			return sigwatch.ExitCodeForSignal(sig), nil
+		}
+	}
+	cmd := exec.Command(spec.Path, spec.Args...)
+	cmd.Dir = spec.Dir
+	if spec.EnvName != "" {
+		cmd.Env = buildEnv(spec.EnvName, secret)
+	}
+	if spec.StdinSecret {
+		cmd.Stdin = bytes.NewReader(secret)
+	}
+	cmd.Stdout = outR
+	cmd.Stderr = errR
+	if err := cmd.Start(); err != nil {
+		_ = outR.Close()
+		_ = errR.Close()
+		return 0, err
+	}
+	if watcher != nil {
+		if sig := watcher.AttachChild(cmd.Process); sig != nil {
+			_ = cmd.Process.Signal(sig)
+		}
+	}
+	err := cmd.Wait()
+	if watcher != nil {
+		watcher.DetachChild()
+	}
+	_ = outR.Close()
+	_ = errR.Close()
+	if err == nil {
+		return 0, nil
+	}
+	var ee *exec.ExitError
+	if errors.As(err, &ee) {
+		if ws, ok := ee.Sys().(syscall.WaitStatus); ok {
+			if ws.Signaled() {
+				return 128 + int(ws.Signal()), nil
+			}
+			code := ws.ExitStatus()
+			if code < 0 {
+				code = 1
+			}
+			return code, nil
+		}
+		code := ee.ExitCode()
+		if code < 0 {
+			code = 1
+		}
+		return code, nil
+	}
+	return 0, err
+}

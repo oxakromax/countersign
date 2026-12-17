@@ -1,0 +1,265 @@
+// Package cli implements the vb command line interface.
+package cli
+
+import (
+	"bufio"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"strings"
+	"time"
+
+	"github.com/oxakromax/vistobueno/cli/internal/config"
+	"github.com/oxakromax/vistobueno/cli/internal/worker"
+	"golang.org/x/term"
+)
+
+// Exit codes documented in README.md.
+const (
+	ExitOK           = 0
+	ExitUsage        = 2
+	ExitDenied       = 120
+	ExitExpired      = 121
+	ExitUnpaired     = 122
+	ExitVerification = 123
+	ExitNetwork      = 124
+)
+
+// Terminal abstracts interactive terminal operations for testability.
+type Terminal interface {
+	Interactive() bool
+	ReadPassword(prompt string) ([]byte, error)
+	ReadLine(prompt string) (string, error)
+}
+
+// Streams groups the CLI's input/output streams.
+type Streams struct {
+	In       io.Reader
+	Out      io.Writer
+	Err      io.Writer
+	Terminal Terminal
+}
+
+// Deps contains injectable dependencies. Tests adjust timings and hooks.
+type Deps struct {
+	Getenv       func(string) string
+	Now          func() time.Time
+	ProcRoot     string
+	PollInterval time.Duration
+	PendingDelay time.Duration
+	RetryBase    time.Duration
+	OnQR         func(uri string)
+}
+
+// DefaultDeps returns production defaults.
+func DefaultDeps() *Deps {
+	return &Deps{
+		Getenv:       os.Getenv,
+		Now:          time.Now,
+		ProcRoot:     "/proc",
+		PollInterval: time.Second,
+		PendingDelay: 50 * time.Millisecond,
+		RetryBase:    200 * time.Millisecond,
+	}
+}
+
+type app struct {
+	streams Streams
+	deps    *Deps
+}
+
+func (a *app) fillDefaults() {
+	if a.deps == nil {
+		a.deps = DefaultDeps()
+	}
+	if a.deps.Getenv == nil {
+		a.deps.Getenv = os.Getenv
+	}
+	if a.deps.Now == nil {
+		a.deps.Now = time.Now
+	}
+	if a.deps.ProcRoot == "" {
+		a.deps.ProcRoot = "/proc"
+	}
+	if a.deps.PollInterval <= 0 {
+		a.deps.PollInterval = time.Second
+	}
+	if a.deps.PendingDelay <= 0 {
+		a.deps.PendingDelay = 50 * time.Millisecond
+	}
+	if a.deps.RetryBase <= 0 {
+		a.deps.RetryBase = 200 * time.Millisecond
+	}
+	if a.streams.Out == nil {
+		a.streams.Out = io.Discard
+	}
+	if a.streams.Err == nil {
+		a.streams.Err = io.Discard
+	}
+	if a.streams.In == nil {
+		a.streams.In = strings.NewReader("")
+	}
+	if a.streams.Terminal == nil {
+		a.streams.Terminal = nonInteractiveTerminal{}
+	}
+}
+
+func (a *app) fail(code int, format string, args ...any) int {
+	fmt.Fprintf(a.streams.Err, "Error: "+format+"\n", args...)
+	return code
+}
+
+func (a *app) sleep(ctx context.Context, d time.Duration) error {
+	if d <= 0 {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		default:
+			return nil
+		}
+	}
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-t.C:
+		return nil
+	}
+}
+
+func mapConfigErr(err error) int {
+	switch {
+	case errors.Is(err, config.ErrInvalidIdentity):
+		return ExitVerification
+	case errors.Is(err, config.ErrKeyringUnavailable), errors.Is(err, config.ErrNotPaired):
+		return ExitUnpaired
+	default:
+		return ExitUnpaired
+	}
+}
+
+// Main runs the CLI with the real process streams and exits semantics.
+func Main(args []string) int {
+	return Run(args, Streams{
+		In:       os.Stdin,
+		Out:      os.Stdout,
+		Err:      os.Stderr,
+		Terminal: newRealTerminal(os.Stdin, os.Stdout),
+	}, DefaultDeps())
+}
+
+// Run executes the CLI with injected streams and dependencies, returning the
+// process exit code.
+func Run(args []string, streams Streams, deps *Deps) int {
+	a := &app{streams: streams, deps: deps}
+	a.fillDefaults()
+	if len(args) == 0 {
+		a.printMainHelp(a.streams.Err)
+		return ExitUsage
+	}
+	switch args[0] {
+	case "--help", "-h", "help", "ayuda":
+		a.printMainHelp(a.streams.Out)
+		return ExitOK
+	case "emparejar":
+		return a.runPair(args[1:])
+	case "pedir":
+		return a.runRequest(protocolKindSecret, args[1:])
+	case "aprobar":
+		return a.runRequest(protocolKindApproval, args[1:])
+	case "estado":
+		return a.runStatus(args[1:])
+	case "desemparejar":
+		return a.runUnpair(args[1:])
+	default:
+		return a.fail(ExitUsage, "comando desconocido. Usa 'vb --help'.")
+	}
+}
+
+const (
+	protocolKindSecret   = "secret"
+	protocolKindApproval = "approval"
+)
+
+func (a *app) printMainHelp(w io.Writer) {
+	fmt.Fprint(w, `Uso: vb <comando> [opciones]
+
+Comandos:
+  emparejar --url URL
+      Crea el buzón y muestra el QR para emparejar el celular.
+      El token de inscripción se lee de VB_ENROLL_TOKEN o se pide oculto.
+
+  pedir --motivo TEXTO (--env NOMBRE | --stdin) [--vence 5m] -- comando args...
+      Pide un secreto y, solo si se aprueba, ejecuta el comando
+      entregándolo por la variable de entorno o por stdin.
+
+  aprobar --motivo TEXTO [--vence 5m] -- comando args...
+      Pide una aprobación sin secreto y ejecuta el comando si se aprueba.
+
+  estado
+      Muestra el estado del emparejamiento.
+
+  desemparejar
+      Borra el buzón en el Worker y el emparejamiento local.
+
+Códigos de salida:
+  0    éxito (si se ejecuta un comando, se devuelve su código tal cual)
+  2    uso incorrecto
+  120  solicitud rechazada por el celular
+  121  solicitud vencida
+  122  sin emparejar (o llavero no disponible)
+  123  fallo de verificación
+  124  fallo de red o del servidor
+  Si el comando muere por una señal, se devuelve 128+N.
+`)
+}
+
+type nonInteractiveTerminal struct{}
+
+func (nonInteractiveTerminal) Interactive() bool { return false }
+func (nonInteractiveTerminal) ReadPassword(string) ([]byte, error) {
+	return nil, errors.New("no hay terminal interactiva")
+}
+func (nonInteractiveTerminal) ReadLine(string) (string, error) {
+	return "", errors.New("no hay terminal interactiva")
+}
+
+type realTerminal struct {
+	in     *os.File
+	out    *os.File
+	reader *bufio.Reader
+}
+
+func newRealTerminal(in, out *os.File) *realTerminal {
+	return &realTerminal{in: in, out: out, reader: bufio.NewReader(in)}
+}
+
+func (t *realTerminal) Interactive() bool {
+	return term.IsTerminal(int(t.in.Fd())) && term.IsTerminal(int(t.out.Fd()))
+}
+
+func (t *realTerminal) ReadPassword(prompt string) ([]byte, error) {
+	fmt.Fprint(t.out, prompt)
+	b, err := term.ReadPassword(int(t.in.Fd()))
+	fmt.Fprintln(t.out)
+	return b, err
+}
+
+func (t *realTerminal) ReadLine(prompt string) (string, error) {
+	fmt.Fprint(t.out, prompt)
+	line, err := t.reader.ReadString('\n')
+	if err != nil {
+		if errors.Is(err, io.EOF) && line != "" {
+			return strings.TrimRight(line, "\r\n"), nil
+		}
+		return "", err
+	}
+	return strings.TrimRight(line, "\r\n"), nil
+}
+
+func workerClient(cfgURL string, deps *Deps) (*worker.Client, error) {
+	return worker.NewClient(cfgURL, worker.Options{RetryBase: deps.RetryBase})
+}
