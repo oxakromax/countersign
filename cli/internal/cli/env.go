@@ -2,7 +2,13 @@ package cli
 
 import (
 	"errors"
+	"regexp"
 	"strings"
+)
+
+var (
+	inputNameRE = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,63}$`)
+	savedNameRE = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}$`)
 )
 
 var dangerousEnvExact = map[string]bool{
@@ -54,37 +60,44 @@ var dangerousEnvPrefixes = []string{
 	"PNPM_",
 }
 
-func validEnvIdentifier(name string) bool {
-	if name == "" {
-		return false
-	}
-	for i := 0; i < len(name); i++ {
-		c := name[i]
-		isLetter := c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z' || c == '_'
-		isDigit := c >= '0' && c <= '9'
-		if i == 0 {
-			if !isLetter {
-				return false
-			}
-		} else if !isLetter && !isDigit {
-			return false
-		}
-	}
-	return true
-}
-
-func validateEnvName(name string) error {
-	if !validEnvIdentifier(name) {
-		return errors.New("nombre de variable de entorno inválido")
-	}
+func isDangerousName(name string) bool {
 	upper := strings.ToUpper(name)
 	if dangerousEnvExact[upper] {
-		return errors.New("nombre de variable de entorno peligroso o no permitido")
+		return true
 	}
 	for _, prefix := range dangerousEnvPrefixes {
 		if strings.HasPrefix(upper, prefix) {
-			return errors.New("nombre de variable de entorno peligroso o no permitido")
+			return true
 		}
+	}
+	return false
+}
+
+func validateInputName(name string) error {
+	if !inputNameRE.MatchString(name) {
+		return errors.New("nombre de campo inválido")
+	}
+	if isDangerousName(name) {
+		return errors.New("nombre de campo peligroso o no permitido")
+	}
+	return nil
+}
+
+// validateEnvName is kept for environment-delivered fields; it applies the
+// same identifier and dangerous-name rules.
+func validateEnvName(name string) error {
+	if !inputNameRE.MatchString(name) {
+		return errors.New("nombre de variable de entorno inválido")
+	}
+	if isDangerousName(name) {
+		return errors.New("nombre de variable de entorno peligroso o no permitido")
+	}
+	return nil
+}
+
+func validateSavedName(name string) error {
+	if !savedNameRE.MatchString(name) {
+		return errors.New("nombre de credencial guardada inválido")
 	}
 	return nil
 }

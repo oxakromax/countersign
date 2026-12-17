@@ -167,9 +167,11 @@ func Run(args []string, streams Streams, deps *Deps) int {
 	case "emparejar":
 		return a.runPair(args[1:])
 	case "pedir":
-		return a.runRequest(protocolKindSecret, args[1:])
+		return a.runPedir(args[1:])
 	case "aprobar":
-		return a.runRequest(protocolKindApproval, args[1:])
+		return a.runAprobar(args[1:])
+	case "preguntar":
+		return a.runPreguntar(args[1:])
 	case "estado":
 		return a.runStatus(args[1:])
 	case "desemparejar":
@@ -179,11 +181,6 @@ func Run(args []string, streams Streams, deps *Deps) int {
 	}
 }
 
-const (
-	protocolKindSecret   = "secret"
-	protocolKindApproval = "approval"
-)
-
 func (a *app) printMainHelp(w io.Writer) {
 	fmt.Fprint(w, `Uso: vb <comando> [opciones]
 
@@ -192,12 +189,20 @@ Comandos:
       Crea el buzón y muestra el QR para emparejar el celular.
       El token de inscripción se lee de VB_ENROLL_TOKEN o se pide oculto.
 
-  pedir --motivo TEXTO (--env NOMBRE | --stdin) [--vence 5m] -- comando args...
-      Pide un secreto y, solo si se aprueba, ejecuta el comando
-      entregándolo por la variable de entorno o por stdin.
+  pedir --motivo TEXTO [--env NOMBRE[=@credencial]]... [--texto NOMBRE[=@credencial]]...
+        [--stdin[=@credencial]] [--etiqueta NOMBRE=descripción]... [--vence 5m] -- comando args...
+      Pide uno o más campos (1 a 8) y, solo si se aprueba, ejecuta el comando.
+      --env pide un secreto y lo entrega por variable de entorno; --texto pide
+      un texto visible y lo entrega por variable de entorno; --stdin (máximo
+      uno, campo STDIN) entrega su secreto por la entrada estándar.
 
-  aprobar --motivo TEXTO [--vence 5m] -- comando args...
-      Pide una aprobación sin secreto y ejecuta el comando si se aprueba.
+  aprobar --motivo TEXTO [--vence 5m] [-- comando args...]
+      Pide una aprobación sin campos. Si hay comando, lo ejecuta al aprobar;
+      sin comando, sale con 0 si se aprueba y 120 si se rechaza.
+
+  preguntar --motivo TEXTO --texto NOMBRE[=@credencial]... [--etiqueta NOMBRE=descripción]...
+      Sin comando: pide solo campos de texto y, si se aprueba, imprime por
+      stdout un objeto JSON {"NOMBRE":"valor"}. No acepta campos secretos.
 
   estado
       Muestra el estado del emparejamiento.

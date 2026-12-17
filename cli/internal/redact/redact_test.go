@@ -7,8 +7,12 @@ import (
 )
 
 func redactAll(secret []byte, chunks ...[]byte) string {
+	return redactMany([][]byte{secret}, chunks...)
+}
+
+func redactMany(secrets [][]byte, chunks ...[]byte) string {
 	var out bytes.Buffer
-	w := NewWriter(&out, secret)
+	w := NewWriterMany(&out, secrets)
 	for _, c := range chunks {
 		if _, err := w.Write(c); err != nil {
 			panic(err)
@@ -168,5 +172,57 @@ func TestWriteAfterClose(t *testing.T) {
 	}
 	if _, err := w.Write([]byte("x")); err == nil {
 		t.Fatal("escritura tras Close aceptada")
+	}
+}
+
+func TestMultipleOverlappingSecretsAllCuts(t *testing.T) {
+	secrets := [][]byte{
+		[]byte("SECRETO-FINAL"),
+		[]byte("INICIO-SECRETO-FINAL"),
+		[]byte("OTRO-1234"),
+	}
+	input := []byte("INICIO-SECRETO-FINAL|SECRETO-FINAL|OTRO-1234")
+	want := "[oculto]|[oculto]|[oculto]"
+	// Todos los cortes en dos mitades.
+	for split := 0; split <= len(input); split++ {
+		if got := redactMany(secrets, input[:split], input[split:]); got != want {
+			t.Fatalf("split %d: got %q want %q", split, got, want)
+		}
+	}
+	// Byte a byte.
+	chunks := make([][]byte, 0, len(input))
+	for i := range input {
+		chunks = append(chunks, input[i:i+1])
+	}
+	if got := redactMany(secrets, chunks...); got != want {
+		t.Fatalf("byte a byte: got %q want %q", got, want)
+	}
+	// El secreto más largo contiene al corto como prefijo: debe ocultarse
+	// entero, sin dejar restos del sufijo.
+	prefixCases := [][]byte{
+		[]byte("SECRETO-FINAL-ABCD"),
+		[]byte("SECRETO-FINAL"),
+	}
+	if got := redactMany(prefixCases, []byte("xSECRETO-FINAL-ABCDy")); got != "x[oculto]y" {
+		t.Fatalf("contención por prefijo: %q", got)
+	}
+	if got := redactMany(prefixCases, []byte("xSECRETO-FINALy")); got != "x[oculto]y" {
+		t.Fatalf("secreto corto suelto: %q", got)
+	}
+}
+
+func TestMultipleSecretsMultilineAndShort(t *testing.T) {
+	secrets := [][]byte{
+		[]byte("linea-uno-12345\nlinea-dos-67890"),
+		[]byte("abc"),
+		[]byte("otro-secreto-largo"),
+	}
+	input := []byte("linea-uno-12345|linea-dos-67890|abc|otro-secreto-largo")
+	want := "[oculto]|[oculto]|abc|[oculto]"
+	if got := redactMany(secrets, input); got != want {
+		t.Fatalf("got %q want %q", got, want)
+	}
+	if MaxBufferedMany(secrets) < 19 {
+		t.Fatalf("max buffer inesperado: %d", MaxBufferedMany(secrets))
 	}
 }

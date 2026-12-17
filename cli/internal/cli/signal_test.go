@@ -185,7 +185,7 @@ func TestSignalPropagatedToChild(t *testing.T) {
 				t.Fatalf("helper no creó la solicitud: %v (out=%q err=%q)", err, out.String(), errb.String())
 			}
 			secret := []byte("secreto-falso-123")
-			_, res := approvePending(t, fx, env, secret)
+			_, res := approveOne(t, fx, env, secret)
 			if err := fx.fake.PhonePutResponse(fx.phone, fx.mailbox, env.ID, res); err != nil {
 				t.Fatal(err)
 			}

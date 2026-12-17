@@ -1,5 +1,5 @@
 // Package runner executes the approved command directly (never through a
-// shell), delivers the secret, redacts child output and propagates signals.
+// shell), delivers values, redacts child output and propagates signals.
 package runner
 
 import (
@@ -15,33 +15,54 @@ import (
 	"github.com/oxakromax/vistobueno/cli/internal/sigwatch"
 )
 
+// EnvVar is one environment variable delivered to the child.
+type EnvVar struct {
+	Name  string
+	Value string
+}
+
 // Spec describes the already-resolved command to run.
 type Spec struct {
 	Path        string
 	Args        []string // arguments after argv[0]
 	Dir         string
-	EnvName     string // empty when delivering through stdin or for approval
-	StdinSecret bool
+	Env         []EnvVar
+	UnsetEnv    []string
+	StdinSecret []byte
+	HasStdin    bool
 }
 
-func buildEnv(envName string, secret []byte) []string {
+func buildEnv(vars []EnvVar, unset []string) []string {
 	base := os.Environ()
-	out := make([]string, 0, len(base)+1)
-	prefix := envName + "="
+	filter := make(map[string]bool, len(vars)+len(unset))
+	for _, v := range vars {
+		filter[v.Name] = true
+	}
+	for _, name := range unset {
+		filter[name] = true
+	}
+	out := make([]string, 0, len(base)+len(vars))
 	for _, kv := range base {
-		if strings.HasPrefix(kv, prefix) {
+		name := kv
+		if i := strings.IndexByte(kv, '='); i >= 0 {
+			name = kv[:i]
+		}
+		if filter[name] {
 			continue
 		}
 		out = append(out, kv)
 	}
-	return append(out, prefix+string(secret))
+	for _, v := range vars {
+		out = append(out, v.Name+"="+v.Value)
+	}
+	return out
 }
 
 // Run executes the command and returns its exit code (128+signal if it dies
 // by signal). A non-nil error means the command could not be started.
-func Run(spec Spec, secret []byte, stdout, stderr io.Writer, watcher *sigwatch.Watcher) (int, error) {
-	outR := redact.NewWriter(stdout, secret)
-	errR := redact.NewWriter(stderr, secret)
+func Run(spec Spec, secrets [][]byte, stdout, stderr io.Writer, watcher *sigwatch.Watcher) (int, error) {
+	outR := redact.NewWriterMany(stdout, secrets)
+	errR := redact.NewWriterMany(stderr, secrets)
 	if watcher != nil {
 		if sig := watcher.Pending(); sig != nil {
 			_ = outR.Close()
@@ -51,11 +72,11 @@ func Run(spec Spec, secret []byte, stdout, stderr io.Writer, watcher *sigwatch.W
 	}
 	cmd := exec.Command(spec.Path, spec.Args...)
 	cmd.Dir = spec.Dir
-	if spec.EnvName != "" {
-		cmd.Env = buildEnv(spec.EnvName, secret)
+	if len(spec.Env) > 0 || len(spec.UnsetEnv) > 0 {
+		cmd.Env = buildEnv(spec.Env, spec.UnsetEnv)
 	}
-	if spec.StdinSecret {
-		cmd.Stdin = bytes.NewReader(secret)
+	if spec.HasStdin {
+		cmd.Stdin = bytes.NewReader(spec.StdinSecret)
 	}
 	cmd.Stdout = outR
 	cmd.Stderr = errR

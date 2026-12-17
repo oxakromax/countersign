@@ -215,14 +215,19 @@ func openPending(t *testing.T, fx *testFixture, env protocol.Envelope) (protocol
 	return req, hash
 }
 
-func approvePending(t *testing.T, fx *testFixture, env protocol.Envelope, secret []byte) (protocol.Request, protocol.Response) {
+func approvePending(t *testing.T, fx *testFixture, env protocol.Envelope, values []string) (protocol.Request, protocol.Response) {
 	t.Helper()
 	req, hash := openPending(t, fx, env)
-	res, err := fx.phone.Approve(req, hash, secret, time.Now())
+	res, err := fx.phone.Approve(req, hash, values, time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
 	return req, res
+}
+
+func approveOne(t *testing.T, fx *testFixture, env protocol.Envelope, secret []byte) (protocol.Request, protocol.Response) {
+	t.Helper()
+	return approvePending(t, fx, env, []string{string(secret)})
 }
 
 func denyPending(t *testing.T, fx *testFixture, env protocol.Envelope) (protocol.Request, protocol.Response) {

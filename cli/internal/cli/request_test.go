@@ -4,6 +4,7 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -34,7 +35,7 @@ func resolvedPath(t *testing.T, name string) string {
 	return abs
 }
 
-func runApproved(t *testing.T, fx *testFixture, args []string, secret []byte) (cliResult, protocol.Request, protocol.Envelope) {
+func runApprovedValues(t *testing.T, fx *testFixture, args []string, values []string) (cliResult, protocol.Request, protocol.Envelope) {
 	t.Helper()
 	deps := defaultTestDeps()
 	done, _, _ := startCLI(t, args, &mockTerminal{}, deps)
@@ -42,12 +43,21 @@ func runApproved(t *testing.T, fx *testFixture, args []string, secret []byte) (c
 	if err != nil {
 		t.Fatal(err)
 	}
-	req, res := approvePending(t, fx, env, secret)
+	req, res := approvePending(t, fx, env, values)
 	if err := fx.fake.PhonePutResponse(fx.phone, fx.mailbox, env.ID, res); err != nil {
 		t.Fatal(err)
 	}
 	resCLI := awaitResult(t, done, 5*time.Second)
 	return resCLI, req, env
+}
+
+func runApproved(t *testing.T, fx *testFixture, args []string, secret []byte) (cliResult, protocol.Request, protocol.Envelope) {
+	t.Helper()
+	var values []string
+	if secret != nil {
+		values = []string{string(secret)}
+	}
+	return runApprovedValues(t, fx, args, values)
 }
 
 func assertNoSecretOnDisk(t *testing.T, home string, secret []byte) {
@@ -84,7 +94,7 @@ func TestPedirSecretEnvRedactionAndRequestFields(t *testing.T) {
 		t.Fatal(err)
 	}
 	req, hash := openPending(t, fx, env)
-	if req.Kind != protocol.KindSecret || req.Label != "TOKEN" || req.Reason != "publicar el paquete" {
+	if len(req.Inputs) != 1 || req.Inputs[0] != (protocol.Input{Name: "TOKEN", Type: protocol.TypeSecret}) || req.Reason != "publicar el paquete" {
 		t.Fatalf("request inesperado: %+v", req)
 	}
 	wantCmd := []string{resolvedPath(t, "sh"), "-c", script, "sh", witness}
@@ -104,7 +114,7 @@ func TestPedirSecretEnvRedactionAndRequestFields(t *testing.T) {
 	if req.ExpiresAt-req.CreatedAt != 300 || req.EphPub == "" || req.ID == "" {
 		t.Fatalf("campos de solicitud inesperados: %+v", req)
 	}
-	res, err := fx.phone.Approve(req, hash, []byte(secret), time.Now())
+	res, err := fx.phone.Approve(req, hash, []string{secret}, time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -137,8 +147,8 @@ func TestPedirSecretStdinMultiline(t *testing.T) {
 	if res.code != ExitOK {
 		t.Fatalf("código %d, err=%q", res.code, res.err)
 	}
-	if req.Label != "stdin" || req.Kind != protocol.KindSecret {
-		t.Fatalf("label inesperado: %+v", req)
+	if len(req.Inputs) != 1 || req.Inputs[0] != (protocol.Input{Name: "STDIN", Type: protocol.TypeSecret}) {
+		t.Fatalf("inputs inesperados: %+v", req.Inputs)
 	}
 	assertFileContent(t, witness, secret)
 	if strings.Count(res.out, "[oculto]") < 2 {
@@ -153,6 +163,121 @@ func TestPedirSecretStdinMultiline(t *testing.T) {
 	}
 }
 
+func TestPedirMultipleFieldsInOrder(t *testing.T) {
+	fx := newFixture(t)
+	t.Setenv("STDIN", "heredado-que-no-debe-llegar")
+	witness := filepath.Join(t.TempDir(), "witness")
+	secretA := "SECRETO-A-12345"
+	textB := "texto-visible-B"
+	secretC := "SECRETO-C-67890"
+	stdinD := "SECRETO-D-ENTRADA"
+	script := `if [ "${STDIN+x}" = x ]; then exit 9; fi; printf '%s|%s|%s|' "$A" "$B" "$C" > "$1"; cat >> "$1"; cat "$1"`
+	args := []string{
+		"pedir", "--motivo", "varios campos",
+		"--env", "A=@cred-a",
+		"--texto", "B=@cred-b",
+		"--env", "C",
+		"--stdin=@cred-d",
+		"--etiqueta", "A=Primer secreto",
+		"--etiqueta", "B=Texto visible",
+		"--etiqueta", "C=Tercer campo",
+		"--etiqueta", "STDIN=Por entrada",
+		"--", "sh", "-c", script, "sh", witness,
+	}
+	res, req, env := runApprovedValues(t, fx, args, []string{secretA, textB, secretC, stdinD})
+	if res.code != ExitOK {
+		t.Fatalf("código %d, err=%q", res.code, res.err)
+	}
+	wantInputs := []protocol.Input{
+		{Name: "A", Label: "Primer secreto", Type: protocol.TypeSecret, Saved: "cred-a"},
+		{Name: "B", Label: "Texto visible", Type: protocol.TypeText, Saved: "cred-b"},
+		{Name: "C", Label: "Tercer campo", Type: protocol.TypeSecret},
+		{Name: "STDIN", Label: "Por entrada", Type: protocol.TypeSecret, Saved: "cred-d"},
+	}
+	if len(req.Inputs) != len(wantInputs) {
+		t.Fatalf("inputs %+v, quiero %+v", req.Inputs, wantInputs)
+	}
+	for i := range wantInputs {
+		if req.Inputs[i] != wantInputs[i] {
+			t.Fatalf("input[%d]=%+v, quiero %+v", i, req.Inputs[i], wantInputs[i])
+		}
+	}
+	wantWitness := secretA + "|" + textB + "|" + secretC + "|" + stdinD
+	assertFileContent(t, witness, []byte(wantWitness))
+	if !strings.Contains(res.out, textB) {
+		t.Fatalf("no entregó el texto visible: %q", res.out)
+	}
+	if strings.Count(res.out, "[oculto]") < 3 {
+		t.Fatalf("no ocultó los tres secretos: %q", res.out)
+	}
+	for _, secret := range []string{secretA, secretC, stdinD} {
+		assertNoSecret(t, "stdout", res.out, []byte(secret))
+		assertNoSecret(t, "stderr", res.err, []byte(secret))
+	}
+	assertNoSecretOnDisk(t, fx.home, []byte(secretA))
+	if !fx.fake.WaitForRequestDeleted(fx.mailbox, env.ID, 2*time.Second) {
+		t.Fatal("solicitud no borrada")
+	}
+}
+
+func TestWrongValueCountDoesNotExecute(t *testing.T) {
+	cases := []struct {
+		name   string
+		values []string
+	}{
+		{"vacio", []string{}},
+		{"pocos", []string{"solo-uno"}},
+		{"muchos", []string{"uno", "dos", "tres"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			fx := newFixture(t)
+			witness := filepath.Join(t.TempDir(), "witness")
+			args := []string{"pedir", "--motivo", "cantidad", "--env", "A", "--env", "B", "--", "sh", "-c", `touch "$1"`, "sh", witness}
+			done, _, _ := startCLI(t, args, &mockTerminal{}, defaultTestDeps())
+			env, err := fx.fake.WaitForPendingRequest(fx.mailbox, 3*time.Second)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, res := approvePending(t, fx, env, tc.values)
+			if err := fx.fake.PhonePutResponse(fx.phone, fx.mailbox, env.ID, res); err != nil {
+				t.Fatal(err)
+			}
+			out := awaitResult(t, done, 5*time.Second)
+			if out.code != ExitVerification {
+				t.Fatalf("código %d, quiero %d (err=%q)", out.code, ExitVerification, out.err)
+			}
+			if _, err := os.Stat(witness); !errors.Is(err, os.ErrNotExist) {
+				t.Fatal("el comando se ejecutó con cantidad de valores incorrecta")
+			}
+			if !fx.fake.WaitForRequestDeleted(fx.mailbox, env.ID, 2*time.Second) {
+				t.Fatal("solicitud no borrada")
+			}
+		})
+	}
+}
+
+func TestOverlappingSecretsRedacted(t *testing.T) {
+	fx := newFixture(t)
+	short := "SECRETO-FINAL"
+	long := "INICIO-SECRETO-FINAL"
+	script := `printf '%s\n%s\n' "$CORTO" "$LARGO"; printf '%s\n%s\n' "$CORTO" "$LARGO" >&2`
+	args := []string{"pedir", "--motivo", "solapados", "--env", "CORTO", "--env", "LARGO", "--", "sh", "-c", script}
+	res, _, _ := runApprovedValues(t, fx, args, []string{short, long})
+	if res.code != ExitOK {
+		t.Fatalf("código %d, err=%q", res.code, res.err)
+	}
+	if res.out != "[oculto]\n[oculto]\n" {
+		t.Fatalf("stdout inesperado: %q", res.out)
+	}
+	if res.err != "[oculto]\n[oculto]\n" {
+		t.Fatalf("stderr inesperado: %q", res.err)
+	}
+	if strings.Contains(res.out+res.err, "INICIO") || strings.Contains(res.out+res.err, "SECRETO") {
+		t.Fatal("fragmento de secreto solapado apareció en la salida")
+	}
+}
+
 func TestAprobarKindApproval(t *testing.T) {
 	fx := newFixture(t)
 	witness := filepath.Join(t.TempDir(), "witness")
@@ -162,7 +287,7 @@ func TestAprobarKindApproval(t *testing.T) {
 	if res.code != ExitOK {
 		t.Fatalf("código %d, err=%q", res.code, res.err)
 	}
-	if req.Kind != protocol.KindApproval || req.Label != "" || req.EphPub != "" {
+	if len(req.Inputs) != 0 || req.EphPub != "" {
 		t.Fatalf("solicitud de aprobación inesperada: %+v", req)
 	}
 	if req.Reason != "desplegar" || req.Command[0] != resolvedPath(t, "sh") {
@@ -171,6 +296,145 @@ func TestAprobarKindApproval(t *testing.T) {
 	assertFileContent(t, witness, []byte("ok\n"))
 	if !fx.fake.WaitForRequestDeleted(fx.mailbox, env.ID, 2*time.Second) {
 		t.Fatal("solicitud no borrada")
+	}
+}
+
+func TestAprobarSinComando(t *testing.T) {
+	t.Run("aprobado", func(t *testing.T) {
+		fx := newFixture(t)
+		done, _, _ := startCLI(t, []string{"aprobar", "--motivo", "solo aprobar"}, &mockTerminal{}, defaultTestDeps())
+		env, err := fx.fake.WaitForPendingRequest(fx.mailbox, 3*time.Second)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req, res := approvePending(t, fx, env, nil)
+		if len(req.Inputs) != 0 || len(req.Command) != 0 || req.EphPub != "" || req.Reason != "solo aprobar" {
+			t.Fatalf("solicitud inesperada: %+v", req)
+		}
+		if err := fx.fake.PhonePutResponse(fx.phone, fx.mailbox, env.ID, res); err != nil {
+			t.Fatal(err)
+		}
+		out := awaitResult(t, done, 5*time.Second)
+		if out.code != ExitOK {
+			t.Fatalf("código %d, err=%q", out.code, out.err)
+		}
+		if out.out != "" {
+			t.Fatalf("stdout inesperado: %q", out.out)
+		}
+		if !fx.fake.WaitForRequestDeleted(fx.mailbox, env.ID, 2*time.Second) {
+			t.Fatal("solicitud no borrada")
+		}
+	})
+	t.Run("rechazado", func(t *testing.T) {
+		fx := newFixture(t)
+		done, _, _ := startCLI(t, []string{"aprobar", "--motivo", "solo aprobar"}, &mockTerminal{}, defaultTestDeps())
+		env, err := fx.fake.WaitForPendingRequest(fx.mailbox, 3*time.Second)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req, _ := openPending(t, fx, env)
+		if len(req.Inputs) != 0 || len(req.Command) != 0 {
+			t.Fatalf("solicitud inesperada: %+v", req)
+		}
+		_, res := denyPending(t, fx, env)
+		if err := fx.fake.PhonePutResponse(fx.phone, fx.mailbox, env.ID, res); err != nil {
+			t.Fatal(err)
+		}
+		out := awaitResult(t, done, 5*time.Second)
+		if out.code != ExitDenied {
+			t.Fatalf("código %d, quiero %d", out.code, ExitDenied)
+		}
+		if !fx.fake.WaitForRequestDeleted(fx.mailbox, env.ID, 2*time.Second) {
+			t.Fatal("solicitud no borrada")
+		}
+	})
+}
+
+func TestPreguntarSuccess(t *testing.T) {
+	fx := newFixture(t)
+	args := []string{
+		"preguntar", "--motivo", "datos personales",
+		"--texto", "NOMBRE",
+		"--texto", "OTRO=@cred-guardada",
+		"--etiqueta", "NOMBRE=Tu nombre",
+		"--etiqueta", "OTRO=Otro dato",
+	}
+	values := []string{"Ada Lovelace", "valor con < & >"}
+	res, req, env := runApprovedValues(t, fx, args, values)
+	if res.code != ExitOK {
+		t.Fatalf("código %d, err=%q", res.code, res.err)
+	}
+	wantInputs := []protocol.Input{
+		{Name: "NOMBRE", Label: "Tu nombre", Type: protocol.TypeText},
+		{Name: "OTRO", Label: "Otro dato", Type: protocol.TypeText, Saved: "cred-guardada"},
+	}
+	if len(req.Inputs) != len(wantInputs) {
+		t.Fatalf("inputs %+v", req.Inputs)
+	}
+	for i := range wantInputs {
+		if req.Inputs[i] != wantInputs[i] {
+			t.Fatalf("input[%d]=%+v, quiero %+v", i, req.Inputs[i], wantInputs[i])
+		}
+	}
+	if len(req.Command) != 0 || req.EphPub == "" {
+		t.Fatalf("solicitud inesperada: %+v", req)
+	}
+	var got map[string]string
+	if err := json.Unmarshal([]byte(res.out), &got); err != nil {
+		t.Fatalf("stdout no es JSON: %q (%v)", res.out, err)
+	}
+	if len(got) != 2 || got["NOMBRE"] != values[0] || got["OTRO"] != values[1] {
+		t.Fatalf("JSON inesperado: %v", got)
+	}
+	if res.err != "" {
+		t.Fatalf("stderr inesperado: %q", res.err)
+	}
+	if !fx.fake.WaitForRequestDeleted(fx.mailbox, env.ID, 2*time.Second) {
+		t.Fatal("solicitud no borrada")
+	}
+}
+
+func TestPreguntarDenied(t *testing.T) {
+	fx := newFixture(t)
+	args := []string{"preguntar", "--motivo", "dato", "--texto", "NOMBRE"}
+	done, _, _ := startCLI(t, args, &mockTerminal{}, defaultTestDeps())
+	env, err := fx.fake.WaitForPendingRequest(fx.mailbox, 3*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, res := denyPending(t, fx, env)
+	if err := fx.fake.PhonePutResponse(fx.phone, fx.mailbox, env.ID, res); err != nil {
+		t.Fatal(err)
+	}
+	out := awaitResult(t, done, 5*time.Second)
+	if out.code != ExitDenied {
+		t.Fatalf("código %d, quiero %d", out.code, ExitDenied)
+	}
+	if out.out != "" {
+		t.Fatalf("imprimió JSON tras rechazo: %q", out.out)
+	}
+}
+
+func TestPreguntarRejectsSecrets(t *testing.T) {
+	fx := newFixture(t)
+	cases := [][]string{
+		{"preguntar", "--motivo", "x", "--env", "TOKEN"},
+		{"preguntar", "--motivo", "x", "--env=TOKEN"},
+		{"preguntar", "--motivo", "x", "--stdin"},
+		{"preguntar", "--motivo", "x", "--stdin=@cred"},
+		{"preguntar", "--motivo", "x", "--texto", "A", "--env", "B"},
+		{"preguntar", "--motivo", "x", "--texto", "A", "--stdin"},
+		{"preguntar", "--motivo", "x"},
+		{"preguntar", "--motivo", "x", "--texto", "A", "--", "sh", "-c", "true"},
+	}
+	for i, args := range cases {
+		res := runCLI(t, args, &mockTerminal{}, defaultTestDeps())
+		if res.code != ExitUsage {
+			t.Errorf("caso %d %v: código %d, quiero %d (err=%q)", i, args, res.code, ExitUsage, res.err)
+		}
+	}
+	if n := fx.fake.Count(http.MethodPost, "/v1/mailboxes/"+fx.mailbox+"/requests"); n != 0 {
+		t.Fatalf("se enviaron %d solicitudes a preguntar inválido", n)
 	}
 }
 
@@ -237,7 +501,7 @@ func TestPedirExpiredLocalClock(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, res := approvePending(t, fx, env, []byte("secreto-falso-123"))
+	_, res := approveOne(t, fx, env, []byte("secreto-falso-123"))
 	advanced.Store(true)
 	if err := fx.fake.PhonePutResponse(fx.phone, fx.mailbox, env.ID, res); err != nil {
 		t.Fatal(err)
@@ -262,7 +526,7 @@ func TestPedirAlteredResponse(t *testing.T) {
 		t.Fatal(err)
 	}
 	req, hash := openPending(t, fx, env)
-	res, err := fx.phone.Approve(req, hash, secret, time.Now())
+	res, err := fx.phone.Approve(req, hash, []string{string(secret)}, time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -286,7 +550,6 @@ func TestPedirAlteredResponse(t *testing.T) {
 
 func TestPedirRepeatedResponse(t *testing.T) {
 	fx := newFixture(t)
-	// Primera solicitud legítima para obtener una respuesta válida.
 	witness1 := filepath.Join(t.TempDir(), "witness1")
 	secret1 := []byte("secreto-primero-123")
 	args1 := []string{"pedir", "--motivo", "primera", "--env", "TOKEN", "--", "sh", "-c", `touch "$1"`, "sh", witness1}
@@ -296,7 +559,7 @@ func TestPedirRepeatedResponse(t *testing.T) {
 		t.Fatal(err)
 	}
 	req1, hash1 := openPending(t, fx, env1)
-	res1, err := fx.phone.Approve(req1, hash1, secret1, time.Now())
+	res1, err := fx.phone.Approve(req1, hash1, []string{string(secret1)}, time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -307,7 +570,6 @@ func TestPedirRepeatedResponse(t *testing.T) {
 	if out1.code != ExitOK {
 		t.Fatalf("primera solicitud: %d %q", out1.code, out1.err)
 	}
-	// Segunda solicitud: el Worker devuelve la respuesta de la primera.
 	witness2 := filepath.Join(t.TempDir(), "witness2")
 	args2 := []string{"pedir", "--motivo", "segunda", "--env", "TOKEN", "--", "sh", "-c", `touch "$1"`, "sh", witness2}
 	done2, _, _ := startCLI(t, args2, &mockTerminal{}, defaultTestDeps())
@@ -349,7 +611,7 @@ func TestPedirOtherPhoneSignature(t *testing.T) {
 		t.Fatal(err)
 	}
 	attacker := protocol.SimulatedPhone{Key: otherKey, Keys: fx.phone.Keys, Mailbox: fx.mailbox}
-	res, err := attacker.Approve(req, hash, secret, time.Now())
+	res, err := attacker.Approve(req, hash, []string{string(secret)}, time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -444,7 +706,7 @@ func TestNULSecretViaEnvRejected(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, res := approvePending(t, fx, env, secret)
+	_, res := approveOne(t, fx, env, secret)
 	if err := fx.fake.PhonePutResponse(fx.phone, fx.mailbox, env.ID, res); err != nil {
 		t.Fatal(err)
 	}
@@ -493,21 +755,47 @@ func TestDangerousEnvNamesRejected(t *testing.T) {
 	names := []string{
 		"PATH", "LD_PRELOAD", "LD_LIBRARY_PATH", "DYLD_INSERT_LIBRARIES", "BASH_ENV",
 		"ENV", "IFS", "NODE_OPTIONS", "PYTHONPATH", "PYTHONHOME", "GIT_SSH_COMMAND",
-		"BASH_FUNC_x%%", "1MAL", "MAL-NOMBRE", "A=B", "", "path", "python_token",
+		"NPM_CONFIG_NODE_OPTIONS", "BASH_FUNC_x%%", "1MAL", "MAL-NOMBRE", "A=B", "",
+		"path", "python_token",
 	}
-	for _, name := range names {
-		witness := filepath.Join(t.TempDir(), "witness")
-		args := []string{"pedir", "--motivo", "peligroso", "--env", name, "--", "sh", "-c", `touch "$1"`, "sh", witness}
-		res := runCLI(t, args, &mockTerminal{}, defaultTestDeps())
-		if res.code != ExitUsage {
-			t.Errorf("env %q: código %d, quiero %d (err=%q)", name, res.code, ExitUsage, res.err)
-		}
-		if _, err := os.Stat(witness); !errors.Is(err, os.ErrNotExist) {
-			t.Errorf("env %q: ejecutó el comando", name)
+	for _, flag := range []string{"--env", "--texto"} {
+		for _, name := range names {
+			witness := filepath.Join(t.TempDir(), "witness")
+			args := []string{"pedir", "--motivo", "peligroso", flag, name, "--", "sh", "-c", `touch "$1"`, "sh", witness}
+			res := runCLI(t, args, &mockTerminal{}, defaultTestDeps())
+			if res.code != ExitUsage {
+				t.Errorf("%s %q: código %d, quiero %d (err=%q)", flag, name, res.code, ExitUsage, res.err)
+			}
+			if _, err := os.Stat(witness); !errors.Is(err, os.ErrNotExist) {
+				t.Errorf("%s %q: ejecutó el comando", flag, name)
+			}
 		}
 	}
 	if n := fx.fake.Count(http.MethodPost, "/v1/mailboxes/"+fx.mailbox+"/requests"); n != 0 {
 		t.Fatalf("se enviaron %d solicitudes con entornos peligrosos", n)
+	}
+}
+
+func TestLiteralValueErrorDoesNotRepeatValue(t *testing.T) {
+	fx := newFixture(t)
+	literal := "valor-literal-ultra-secreto-123"
+	cases := [][]string{
+		{"pedir", "--motivo", "x", "--env", "X=" + literal, "--", "sh", "-c", "true"},
+		{"pedir", "--motivo", "x", "--texto", "X=" + literal, "--", "sh", "-c", "true"},
+		{"pedir", "--motivo", "x", "--stdin=" + literal, "--", "sh", "-c", "true"},
+		{"preguntar", "--motivo", "x", "--texto", "X=" + literal},
+	}
+	for i, args := range cases {
+		res := runCLI(t, args, &mockTerminal{}, defaultTestDeps())
+		if res.code != ExitUsage {
+			t.Errorf("caso %d: código %d, quiero %d", i, res.code, ExitUsage)
+		}
+		if strings.Contains(res.err, literal) {
+			t.Errorf("caso %d: el error repitió el valor literal: %q", i, res.err)
+		}
+	}
+	if n := fx.fake.Count(http.MethodPost, "/v1/mailboxes/"+fx.mailbox+"/requests"); n != 0 {
+		t.Fatalf("se enviaron %d solicitudes con valores literales", n)
 	}
 }
 
@@ -518,13 +806,28 @@ func TestUsageErrors(t *testing.T) {
 		{"desconocido"},
 		{"pedir", "--env", "TOKEN", "--", "sh", "-c", "true"},
 		{"pedir", "--motivo", "x", "--", "sh", "-c", "true"},
-		{"pedir", "--motivo", "x", "--env", "TOKEN", "--stdin", "--", "sh", "-c", "true"},
 		{"pedir", "--motivo", "x", "--env", "TOKEN"},
 		{"pedir", "--motivo", "x", "--env", "TOKEN", "--"},
 		{"pedir", "--motivo", "x", "--env", "TOKEN", "--vence", "10s", "--", "sh", "-c", "true"},
 		{"pedir", "--motivo", "x", "--env", "TOKEN", "--vence", "16m", "--", "sh", "-c", "true"},
 		{"pedir", "--motivo", "x", "--env", "TOKEN", "--desconocida", "--", "sh", "-c", "true"},
+		{"pedir", "--motivo", "x", "--env", "TOKEN", "--env", "TOKEN", "--", "sh", "-c", "true"},
+		{"pedir", "--motivo", "x", "--env", "A", "--texto", "A", "--", "sh", "-c", "true"},
+		{"pedir", "--motivo", "x", "--stdin", "--stdin", "--", "sh", "-c", "true"},
+		{"pedir", "--motivo", "x", "--env", "A", "--env", "B", "--env", "C", "--env", "D", "--env", "E", "--env", "F", "--env", "G", "--env", "H", "--env", "I", "--", "sh", "-c", "true"},
+		{"pedir", "--motivo", "x", "--env", "TOKEN", "--etiqueta", "OTRO=desc", "--", "sh", "-c", "true"},
+		{"pedir", "--motivo", "x", "--env", "TOKEN", "--etiqueta", "TOKEN", "--", "sh", "-c", "true"},
+		{"pedir", "--motivo", "x", "--env", "TOKEN", "--etiqueta", "TOKEN=" + strings.Repeat("a", 81), "--", "sh", "-c", "true"},
+		{"pedir", "--motivo", "x", "--env", "TOKEN=@CredencialMayus", "--", "sh", "-c", "true"},
+		{"pedir", "--motivo", "x", "--env", "TOKEN=@", "--", "sh", "-c", "true"},
 		{"aprobar", "--motivo", "x", "--env", "TOKEN", "--", "sh", "-c", "true"},
+		{"aprobar", "--motivo", "x", "--texto", "TOKEN"},
+		{"aprobar", "--motivo", "x", "--stdin"},
+		{"aprobar", "--motivo", "x", "--etiqueta", "A=b"},
+		{"aprobar", "--motivo", "x", "--"},
+		{"aprobar", "--vence", "10s", "--motivo", "x"},
+		{"preguntar", "--motivo", "x"},
+		{"preguntar", "--motivo", "x", "--texto", "A", "--vence", "5m"},
 		{"estado", "extra"},
 		{"desemparejar", "extra"},
 		{"emparejar"},
@@ -646,7 +949,6 @@ func TestRequestRequesterFromProc(t *testing.T) {
 	if req.Requester != "opencode" {
 		t.Fatalf("requester %q, quiero opencode", req.Requester)
 	}
-	// Rechazar para terminar rápido.
 	_, res := denyPending(t, fx, env)
 	if err := fx.fake.PhonePutResponse(fx.phone, fx.mailbox, env.ID, res); err != nil {
 		t.Fatal(err)
@@ -667,7 +969,7 @@ func TestVenceAcceptedRange(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		req, res := approvePending(t, fx, env, []byte("secreto-falso-123"))
+		req, res := approveOne(t, fx, env, []byte("secreto-falso-123"))
 		if req.ExpiresAt-req.CreatedAt != int64(mustDuration(t, dur).Seconds()) {
 			t.Fatalf("%s: expires-created=%d", dur, req.ExpiresAt-req.CreatedAt)
 		}

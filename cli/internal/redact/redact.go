@@ -1,6 +1,7 @@
-// Package redact implements a streaming writer that replaces occurrences of a
-// secret (and sufficiently long lines of a multiline secret) with "[oculto]".
-// It retains only at most len(longest pattern)-1 bytes between writes.
+// Package redact implements a streaming writer that replaces occurrences of
+// secret values (and sufficiently long lines of multiline secrets) with
+// "[oculto]". It retains only at most len(longest pattern)-1 bytes between
+// writes.
 package redact
 
 import (
@@ -13,13 +14,11 @@ import (
 
 const Replacement = "[oculto]"
 
-// Patterns returns the byte strings that must be hidden for secret.
+// PatternsMany returns the byte strings that must be hidden for all secrets.
 // Secrets shorter than 4 bytes are not hidden at all (the caller warns).
-// For multiline secrets, each line of 8 or more bytes is also hidden.
-func Patterns(secret []byte) []string {
-	if len(secret) < 4 {
-		return nil
-	}
+// For multiline secrets, each line of 8 or more bytes is also hidden. Patterns
+// are sorted longest first so a secret contained in another is fully hidden.
+func PatternsMany(secrets [][]byte) []string {
 	seen := make(map[string]struct{})
 	add := func(s string) {
 		if s == "" || len(s) < 4 {
@@ -30,11 +29,16 @@ func Patterns(secret []byte) []string {
 		}
 		seen[s] = struct{}{}
 	}
-	add(string(secret))
-	for _, line := range strings.Split(string(secret), "\n") {
-		line = strings.TrimSuffix(line, "\r")
-		if len(line) >= 8 {
-			add(line)
+	for _, secret := range secrets {
+		if len(secret) < 4 {
+			continue
+		}
+		add(string(secret))
+		for _, line := range strings.Split(string(secret), "\n") {
+			line = strings.TrimSuffix(line, "\r")
+			if len(line) >= 8 {
+				add(line)
+			}
 		}
 	}
 	out := make([]string, 0, len(seen))
@@ -50,6 +54,9 @@ func Patterns(secret []byte) []string {
 	return out
 }
 
+// Patterns returns the patterns for a single secret.
+func Patterns(secret []byte) []string { return PatternsMany([][]byte{secret}) }
+
 type Writer struct {
 	dst      io.Writer
 	patterns [][]byte
@@ -58,9 +65,10 @@ type Writer struct {
 	closed   bool
 }
 
-// NewWriter returns a Writer that hides every pattern from Patterns(secret).
-func NewWriter(dst io.Writer, secret []byte) *Writer {
-	raw := Patterns(secret)
+// NewWriterMany returns a Writer that hides every pattern from
+// PatternsMany(secrets).
+func NewWriterMany(dst io.Writer, secrets [][]byte) *Writer {
+	raw := PatternsMany(secrets)
 	pats := make([][]byte, len(raw))
 	maxLen := 0
 	for i, p := range raw {
@@ -70,6 +78,11 @@ func NewWriter(dst io.Writer, secret []byte) *Writer {
 		}
 	}
 	return &Writer{dst: dst, patterns: pats, maxLen: maxLen}
+}
+
+// NewWriter returns a Writer that hides every pattern from Patterns(secret).
+func NewWriter(dst io.Writer, secret []byte) *Writer {
+	return NewWriterMany(dst, [][]byte{secret})
 }
 
 func writeAll(w io.Writer, p []byte) error {
@@ -179,9 +192,17 @@ func (w *Writer) Close() error {
 }
 
 // MaxBuffered reports the maximum number of bytes retained between writes for
-// this secret (used by tests to assert bounded buffering).
+// a single secret (used by tests to assert bounded buffering).
 func MaxBuffered(secret []byte) int {
 	if p := Patterns(secret); len(p) > 0 {
+		return len(p[0]) - 1
+	}
+	return 0
+}
+
+// MaxBufferedMany is like MaxBuffered for several secrets.
+func MaxBufferedMany(secrets [][]byte) int {
+	if p := PatternsMany(secrets); len(p) > 0 {
 		return len(p[0]) - 1
 	}
 	return 0
