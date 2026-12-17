@@ -1334,7 +1334,7 @@ void main() {
     expect(h.controller.isRetrying(testMailbox, payload.id), isFalse);
     expect(
       h.controller.finalStateFor(testMailbox, payload.id),
-      RequestFinalState.expired,
+      RequestFinalState.unconfirmed,
     );
     expect(h.controller.pending, isEmpty);
     h.controller.dispose();
@@ -1551,6 +1551,199 @@ void main() {
       );
     },
   );
+
+  test('aprobación con guardar activada que termina sin confirmar por 404 guarda la credencial y usa una sola huella', () async {
+    final h = await makeHarness(
+      retryBaseDelay: const Duration(milliseconds: 5),
+      retryMaxDelay: const Duration(milliseconds: 10),
+    );
+    final keys = await testKeys();
+    final payload = await testPayload(
+      inputs: [testInput(saved: 'npm-publicar')],
+      createdAt: baseNow,
+      expiresAt: baseNow + 300,
+    );
+    final envelope = await envelopeFor(payload: payload, keys: keys);
+    h.worker.envelopesByMailbox[testMailbox] = [envelope];
+    await h.controller.refresh();
+    final pending = h.controller.pending.single;
+    useVectorSigner(h.security);
+    var calls = 0;
+    h.worker.onUpload = (_) async {
+      calls++;
+      if (calls == 1) {
+        throw const WorkerException(WorkerErrorKind.offline);
+      }
+      return ResponseUploadResult.cancelledByPc;
+    };
+    final result = await h.controller.approve(
+      request: pending,
+      choices: [ApprovalInputChoice.typed(bytesOf('secreto-abc'), save: true)],
+    );
+    expect(result.outcome, SubmitOutcome.uncertain);
+    for (
+      var i = 0;
+      i < 60 && h.controller.isRetrying(testMailbox, payload.id);
+      i++
+    ) {
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+    }
+    expect(
+      h.controller.finalStateFor(testMailbox, payload.id),
+      RequestFinalState.unconfirmed,
+    );
+    expect(h.controller.finalWasApproval(testMailbox, payload.id), isTrue);
+    expect(h.security.authorizeCalls, 1);
+    expect(h.security.completeCalls, 1);
+    expect(h.controller.isAnswered(testMailbox, payload.id), isTrue);
+    expect(h.controller.pending, isEmpty);
+    final saved = h.controller.credentialsFor(testMailbox).single;
+    expect(saved.name, 'npm-publicar');
+    expect(saved.type, inputTypeSecret);
+    expect(saved.lastUsedAt, baseNow);
+    expect(saved.lastUsedProgram, 'npm');
+    expect(saved.hasPair('npm', 'NPM_TOKEN'), isTrue);
+    expect(
+      fakeDecode(saved.cipher, credentialAad(testMailbox, 'npm-publicar')),
+      utf8Bytes('secreto-abc'),
+    );
+    h.worker.envelopesByMailbox[testMailbox] = [envelope];
+    await h.controller.refresh();
+    expect(h.controller.pending, isEmpty);
+  });
+
+  test('401 en un reintento no vuelve a reintentar; 401 en el primer envío es definitivo', () async {
+    final h = await makeHarness(
+      retryBaseDelay: const Duration(milliseconds: 5),
+      retryMaxDelay: const Duration(milliseconds: 10),
+    );
+    final keys = await testKeys();
+    final payload = await testPayload(
+      createdAt: baseNow,
+      expiresAt: baseNow + 300,
+    );
+    final envelope = await envelopeFor(payload: payload, keys: keys);
+    h.worker.envelopesByMailbox[testMailbox] = [envelope];
+    await h.controller.refresh();
+    final pending = h.controller.pending.single;
+    var calls = 0;
+    h.worker.onUpload = (_) async {
+      calls++;
+      if (calls == 1) {
+        throw const WorkerException(WorkerErrorKind.offline);
+      }
+      throw const WorkerException(
+        WorkerErrorKind.unauthorized,
+        statusCode: 401,
+      );
+    };
+    final result = await h.controller.deny(request: pending);
+    expect(result.outcome, SubmitOutcome.uncertain);
+    for (
+      var i = 0;
+      i < 60 && h.controller.isRetrying(testMailbox, payload.id);
+      i++
+    ) {
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+    }
+    expect(calls, 2);
+    expect(h.controller.isRetrying(testMailbox, payload.id), isFalse);
+    expect(
+      h.controller.finalStateFor(testMailbox, payload.id),
+      RequestFinalState.unconfirmed,
+    );
+    await Future<void>.delayed(const Duration(milliseconds: 30));
+    expect(calls, 2);
+
+    final h2 = await makeHarness(
+      retryBaseDelay: const Duration(milliseconds: 5),
+    );
+    final payload2 = await testPayload(
+      createdAt: baseNow,
+      expiresAt: baseNow + 300,
+    );
+    final envelope2 = await envelopeFor(payload: payload2, keys: keys);
+    h2.worker.envelopesByMailbox[testMailbox] = [envelope2];
+    await h2.controller.refresh();
+    var calls2 = 0;
+    h2.worker.onUpload = (_) async {
+      calls2++;
+      throw const WorkerException(
+        WorkerErrorKind.unauthorized,
+        statusCode: 401,
+      );
+    };
+    final result2 = await h2.controller.deny(
+      request: h2.controller.pending.single,
+    );
+    expect(result2.outcome, SubmitOutcome.failed);
+    expect(calls2, 1);
+    expect(h2.controller.isRetrying(testMailbox, payload2.id), isFalse);
+  });
+
+  test('429 y 5xx en el primer envío se reintentan; 400 no', () async {
+    for (final status in <int>[429, 500, 503]) {
+      final h = await makeHarness(
+        retryBaseDelay: const Duration(milliseconds: 5),
+        retryMaxDelay: const Duration(milliseconds: 10),
+      );
+      final keys = await testKeys();
+      final payload = await testPayload(
+        createdAt: baseNow,
+        expiresAt: baseNow + 300,
+      );
+      final envelope = await envelopeFor(payload: payload, keys: keys);
+      h.worker.envelopesByMailbox[testMailbox] = [envelope];
+      await h.controller.refresh();
+      var calls = 0;
+      h.worker.onUpload = (_) async {
+        calls++;
+        if (calls == 1) {
+          throw WorkerException(WorkerErrorKind.server, statusCode: status);
+        }
+        return ResponseUploadResult.sent;
+      };
+      final result = await h.controller.deny(
+        request: h.controller.pending.single,
+      );
+      expect(result.outcome, SubmitOutcome.uncertain);
+      for (
+        var i = 0;
+        i < 60 && h.controller.isRetrying(testMailbox, payload.id);
+        i++
+      ) {
+        await Future<void>.delayed(const Duration(milliseconds: 5));
+      }
+      expect(calls, 2);
+      expect(
+        h.controller.finalStateFor(testMailbox, payload.id),
+        RequestFinalState.rejected,
+      );
+    }
+
+    final h = await makeHarness(
+      retryBaseDelay: const Duration(milliseconds: 5),
+    );
+    final keys = await testKeys();
+    final payload = await testPayload(
+      createdAt: baseNow,
+      expiresAt: baseNow + 300,
+    );
+    final envelope = await envelopeFor(payload: payload, keys: keys);
+    h.worker.envelopesByMailbox[testMailbox] = [envelope];
+    await h.controller.refresh();
+    var calls = 0;
+    h.worker.onUpload = (_) async {
+      calls++;
+      throw const WorkerException(WorkerErrorKind.server, statusCode: 400);
+    };
+    final result = await h.controller.deny(
+      request: h.controller.pending.single,
+    );
+    expect(result.outcome, SubmitOutcome.failed);
+    expect(calls, 1);
+    expect(h.controller.isRetrying(testMailbox, payload.id), isFalse);
+  });
 }
 
 Future<PendingRequest> _pendingFromEnvelope(

@@ -71,11 +71,15 @@ La compilación release firma con la clave de depuración **solo** si falta
   HKDF, AES-GCM y HMAC; `pointycastle` solo para verificar firmas P-256 DER en vectores y en
   la comprobación de respuestas). Los rechazos fallan cerrado, se validan las reglas de
   `inputs`, se rechaza U+0000 en valores y los `id` respondidos se recuerdan hasta que vencen.
-- Si falla la red al responder, se conserva y reenvía la misma respuesta firmada con espera
-  creciente hasta que venza; un 204 o 409 del reenvío cuenta como enviada. Un 404 o una
-  solicitud que desaparece de un refresh correcto se muestra como «El PC canceló la
-  solicitud». Un fallo al leer el estado guardado bloquea escrituras y emparejamiento hasta
-  reintentar; un estado dañado se puede borrar con confirmación.
+- Si falla la red, vence el tiempo, o el Worker responde 429 o 5xx al responder, se conserva
+  y reenvía la misma respuesta firmada con espera creciente hasta que venza; un 204 o 409
+  del reenvío cuenta como enviada. Un 404 o una solicitud que desaparece de un refresh
+  correcto, sin reintentos inciertos, se muestra como «El PC canceló la solicitud». Si ya
+  hubo un envío sin confirmar y luego llega 404, 410, un error definitivo (como 401) o vence
+  el plazo, se muestra «No sabemos si llegó tu respuesta» y se aplica igual lo que la
+  persona autorizó (guardar la credencial y registrar el uso). Un fallo al leer el estado
+  guardado bloquea escrituras y emparejamiento hasta reintentar; un estado dañado se puede
+  borrar con confirmación.
 - Todo texto ajeno se escapa con `escapeUntrusted`: controles y bidireccionales se ven como
   `[U+XXXX]`, y los caracteres invisibles del comando se señalan indicando el argumento.
 

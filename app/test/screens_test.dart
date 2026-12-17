@@ -2040,4 +2040,133 @@ void main() {
     expect(find.textContaining('visible@example.test'), findsNothing);
     await cleanup(tester, h.controller);
   });
+
+  testWidgets(
+    'estado sin confirmar explica lo que la app no sabe, según decisión y datos',
+    (tester) async {
+      setViewport(tester, const Size(412, 915));
+
+      Future<ScreenHarness> unconfirmedHarness(
+        RequestPayload payload, {
+        String? inputValue,
+      }) async {
+        final h = await makeHarness(
+          envelopes: [await makeEnvelope(payload: payload)],
+          retryBaseDelay: const Duration(milliseconds: 20),
+          retryMaxDelay: const Duration(milliseconds: 40),
+        );
+        useVectorSigner(h.security);
+        var calls = 0;
+        h.worker.onUpload = (_) async {
+          calls++;
+          if (calls == 1) {
+            throw const WorkerException(WorkerErrorKind.offline);
+          }
+          return ResponseUploadResult.cancelledByPc;
+        };
+        await pumpRequest(tester, h);
+        if (inputValue != null) {
+          await tester.enterText(
+            find.byKey(const ValueKey('input-field-NPM_TOKEN')),
+            inputValue,
+          );
+          await tester.pump();
+        }
+        return h;
+      }
+
+      Future<void> waitFinal(ScreenHarness h, String id) async {
+        for (var i = 0; i < 40; i++) {
+          if (h.controller.finalStateFor(testMailbox, id) != null) {
+            break;
+          }
+          await tester.pump(const Duration(milliseconds: 10));
+        }
+        await tester.pumpAndSettle();
+      }
+
+      final simplePayload = await testPayload(
+        reason: 'Publicar la versión 1.2.0',
+        command: const ['/usr/bin/npm', 'publish'],
+        inputs: const [],
+        createdAt: baseNow,
+        expiresAt: baseNow + 300,
+      );
+      final simple = await unconfirmedHarness(simplePayload);
+      final simpleId = simple.controller.pending.single.id;
+      await scrollAndTap(tester, find.byKey(const ValueKey('approve-button')));
+      await waitFinal(simple, simpleId);
+      expect(find.text('No sabemos si llegó tu respuesta'), findsOneWidget);
+      expect(
+        find.text(
+          'Se perdió la conexión al enviarla. El PC pudo recibir tu aprobación '
+          'y ejecutar el comando. Revísalo en el PC.',
+        ),
+        findsOneWidget,
+      );
+      expect(find.textContaining('No se envió nada'), findsNothing);
+      expect(find.textContaining('El PC canceló'), findsNothing);
+      await cleanup(tester, simple.controller);
+
+      final dataPayload = await testPayload(
+        reason: 'Publicar la versión 1.2.0',
+        command: const ['/usr/bin/npm', 'publish'],
+        inputs: [testInput(saved: '')],
+        createdAt: baseNow,
+        expiresAt: baseNow + 300,
+      );
+      final data = await unconfirmedHarness(
+        dataPayload,
+        inputValue: 'valor-falso',
+      );
+      final dataId = data.controller.pending.single.id;
+      await scrollAndTap(tester, find.byKey(const ValueKey('approve-button')));
+      await waitFinal(data, dataId);
+      expect(
+        find.text(
+          'Se perdió la conexión al enviarla. El PC pudo recibir tu aprobación '
+          'y los datos. Revísalo en el PC.',
+        ),
+        findsOneWidget,
+      );
+      await cleanup(tester, data.controller);
+
+      final noCommandPayload = await testPayload(
+        reason: '¿Borro la rama feature/vieja?',
+        command: const [],
+        inputs: const [],
+        createdAt: baseNow,
+        expiresAt: baseNow + 300,
+      );
+      final noCommand = await unconfirmedHarness(noCommandPayload);
+      final noCommandId = noCommand.controller.pending.single.id;
+      await scrollAndTap(tester, find.byKey(const ValueKey('approve-button')));
+      await waitFinal(noCommand, noCommandId);
+      expect(
+        find.text(
+          'Se perdió la conexión al enviarla. El PC pudo recibir tu aprobación. '
+          'Revísalo en el PC.',
+        ),
+        findsOneWidget,
+      );
+      expect(find.textContaining('ejecutar el comando'), findsNothing);
+      await cleanup(tester, noCommand.controller);
+
+      final deny = await unconfirmedHarness(simplePayload);
+      final denyId = deny.controller.pending.single.id;
+      await scrollAndTap(tester, find.byKey(const ValueKey('deny-button')));
+      await waitFinal(deny, denyId);
+      expect(find.text('No sabemos si llegó tu respuesta'), findsOneWidget);
+      expect(
+        find.text(
+          'Se perdió la conexión al enviarla. Si no llegó, la solicitud vence '
+          'sola y el comando no se ejecuta.',
+        ),
+        findsOneWidget,
+      );
+      expect(find.textContaining('No se envió nada'), findsNothing);
+      expect(find.textContaining('El PC canceló'), findsNothing);
+      await cleanup(tester, deny.controller);
+    },
+  );
 }

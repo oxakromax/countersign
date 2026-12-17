@@ -19,6 +19,7 @@ enum _RequestState {
   expired,
   alreadyAnswered,
   cancelledByPc,
+  unconfirmed,
 }
 
 enum _InputMode { none, saved, typed }
@@ -77,6 +78,8 @@ class _RequestScreenState extends State<RequestScreen>
   bool _messageIsError = false;
   String? _message;
   String? _doneLabel;
+  bool? _uncertainApproving;
+  bool _unconfirmedApproving = false;
 
   AppController get controller => widget.controller;
   PendingRequest get request => widget.request;
@@ -289,6 +292,12 @@ class _RequestScreenState extends State<RequestScreen>
         _expiredFlag = true;
       case RequestFinalState.cancelledByPc:
         _state = _RequestState.cancelledByPc;
+      case RequestFinalState.unconfirmed:
+        _state = _RequestState.unconfirmed;
+        _unconfirmedApproving =
+            controller.finalWasApproval(request.mailbox, request.id) ??
+            _uncertainApproving ??
+            false;
     }
     _clearInputFields();
     _ticker?.cancel();
@@ -598,6 +607,7 @@ class _RequestScreenState extends State<RequestScreen>
       case SubmitOutcome.uncertain:
         // La respuesta ya se firmó y quedó en reintento; los campos escritos
         // dejan de estar en pantalla, pero no se pide otra huella.
+        _uncertainApproving = approving;
         _clearInputFields();
         setState(() {
           _message = null;
@@ -951,6 +961,32 @@ class _RequestScreenState extends State<RequestScreen>
           paragraphs: const [
             'La solicitud ya no existe en el PC. No se envió nada.',
           ],
+          onBack: () => Navigator.of(context).maybePop(),
+        );
+      case _RequestState.unconfirmed:
+        final approved = _unconfirmedApproving;
+        final String message;
+        if (!approved) {
+          message =
+              'Se perdió la conexión al enviarla. Si no llegó, la solicitud '
+              'vence sola y el comando no se ejecuta.';
+        } else if (payload.inputs.isNotEmpty) {
+          message =
+              'Se perdió la conexión al enviarla. El PC pudo recibir tu '
+              'aprobación y los datos. Revísalo en el PC.';
+        } else if (payload.command.isNotEmpty) {
+          message =
+              'Se perdió la conexión al enviarla. El PC pudo recibir tu '
+              'aprobación y ejecutar el comando. Revísalo en el PC.';
+        } else {
+          message =
+              'Se perdió la conexión al enviarla. El PC pudo recibir tu '
+              'aprobación. Revísalo en el PC.';
+        }
+        body = TerminalStateView(
+          icon: Icons.help_outline,
+          title: 'No sabemos si llegó tu respuesta',
+          paragraphs: [message],
           onBack: () => Navigator.of(context).maybePop(),
         );
       case _RequestState.active:

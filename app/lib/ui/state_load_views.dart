@@ -34,8 +34,8 @@ class StateLoadFailedView extends StatelessWidget {
                 ),
                 const SizedBox(height: VbSpace.s12),
                 Text(
-                  'No se cambió nada en este teléfono. Revisa el almacén '
-                  'seguro e inténtalo de nuevo.',
+                  'No se cambió nada en este teléfono. Inténtalo de nuevo. Si '
+                  'sigue igual, reinicia el celular.',
                   style: VbType.body.copyWith(color: colors.secondary),
                 ),
                 const SizedBox(height: VbSpace.s24),

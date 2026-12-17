@@ -80,6 +80,8 @@ Future<GoldenHarness> makeHarness({
   List<RequestEnvelope>? envelopes,
   bool failRead = false,
   String? rawState,
+  Duration retryBaseDelay = const Duration(seconds: 2),
+  Duration retryMaxDelay = const Duration(seconds: 30),
 }) async {
   final security = FakeSecurityService()..failRead = failRead;
   final worker = FakeWorkerClient();
@@ -105,6 +107,8 @@ Future<GoldenHarness> makeHarness({
     clock: clock.call,
     pollInterval: const Duration(hours: 1),
     allowLocalHttp: true,
+    retryBaseDelay: retryBaseDelay,
+    retryMaxDelay: retryMaxDelay,
   );
   await controller.initialize();
   return GoldenHarness(
@@ -712,6 +716,66 @@ Future<AppController> pumpScenario(
         textScale: textScale,
       );
       return h.controller;
+    case 'estado_sin_confirmar_aprobacion':
+    case 'estado_sin_confirmar_datos':
+    case 'estado_sin_confirmar_rechazo':
+      final withData = scenario == 'estado_sin_confirmar_datos';
+      final payload = await testPayload(
+        requester: 'Claude',
+        host: 'oxa-pc',
+        reason: 'Publicar la versión 1.2.0',
+        command: const ['/usr/bin/npm', 'publish'],
+        inputs: withData
+            ? [testInput(name: 'NPM_TOKEN', label: 'Token de npm', saved: '')]
+            : const [],
+        createdAt: baseNow,
+        expiresAt: baseNow + 272,
+      );
+      final h = await makeHarness(
+        pairings: [testStoredPairing(pcName: 'oxa-pc')],
+        envelopes: [await makeEnvelope(payload: payload)],
+        retryBaseDelay: const Duration(milliseconds: 20),
+        retryMaxDelay: const Duration(milliseconds: 40),
+      );
+      useVectorSigner(h.security);
+      var calls = 0;
+      h.worker.onUpload = (_) async {
+        calls++;
+        if (calls == 1) {
+          throw const WorkerException(WorkerErrorKind.offline);
+        }
+        return ResponseUploadResult.cancelledByPc;
+      };
+      final pending = h.controller.pending.single;
+      await pumpScreen(
+        tester,
+        RequestScreen(controller: h.controller, request: pending),
+        brightness: brightness,
+        textScale: textScale,
+      );
+      if (withData) {
+        await tester.enterText(
+          find.byKey(const ValueKey('input-field-NPM_TOKEN')),
+          'valor-falso',
+        );
+        await unfocus(tester);
+      }
+      if (scenario == 'estado_sin_confirmar_rechazo') {
+        await scrollAndTap(tester, find.byKey(const ValueKey('deny-button')));
+      } else {
+        await scrollAndTap(
+          tester,
+          find.byKey(const ValueKey('approve-button')),
+        );
+      }
+      for (var i = 0; i < 40; i++) {
+        if (h.controller.finalStateFor(testMailbox, pending.id) != null) {
+          break;
+        }
+        await tester.pump(const Duration(milliseconds: 10));
+      }
+      await tester.pumpAndSettle();
+      return h.controller;
     case 'estado_cancelada_pc':
       final payload = await testPayload(
         requester: 'Claude',
@@ -813,6 +877,9 @@ void main() {
     'estado_huella_no_disponible',
     'estado_huellas_cambiadas',
     'estado_cancelada_pc',
+    'estado_sin_confirmar_aprobacion',
+    'estado_sin_confirmar_datos',
+    'estado_sin_confirmar_rechazo',
     'estado_error_lectura',
     'estado_datos_danados',
   ];

@@ -79,7 +79,13 @@ enum SubmitOutcome {
   failed,
 }
 
-enum RequestFinalState { approved, rejected, expired, cancelledByPc }
+enum RequestFinalState {
+  approved,
+  rejected,
+  expired,
+  cancelledByPc,
+  unconfirmed,
+}
 
 enum StateLoadProblem { none, failed, corrupt }
 
@@ -204,6 +210,7 @@ class AppController extends ChangeNotifier {
   final Map<String, RequestFinalState> _requestFinals =
       <String, RequestFinalState>{};
   final Map<String, int> _requestFinalExpiry = <String, int>{};
+  final Map<String, bool> _requestFinalApproving = <String, bool>{};
   final Set<String> _inFlightKeys = <String>{};
 
   bool get isInitialized => _initialized;
@@ -231,6 +238,9 @@ class AppController extends ChangeNotifier {
 
   RequestFinalState? finalStateFor(String mailbox, String id) =>
       _requestFinals['$mailbox/$id'];
+
+  bool? finalWasApproval(String mailbox, String id) =>
+      _requestFinalApproving['$mailbox/$id'];
 
   int nowSeconds() => _clock().millisecondsSinceEpoch ~/ 1000;
 
@@ -468,7 +478,7 @@ class AppController extends ChangeNotifier {
     for (final key in List<String>.of(_pendingUploads.keys)) {
       final pending = _pendingUploads[key];
       if (pending != null && now >= pending.request.expiresAt) {
-        _finishPendingUpload(key, RequestFinalState.expired);
+        unawaited(_finishPendingUpload(key, RequestFinalState.unconfirmed));
       }
     }
     _pending = _pending
@@ -767,6 +777,7 @@ class AppController extends ChangeNotifier {
     _requestFinalExpiry.removeWhere((key, expiry) {
       if (now >= expiry) {
         _requestFinals.remove(key);
+        _requestFinalApproving.remove(key);
         return true;
       }
       return false;
@@ -783,18 +794,47 @@ class AppController extends ChangeNotifier {
     pending?.timer?.cancel();
   }
 
-  void _finishPendingUpload(String key, RequestFinalState state) {
+  bool _isUncertainWorkerError(WorkerException error) {
+    switch (error.kind) {
+      case WorkerErrorKind.offline:
+      case WorkerErrorKind.badResponse:
+        return true;
+      case WorkerErrorKind.conflict:
+      case WorkerErrorKind.unauthorized:
+      case WorkerErrorKind.notFound:
+      case WorkerErrorKind.gone:
+        return false;
+      case WorkerErrorKind.server:
+        final status = error.statusCode;
+        if (status == 429) {
+          return true;
+        }
+        // Los demás 4xx son definitivos; un 5xx o una respuesta inesperada
+        // deja la duda de si el Worker alcanzó a guardar la respuesta.
+        return !(status != null && status >= 400 && status <= 499);
+    }
+  }
+
+  Future<void> _finishPendingUpload(String key, RequestFinalState state) async {
     final pending = _pendingUploads.remove(key);
     pending?.timer?.cancel();
     if (pending == null) {
       return;
     }
-    if (state == RequestFinalState.expired ||
+    if (state == RequestFinalState.unconfirmed) {
+      _markAnswered(pending.request);
+      pending.applyOnSent?.call();
+      _requestFinalApproving[key] =
+          pending.finalOnSent == RequestFinalState.approved;
+    } else if (state == RequestFinalState.expired ||
         state == RequestFinalState.cancelledByPc) {
       _removePending(pending.request);
     }
     _setFinal(key, state, pending.request.expiresAt);
     _notify();
+    if (state == RequestFinalState.unconfirmed) {
+      await _persistSafe();
+    }
   }
 
   Duration _retryDelayFor(int attempt) {
@@ -817,6 +857,7 @@ class AppController extends ChangeNotifier {
     final key = request.key;
     _requestFinals.remove(key);
     _requestFinalExpiry.remove(key);
+    _requestFinalApproving.remove(key);
     final pending = _PendingUpload(
       request: request,
       wire: wire,
@@ -838,7 +879,7 @@ class AppController extends ChangeNotifier {
     }
     final remaining = pending.request.expiresAt - nowSeconds();
     if (remaining <= 0) {
-      _finishPendingUpload(key, RequestFinalState.expired);
+      unawaited(_finishPendingUpload(key, RequestFinalState.unconfirmed));
       return;
     }
     pending.attempt++;
@@ -862,7 +903,7 @@ class AppController extends ChangeNotifier {
       return;
     }
     if (nowSeconds() >= pending.request.expiresAt) {
-      _finishPendingUpload(key, RequestFinalState.expired);
+      await _finishPendingUpload(key, RequestFinalState.unconfirmed);
       return;
     }
     pending.sending = true;
@@ -873,7 +914,7 @@ class AppController extends ChangeNotifier {
     } on ProtocolException {
       _inFlightKeys.remove(key);
       pending.sending = false;
-      _finishPendingUpload(key, RequestFinalState.expired);
+      await _finishPendingUpload(key, RequestFinalState.unconfirmed);
       return;
     }
     try {
@@ -899,9 +940,8 @@ class AppController extends ChangeNotifier {
           _setFinal(key, pending.finalOnSent, pending.request.expiresAt);
           _notify();
         case ResponseUploadResult.expired:
-          _finishPendingUpload(key, RequestFinalState.expired);
         case ResponseUploadResult.cancelledByPc:
-          _finishPendingUpload(key, RequestFinalState.cancelledByPc);
+          await _finishPendingUpload(key, RequestFinalState.unconfirmed);
       }
     } on WorkerException catch (error) {
       _inFlightKeys.remove(key);
@@ -909,21 +949,21 @@ class AppController extends ChangeNotifier {
       if (_pendingUploads[key] != pending) {
         return;
       }
-      switch (error.kind) {
-        case WorkerErrorKind.conflict:
-          _markAnswered(pending.request);
-          pending.applyOnSent?.call();
-          await _persistSafe();
-          _removePendingUpload(key);
-          _setFinal(key, pending.finalOnSent, pending.request.expiresAt);
-          _notify();
-        case WorkerErrorKind.gone:
-          _finishPendingUpload(key, RequestFinalState.expired);
-        case WorkerErrorKind.notFound:
-          _finishPendingUpload(key, RequestFinalState.cancelledByPc);
-        default:
-          _scheduleRetry(pending);
+      if (_isUncertainWorkerError(error)) {
+        _scheduleRetry(pending);
+        return;
       }
+      if (error.kind == WorkerErrorKind.conflict) {
+        _markAnswered(pending.request);
+        pending.applyOnSent?.call();
+        await _persistSafe();
+        _removePendingUpload(key);
+        _setFinal(key, pending.finalOnSent, pending.request.expiresAt);
+        _notify();
+        return;
+      }
+      // 404, 410, 401 u otro 4xx definitivo tras un envío incierto.
+      await _finishPendingUpload(key, RequestFinalState.unconfirmed);
     } catch (_) {
       _inFlightKeys.remove(key);
       pending.sending = false;
@@ -993,15 +1033,16 @@ class AppController extends ChangeNotifier {
           return const SubmitResult(SubmitOutcome.cancelledByPc);
       }
     } on WorkerException catch (error) {
+      if (_isUncertainWorkerError(error)) {
+        _queuePendingUpload(
+          request,
+          wire,
+          applyOnSent: applyOnSent,
+          finalOnSent: finalOnSent,
+        );
+        return const SubmitResult(SubmitOutcome.uncertain);
+      }
       switch (error.kind) {
-        case WorkerErrorKind.offline:
-          _queuePendingUpload(
-            request,
-            wire,
-            applyOnSent: applyOnSent,
-            finalOnSent: finalOnSent,
-          );
-          return const SubmitResult(SubmitOutcome.uncertain);
         case WorkerErrorKind.conflict:
           _markAnswered(request);
           await _persistSafe();
