@@ -5,6 +5,12 @@ cifrado de extremo a extremo y llega solo al comando que lo necesita.
 
 ```sh
 vb pedir --motivo "publicar el paquete" --env NPM_TOKEN -- npm publish
+
+# varios datos a la vez, reutilizando credenciales guardadas en el celular
+vb pedir --motivo "subir respaldo" --env AWS_KEY=@aws-id --env AWS_SECRET=@aws-clave -- ./respaldo.sh
+
+# solo aprobar o rechazar
+vb aprobar --motivo "¿Borro la rama vieja?"
 ```
 
 En construcción. Ver [plan](docs/PLAN.md), [protocolo](docs/PROTOCOLO.md) y [amenazas](docs/AMENAZAS.md).

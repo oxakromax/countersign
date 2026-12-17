@@ -9,5 +9,9 @@ servicio de push que lean, alteren o reenvíen datos; reutilizar aprobaciones vi
 - Un celular comprometido con root.
 - El Worker puede negar el servicio u observar horarios y tamaños.
 
+**Credenciales guardadas:** un agente engañado puede pedir una credencial válida para un comando dañino. Por eso cada
+uso muestra el comando exacto, exige huella y advierte si el programa es nuevo para esa credencial. Perder el celular
+significa perder las credenciales guardadas, no exponerlas.
+
 **Regla para `sudo` (etapa 2):** la clave pública del celular vive en un archivo de root, y la solicitud y la
 verificación ocurren en el helper de root. Nunca se confía en un "aprobado" que informe un proceso del usuario.

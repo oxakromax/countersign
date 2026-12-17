@@ -46,36 +46,60 @@ QR: `vistobueno://pair?d=` + b64 de `{"v":1,"u":urlWorker,"m":mailbox,"k":b64(S)
 `P` son los bytes JSON de:
 
 ```json
-{"v":1,"id":"…","kind":"secret","label":"NPM_TOKEN","reason":"…","command":["npm","publish"],
+{"v":1,"id":"…","reason":"…","command":["/usr/bin/npm","publish"],
+ "inputs":[{"name":"NPM_TOKEN","label":"Token de npm","type":"secret","saved":"npm-publicar"}],
  "cwd":"/…","host":"…","requester":"claude","createdAt":0,"expiresAt":0,"ephPub":"b64 X25519"}
 ```
 
-- `kind` es `secret` o `approval`. En `approval`, `ephPub` y `label` son `""`.
+- `inputs` tiene de 0 a 8 campos. Con 0 es una aprobación simple y `ephPub` es `""`. Siempre es una lista, nunca `null`.
+- `name`: `^[A-Za-z_][A-Za-z0-9_]{0,63}$`, sin repetir. `type`: `secret` (oculto) o `text` (visible).
+- `label`: texto para la persona, hasta 80 caracteres; puede ser `""`.
+- `saved`: nombre de la credencial guardada que se pide usar, `^[a-z0-9][a-z0-9._-]{0,63}$`, o `""`. Es solo una
+  sugerencia del PC: ver "Credenciales guardadas".
+- `command` puede estar vacío (`[]`) cuando no se va a ejecutar nada.
 - `signed = LP("vistobueno/v1/request", mailbox, id, P)`; `sig = Ed25519(pcSig, signed)`;
   `requestHash = SHA-256(signed)`.
 - Caja: `box = AES-GCM(kMeta, nonce, JSON {"p":b64(P),"s":b64(sig)}, aad)` con
   `aad = LP("vistobueno/v1/request-box", mailbox, id, decimal(expiresAt))`.
 
 El celular **debe** rechazar si: falla GCM o la firma; `v`, `id` o `expiresAt` de `P` no coinciden con el
-sobre; ya venció; `createdAt` está más de 120 s en el futuro; o ya respondió ese `id`.
+sobre; ya venció; `createdAt` está más de 120 s en el futuro; ya respondió ese `id`; o `inputs` no cumple
+las reglas de arriba.
 
 ## Respuesta
 
-Aprobar un secreto:
+Aprobar una solicitud con campos:
 
 1. Par X25519 efímero del celular; `Z = X25519(ephPhone, ephPub)`. Rechazar `Z` todo ceros.
 2. `k = HKDF(ikm=Z, salt=requestHash, info=LP("vistobueno/v1/secret", ephPub, ephPhonePub))`.
-3. Relleno: `uint32be(largo) || secreto || ceros` hasta el siguiente múltiplo de 256. Máximo 16384 bytes de secreto.
+3. `V` son los bytes JSON de la lista de valores, **en el mismo orden que `inputs`** y con el mismo largo: `["valor1","valor2"]`.
+   Relleno: `uint32be(largo) || V || ceros` hasta el siguiente múltiplo de 256. `V` mide 16384 bytes como máximo.
+   Es todo o nada: no hay aprobaciones parciales.
 4. `ct = AES-GCM(k, nonce, relleno, LP("vistobueno/v1/secret-box", mailbox, id))`.
 
 `B` son los bytes JSON de
 `{"v":1,"id":"…","requestHash":"b64","decision":"approve","ephPub":"…","nonce":"…","ct":"…","decidedAt":0}`.
-En `approval` y en rechazos, `ephPub`, `nonce` y `ct` son `""`.
+En solicitudes sin campos y en rechazos, `ephPub`, `nonce` y `ct` son `""`.
 
 Autenticación sobre `LP("vistobueno/v1/response", mailbox, id, requestHash, B)`:
 
 - `approve`: `alg="ES256"`, firma ECDSA P-256/SHA-256 en **DER** con `phSig`, tras la biometría.
 - `deny`: `alg="HS256"`, HMAC con `kMac`. No pide huella. Un `approve` con HS256 **siempre** se rechaza.
+
+## Credenciales guardadas
+
+Viven solo en el celular, por emparejamiento, y el PC únicamente conoce el nombre que pide.
+
+- Si existe una credencial con el nombre `saved`, la app ofrece usarla; si no, muestra el campo vacío con la opción
+  "Guardar en este celular", **apagada** por defecto. La persona siempre puede escribir otro valor.
+- **Cada uso requiere huella** y ver la solicitud completa. No hay aprobación automática ni "recordar permiso".
+- La app guarda con cada credencial los pares (ejecutable `command[0]`, `name`) ya aprobados y advierte cuando el par es nuevo.
+- La respuesta es idéntica si el valor se escribió o estaba guardado. La app no informa al PC qué credenciales existen.
+- Los valores se cifran con una clave AES-256-GCM de Android Keystore propia, no exportable, que exige biometría fuerte
+  reciente (10 s) y se invalida si cambian las huellas registradas. No se respaldan ni se muestran: solo se usan,
+  reemplazan, renombran o borran. Desemparejar las borra.
+- Orden para pedir una sola huella: `initSign` → `BiometricPrompt` con `CryptoObject(Signature)` → descifrar credenciales →
+  cifrar la respuesta → `update` y `sign`.
 
 ## API del Worker
 
