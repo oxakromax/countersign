@@ -4,7 +4,7 @@ set -euo pipefail
 raiz=$(cd "$(dirname "$0")/.." && pwd)
 tmp=$(mktemp -d)
 puerto=${VB_E2E_PORT:-8799}
-token="token-falso-$RANDOM$RANDOM"
+token="token-falso-de-prueba-con-largo-suficiente-$RANDOM$RANDOM"
 pid=
 fin() {
   [ -z "$pid" ] || kill -- "-$pid" 2>/dev/null || true
