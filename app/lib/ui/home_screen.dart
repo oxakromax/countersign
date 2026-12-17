@@ -1,0 +1,402 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+
+import '../protocol/protocol.dart' show inputTypeSecret;
+import '../state/app_controller.dart';
+import 'common.dart';
+import 'pair_screen.dart';
+import 'request_screen.dart';
+import 'state_views.dart';
+import 'theme.dart';
+
+class HomeScreen extends StatefulWidget {
+  const HomeScreen({super.key, required this.controller});
+
+  final AppController controller;
+
+  @override
+  State<HomeScreen> createState() => _HomeScreenState();
+}
+
+class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
+  Timer? _tickTimer;
+  Timer? _pollTimer;
+
+  AppController get controller => widget.controller;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _tickTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (!mounted) {
+        return;
+      }
+      controller.expireLocally();
+      setState(() {});
+    });
+    _pollTimer = Timer.periodic(controller.pollInterval, (_) {
+      if (!mounted) {
+        return;
+      }
+      unawaited(controller.refresh());
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) {
+        unawaited(controller.refresh());
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    _tickTimer?.cancel();
+    _pollTimer?.cancel();
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && mounted) {
+      unawaited(controller.refresh());
+      setState(() {});
+    }
+  }
+
+  Future<void> _openPairing() async {
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (_) => PairScreen(controller: controller),
+      ),
+    );
+    if (mounted) {
+      await controller.refresh();
+    }
+  }
+
+  Future<void> _openRequest(PendingRequest pending) async {
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (_) => RequestScreen(controller: controller, request: pending),
+      ),
+    );
+    if (mounted) {
+      await controller.refresh();
+    }
+  }
+
+  String _countLabel(int count) {
+    if (count == 0) {
+      return 'Solicitudes';
+    }
+    return '$count ${count == 1 ? 'solicitud' : 'solicitudes'}';
+  }
+
+  String _inputSummary(PendingRequest pending) {
+    final payload = pending.payload;
+    if (payload.inputs.isEmpty) {
+      return payload.command.isEmpty
+          ? 'Pide permiso, sin comando'
+          : 'Pide permiso';
+    }
+    final count = payload.inputs.length;
+    final allSecret = payload.inputs.every(
+      (input) => input.type == inputTypeSecret,
+    );
+    if (allSecret) {
+      return 'Pide $count ${count == 1 ? 'secreto' : 'secretos'}';
+    }
+    return 'Pide $count ${count == 1 ? 'dato' : 'datos'}';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: controller,
+      builder: (context, _) {
+        final colors = VbColors.of(context);
+        final now = controller.nowSeconds();
+        final visiblePending = controller.pending
+            .where(
+              (pending) =>
+                  now < pending.expiresAt &&
+                  !controller.isAnswered(pending.mailbox, pending.id),
+            )
+            .toList(growable: false);
+        return Scaffold(
+          appBar: AppBar(
+            title: Text(
+              controller.requiresRepair
+                  ? 'Solicitudes'
+                  : _countLabel(visiblePending.length),
+            ),
+          ),
+          body: controller.requiresRepair
+              ? RepairView(controller: controller)
+              : Column(
+                  children: [
+                    if (controller.offline)
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(
+                          VbSpace.screenPadding,
+                          0,
+                          VbSpace.screenPadding,
+                          VbSpace.s8,
+                        ),
+                        child: WarningNotice(
+                          icon: Icons.cloud_off,
+                          message: 'Sin conexión. Reintentando.',
+                          rounded: false,
+                          liveRegion: true,
+                        ),
+                      )
+                    else if (controller.hasSyncError)
+                      const Padding(
+                        padding: EdgeInsets.fromLTRB(
+                          VbSpace.screenPadding,
+                          0,
+                          VbSpace.screenPadding,
+                          VbSpace.s8,
+                        ),
+                        child: WarningNotice(
+                          icon: Icons.error_outline,
+                          message:
+                              'Algunos PCs no respondieron. '
+                              'Desliza hacia abajo para reintentar.',
+                          rounded: false,
+                          liveRegion: true,
+                        ),
+                      ),
+                    if (controller.biometricUnavailable)
+                      const Padding(
+                        padding: EdgeInsets.fromLTRB(
+                          VbSpace.screenPadding,
+                          0,
+                          VbSpace.screenPadding,
+                          VbSpace.s8,
+                        ),
+                        child: WarningNotice(
+                          icon: Icons.fingerprint,
+                          title: 'Huella no disponible',
+                          message:
+                              'Puedes rechazar solicitudes, pero para '
+                              'aprobar necesitas configurar una huella.',
+                        ),
+                      ),
+                    Expanded(
+                      child: RefreshIndicator(
+                        onRefresh: controller.refresh,
+                        child: ListView(
+                          physics: const AlwaysScrollableScrollPhysics(),
+                          padding: const EdgeInsets.fromLTRB(
+                            VbSpace.screenPadding,
+                            VbSpace.s4,
+                            VbSpace.screenPadding,
+                            VbSpace.s24,
+                          ),
+                          children: [
+                            if (controller.pairings.isEmpty)
+                              _EmptyHome(
+                                icon: Icons.computer,
+                                title: 'Empareja tu PC',
+                                message:
+                                    'Escanea el código QR que muestra tu '
+                                    'PC para empezar a recibir solicitudes.',
+                                action: FilledButton(
+                                  key: const ValueKey('empty-pair-button'),
+                                  onPressed: _openPairing,
+                                  child: const Text('Emparejar PC'),
+                                ),
+                              )
+                            else if (visiblePending.isEmpty)
+                              _EmptyHome(
+                                icon: Icons.check_circle_outline,
+                                title: 'Nada por responder',
+                                message:
+                                    'Cuando un agente en '
+                                    '${escapeUntrusted(controller.pairings.map((p) => p.pcName).join(', '))} '
+                                    'necesite un dato o un permiso, aparecerá aquí.',
+                                footer:
+                                    'Última conexión: '
+                                    '${formatLastConnection(controller.lastConnectedAt, now)}',
+                              )
+                            else
+                              for (final pending in visiblePending) ...[
+                                _PendingCard(
+                                  pending: pending,
+                                  nowSeconds: now,
+                                  summary: _inputSummary(pending),
+                                  onTap: () => _openRequest(pending),
+                                ),
+                                const SizedBox(height: VbSpace.s12),
+                              ],
+                            if (controller.pairings.isNotEmpty &&
+                                visiblePending.isEmpty) ...[
+                              const SizedBox(height: VbSpace.s20),
+                              Center(
+                                child: Text(
+                                  'Desliza hacia abajo para actualizar',
+                                  style: VbType.secondary.copyWith(
+                                    color: colors.secondary,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+        );
+      },
+    );
+  }
+}
+
+class _EmptyHome extends StatelessWidget {
+  const _EmptyHome({
+    required this.icon,
+    required this.title,
+    required this.message,
+    this.footer,
+    this.action,
+  });
+
+  final IconData icon;
+  final String title;
+  final String message;
+  final String? footer;
+  final Widget? action;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = VbColors.of(context);
+    return Padding(
+      padding: const EdgeInsets.symmetric(
+        horizontal: VbSpace.s8,
+        vertical: VbSpace.s32,
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(icon, size: VbSpace.s40, color: colors.text),
+          const SizedBox(height: VbSpace.s16),
+          Semantics(
+            header: true,
+            child: Text(
+              title,
+              style: VbType.reason.copyWith(color: colors.text),
+            ),
+          ),
+          const SizedBox(height: VbSpace.s8),
+          Text(message, style: VbType.body.copyWith(color: colors.secondary)),
+          if (footer != null) ...[
+            const SizedBox(height: VbSpace.s12),
+            Text(
+              footer!,
+              style: VbType.secondary.copyWith(color: colors.secondary),
+            ),
+          ],
+          if (action != null) ...[const SizedBox(height: VbSpace.s20), action!],
+        ],
+      ),
+    );
+  }
+}
+
+class _PendingCard extends StatelessWidget {
+  const _PendingCard({
+    required this.pending,
+    required this.nowSeconds,
+    required this.summary,
+    required this.onTap,
+  });
+
+  final PendingRequest pending;
+  final int nowSeconds;
+  final String summary;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = VbColors.of(context);
+    final payload = pending.payload;
+    final remaining = pending.expiresAt - nowSeconds;
+    final command = payload.command.map(escapeUntrusted).join(' ');
+    return VbCard(
+      onTap: onTap,
+      semanticLabel:
+          'Abrir solicitud de ${escapeUntrusted(payload.requester)} '
+          'en ${escapeUntrusted(payload.host)}: '
+          '${escapeUntrusted(payload.reason)}',
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Wrap(
+            spacing: VbSpace.s8,
+            runSpacing: VbSpace.s4,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              Text.rich(
+                TextSpan(
+                  children: [
+                    TextSpan(
+                      text: escapeUntrusted(payload.requester),
+                      style: VbType.secondary.copyWith(
+                        color: colors.text,
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
+                    TextSpan(
+                      text: ' en ',
+                      style: VbType.secondary.copyWith(color: colors.secondary),
+                    ),
+                    TextSpan(
+                      text: escapeUntrusted(payload.host),
+                      style: VbType.secondary.copyWith(
+                        color: colors.text,
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              Semantics(
+                label: 'Tiempo restante: ${spokenRemaining(remaining)}',
+                child: Text(
+                  'Vence en ${formatRemaining(remaining)}',
+                  key: ValueKey('countdown-${pending.id}'),
+                  style: VbType.secondary.copyWith(
+                    color: colors.secondary,
+                    fontFamily: VbType.mono,
+                    fontWeight: FontWeight.w500,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: VbSpace.s4),
+          UntrustedText(
+            payload.reason.isEmpty ? '(sin motivo)' : payload.reason,
+            style: VbType.cardTitle.copyWith(color: colors.text),
+          ),
+          if (payload.command.isNotEmpty) ...[
+            const SizedBox(height: VbSpace.s4),
+            UntrustedText(
+              command,
+              style: VbType.monoBody.copyWith(color: colors.secondary),
+            ),
+          ],
+          const SizedBox(height: VbSpace.s8),
+          Text(
+            summary,
+            style: VbType.secondary.copyWith(color: colors.secondary),
+          ),
+        ],
+      ),
+    );
+  }
+}

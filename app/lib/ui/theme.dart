@@ -1,0 +1,490 @@
+import 'package:flutter/material.dart';
+
+/// Colores, medidas y tipografía de la app en un solo lugar.
+class VbColors extends ThemeExtension<VbColors> {
+  const VbColors({
+    required this.background,
+    required this.surface,
+    required this.text,
+    required this.secondary,
+    required this.line,
+    required this.controlBorder,
+    required this.primary,
+    required this.onPrimary,
+    required this.selection,
+    required this.warningBackground,
+    required this.warningText,
+    required this.warningBorder,
+    required this.bad,
+  });
+
+  final Color background;
+  final Color surface;
+  final Color text;
+  final Color secondary;
+  final Color line;
+  final Color controlBorder;
+  final Color primary;
+  final Color onPrimary;
+  final Color selection;
+  final Color warningBackground;
+  final Color warningText;
+  final Color warningBorder;
+  final Color bad;
+
+  static const VbColors light = VbColors(
+    background: Color(0xFFF7F7F5),
+    surface: Color(0xFFFFFFFF),
+    text: Color(0xFF1B1D22),
+    secondary: Color(0xFF5A5E68),
+    line: Color(0xFFD3D4D1),
+    controlBorder: Color(0xFF7B7F88),
+    primary: Color(0xFF27407A),
+    onPrimary: Color(0xFFFFFFFF),
+    selection: Color(0xFFE6EAF4),
+    warningBackground: Color(0xFFFDEECB),
+    warningText: Color(0xFF5C3D00),
+    warningBorder: Color(0xFFA87400),
+    bad: Color(0xFF9C2B22),
+  );
+
+  static const VbColors dark = VbColors(
+    background: Color(0xFF121317),
+    surface: Color(0xFF1C1E24),
+    text: Color(0xFFECEEF2),
+    secondary: Color(0xFFA9ADB8),
+    line: Color(0xFF363943),
+    controlBorder: Color(0xFF858A96),
+    primary: Color(0xFFB3C5F5),
+    onPrimary: Color(0xFF13234D),
+    selection: Color(0xFF27304A),
+    warningBackground: Color(0xFF3D2E0C),
+    warningText: Color(0xFFFFDF9A),
+    warningBorder: Color(0xFFD09B2C),
+    bad: Color(0xFFFFB4A9),
+  );
+
+  static VbColors of(BuildContext context) {
+    final colors = Theme.of(context).extension<VbColors>();
+    if (colors != null) {
+      return colors;
+    }
+    return Theme.of(context).brightness == Brightness.dark ? dark : light;
+  }
+
+  @override
+  VbColors copyWith({
+    Color? background,
+    Color? surface,
+    Color? text,
+    Color? secondary,
+    Color? line,
+    Color? controlBorder,
+    Color? primary,
+    Color? onPrimary,
+    Color? selection,
+    Color? warningBackground,
+    Color? warningText,
+    Color? warningBorder,
+    Color? bad,
+  }) {
+    return VbColors(
+      background: background ?? this.background,
+      surface: surface ?? this.surface,
+      text: text ?? this.text,
+      secondary: secondary ?? this.secondary,
+      line: line ?? this.line,
+      controlBorder: controlBorder ?? this.controlBorder,
+      primary: primary ?? this.primary,
+      onPrimary: onPrimary ?? this.onPrimary,
+      selection: selection ?? this.selection,
+      warningBackground: warningBackground ?? this.warningBackground,
+      warningText: warningText ?? this.warningText,
+      warningBorder: warningBorder ?? this.warningBorder,
+      bad: bad ?? this.bad,
+    );
+  }
+
+  @override
+  VbColors lerp(ThemeExtension<VbColors>? other, double t) {
+    if (other is! VbColors) {
+      return this;
+    }
+    return VbColors(
+      background: Color.lerp(background, other.background, t)!,
+      surface: Color.lerp(surface, other.surface, t)!,
+      text: Color.lerp(text, other.text, t)!,
+      secondary: Color.lerp(secondary, other.secondary, t)!,
+      line: Color.lerp(line, other.line, t)!,
+      controlBorder: Color.lerp(controlBorder, other.controlBorder, t)!,
+      primary: Color.lerp(primary, other.primary, t)!,
+      onPrimary: Color.lerp(onPrimary, other.onPrimary, t)!,
+      selection: Color.lerp(selection, other.selection, t)!,
+      warningBackground: Color.lerp(
+        warningBackground,
+        other.warningBackground,
+        t,
+      )!,
+      warningText: Color.lerp(warningText, other.warningText, t)!,
+      warningBorder: Color.lerp(warningBorder, other.warningBorder, t)!,
+      bad: Color.lerp(bad, other.bad, t)!,
+    );
+  }
+}
+
+class VbSpace {
+  static const double zero = 0;
+  static const double s2 = 2;
+  static const double s4 = 4;
+  static const double s6 = 6;
+  static const double s8 = 8;
+  static const double s10 = 10;
+  static const double s12 = 12;
+  static const double s14 = 14;
+  static const double s16 = 16;
+  static const double s18 = 18;
+  static const double s20 = 20;
+  static const double s24 = 24;
+  static const double s28 = 28;
+  static const double s32 = 32;
+  static const double s36 = 36;
+  static const double s40 = 40;
+  static const double screenPadding = 20;
+  static const double cardPadding = 16;
+  static const double iconTarget = 48;
+  static const double iconSize = 24;
+  static const double buttonHeight = 56;
+  static const double fieldMinHeight = 56;
+  static const double optionMinHeight = 56;
+  static const double rowMinHeight = 72;
+  static const double navTarget = 48;
+  static const double maxBodyWidth = 560;
+  static const double radiusSmall = 4;
+  static const double radiusField = 12;
+  static const double radiusCard = 16;
+  static const double radiusButton = 28;
+  static const double border = 1;
+  static const double borderSelected = 2;
+  static const double countdownLetterSpacing = 2;
+  static const double sasLetterSpacing = 4;
+  static const double divider = 1;
+  static const double dialogMaxWidth = 340;
+  static const double radioOuter = 20;
+  static const double radioInner = 8;
+}
+
+class VbType {
+  static const String sans = 'Roboto';
+  static const String mono = 'RobotoMono';
+
+  static const TextStyle body = TextStyle(
+    fontFamily: sans,
+    fontSize: 16,
+    height: 1.45,
+    fontWeight: FontWeight.w400,
+  );
+  static const TextStyle secondary = TextStyle(
+    fontFamily: sans,
+    fontSize: 14,
+    height: 1.4,
+    fontWeight: FontWeight.w400,
+  );
+  static const TextStyle label = TextStyle(
+    fontFamily: sans,
+    fontSize: 14,
+    height: 1.4,
+    fontWeight: FontWeight.w500,
+  );
+  static const TextStyle reason = TextStyle(
+    fontFamily: sans,
+    fontSize: 24,
+    height: 1.25,
+    fontWeight: FontWeight.w500,
+  );
+  static const TextStyle title = TextStyle(
+    fontFamily: sans,
+    fontSize: 20,
+    height: 1.3,
+    fontWeight: FontWeight.w500,
+  );
+  static const TextStyle button = TextStyle(
+    fontFamily: sans,
+    fontSize: 16,
+    height: 1.2,
+    fontWeight: FontWeight.w500,
+  );
+  static const TextStyle monoBody = TextStyle(
+    fontFamily: mono,
+    fontSize: 15,
+    height: 1.4,
+    fontWeight: FontWeight.w400,
+  );
+  static const TextStyle monoBold = TextStyle(
+    fontFamily: mono,
+    fontSize: 16,
+    height: 1.4,
+    fontWeight: FontWeight.w600,
+  );
+  static const TextStyle cardTitle = TextStyle(
+    fontFamily: sans,
+    fontSize: 18,
+    height: 1.3,
+    fontWeight: FontWeight.w500,
+  );
+  static const TextStyle monoSmall = TextStyle(
+    fontFamily: mono,
+    fontSize: 13,
+    height: 1.4,
+    fontWeight: FontWeight.w400,
+  );
+  static const TextStyle monoFooter = TextStyle(
+    fontFamily: mono,
+    fontSize: 14,
+    height: 1.4,
+    fontWeight: FontWeight.w400,
+  );
+  static const TextStyle sas = TextStyle(
+    fontFamily: mono,
+    fontSize: 44,
+    height: 1.2,
+    fontWeight: FontWeight.w600,
+    letterSpacing: VbSpace.sasLetterSpacing,
+  );
+}
+
+ThemeData buildVbTheme(Brightness brightness) {
+  final colors = brightness == Brightness.dark ? VbColors.dark : VbColors.light;
+  final scheme =
+      ColorScheme.fromSeed(
+        seedColor: colors.primary,
+        brightness: brightness,
+        primary: colors.primary,
+        onPrimary: colors.onPrimary,
+        secondary: colors.primary,
+        onSecondary: colors.onPrimary,
+        error: colors.bad,
+        onError: brightness == Brightness.dark
+            ? const Color(0xFF1B1D22)
+            : const Color(0xFFFFFFFF),
+        surface: colors.surface,
+        onSurface: colors.text,
+        outline: colors.controlBorder,
+        outlineVariant: colors.line,
+      ).copyWith(
+        surfaceContainerHighest: colors.selection,
+        surfaceContainer: colors.surface,
+        surfaceContainerLow: colors.surface,
+        surfaceTint: Colors.transparent,
+      );
+  final textTheme = TextTheme(
+    bodyLarge: VbType.body.copyWith(color: colors.text),
+    bodyMedium: VbType.secondary.copyWith(color: colors.secondary),
+    bodySmall: VbType.secondary.copyWith(color: colors.secondary),
+    labelLarge: VbType.label.copyWith(color: colors.text),
+    labelMedium: VbType.label.copyWith(color: colors.secondary),
+    titleLarge: VbType.title.copyWith(color: colors.text),
+    titleMedium: VbType.label.copyWith(color: colors.text, fontSize: 16),
+    headlineMedium: VbType.reason.copyWith(color: colors.text),
+  );
+  return ThemeData(
+    useMaterial3: true,
+    brightness: brightness,
+    fontFamily: VbType.sans,
+    scaffoldBackgroundColor: colors.background,
+    canvasColor: colors.background,
+    colorScheme: scheme,
+    extensions: <ThemeExtension<dynamic>>[colors],
+    textTheme: textTheme,
+    dividerColor: colors.line,
+    splashFactory: NoSplash.splashFactory,
+    highlightColor: Colors.transparent,
+    appBarTheme: AppBarTheme(
+      backgroundColor: colors.background,
+      foregroundColor: colors.text,
+      surfaceTintColor: Colors.transparent,
+      elevation: 0,
+      scrolledUnderElevation: 0,
+      toolbarHeight: VbSpace.buttonHeight,
+      titleTextStyle: VbType.title.copyWith(color: colors.text),
+      iconTheme: IconThemeData(color: colors.text, size: VbSpace.iconSize),
+    ),
+    iconTheme: IconThemeData(color: colors.text, size: VbSpace.iconSize),
+    inputDecorationTheme: InputDecorationTheme(
+      filled: true,
+      fillColor: colors.surface,
+      contentPadding: const EdgeInsets.symmetric(
+        horizontal: VbSpace.s14,
+        vertical: VbSpace.s16,
+      ),
+      labelStyle: VbType.secondary.copyWith(color: colors.secondary),
+      helperStyle: VbType.secondary.copyWith(color: colors.secondary),
+      helperMaxLines: 4,
+      errorStyle: VbType.secondary.copyWith(color: colors.bad),
+      errorMaxLines: 4,
+      border: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(VbSpace.radiusField),
+        borderSide: BorderSide(color: colors.controlBorder),
+      ),
+      enabledBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(VbSpace.radiusField),
+        borderSide: BorderSide(color: colors.controlBorder),
+      ),
+      focusedBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(VbSpace.radiusField),
+        borderSide: BorderSide(
+          color: colors.primary,
+          width: VbSpace.borderSelected,
+        ),
+      ),
+      errorBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(VbSpace.radiusField),
+        borderSide: BorderSide(color: colors.bad),
+      ),
+    ),
+    filledButtonTheme: FilledButtonThemeData(
+      style: ButtonStyle(
+        minimumSize: const WidgetStatePropertyAll(
+          Size(VbSpace.iconTarget, VbSpace.buttonHeight),
+        ),
+        tapTargetSize: MaterialTapTargetSize.padded,
+        padding: const WidgetStatePropertyAll(
+          EdgeInsets.symmetric(horizontal: VbSpace.s16, vertical: VbSpace.s12),
+        ),
+        shape: const WidgetStatePropertyAll(StadiumBorder()),
+        backgroundColor: WidgetStateProperty.resolveWith((states) {
+          if (states.contains(WidgetState.disabled)) {
+            return colors.background;
+          }
+          return colors.primary;
+        }),
+        foregroundColor: WidgetStateProperty.resolveWith((states) {
+          if (states.contains(WidgetState.disabled)) {
+            return colors.secondary;
+          }
+          return colors.onPrimary;
+        }),
+        side: WidgetStateProperty.resolveWith((states) {
+          if (states.contains(WidgetState.disabled)) {
+            return BorderSide(color: colors.controlBorder);
+          }
+          return BorderSide(color: colors.primary);
+        }),
+        textStyle: const WidgetStatePropertyAll(VbType.button),
+        elevation: const WidgetStatePropertyAll(0),
+      ),
+    ),
+    outlinedButtonTheme: OutlinedButtonThemeData(
+      style: ButtonStyle(
+        minimumSize: const WidgetStatePropertyAll(
+          Size(VbSpace.iconTarget, VbSpace.buttonHeight),
+        ),
+        tapTargetSize: MaterialTapTargetSize.padded,
+        padding: const WidgetStatePropertyAll(
+          EdgeInsets.symmetric(horizontal: VbSpace.s16, vertical: VbSpace.s12),
+        ),
+        shape: const WidgetStatePropertyAll(StadiumBorder()),
+        backgroundColor: const WidgetStatePropertyAll(Colors.transparent),
+        foregroundColor: WidgetStateProperty.resolveWith((states) {
+          if (states.contains(WidgetState.disabled)) {
+            return colors.secondary;
+          }
+          return colors.text;
+        }),
+        side: WidgetStateProperty.resolveWith((states) {
+          if (states.contains(WidgetState.disabled)) {
+            return BorderSide(color: colors.line);
+          }
+          return BorderSide(color: colors.controlBorder);
+        }),
+        textStyle: const WidgetStatePropertyAll(VbType.button),
+      ),
+    ),
+    textButtonTheme: TextButtonThemeData(
+      style: ButtonStyle(
+        minimumSize: const WidgetStatePropertyAll(
+          Size(VbSpace.iconTarget, VbSpace.iconTarget),
+        ),
+        tapTargetSize: MaterialTapTargetSize.padded,
+        foregroundColor: WidgetStatePropertyAll(colors.primary),
+        textStyle: const WidgetStatePropertyAll(VbType.button),
+      ),
+    ),
+    navigationBarTheme: NavigationBarThemeData(
+      height: 72,
+      backgroundColor: colors.surface,
+      surfaceTintColor: Colors.transparent,
+      indicatorColor: colors.selection,
+      indicatorShape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(VbSpace.radiusCard),
+      ),
+      labelTextStyle: WidgetStateProperty.resolveWith((states) {
+        final selected = states.contains(WidgetState.selected);
+        return VbType.secondary.copyWith(
+          color: selected ? colors.text : colors.secondary,
+          fontWeight: selected ? FontWeight.w700 : FontWeight.w400,
+          fontSize: 13,
+        );
+      }),
+      iconTheme: WidgetStateProperty.resolveWith((states) {
+        final selected = states.contains(WidgetState.selected);
+        return IconThemeData(
+          color: selected ? colors.text : colors.secondary,
+          size: VbSpace.iconSize,
+        );
+      }),
+    ),
+    dialogTheme: DialogThemeData(
+      backgroundColor: colors.surface,
+      surfaceTintColor: Colors.transparent,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(VbSpace.radiusCard),
+      ),
+      titleTextStyle: VbType.title.copyWith(color: colors.text),
+      contentTextStyle: VbType.body.copyWith(color: colors.text),
+    ),
+    snackBarTheme: SnackBarThemeData(
+      backgroundColor: colors.text,
+      contentTextStyle: VbType.body.copyWith(color: colors.background),
+      behavior: SnackBarBehavior.floating,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(VbSpace.radiusField),
+      ),
+    ),
+    progressIndicatorTheme: ProgressIndicatorThemeData(color: colors.primary),
+    switchTheme: SwitchThemeData(
+      thumbColor: WidgetStateProperty.resolveWith((states) {
+        if (states.contains(WidgetState.selected)) {
+          return colors.onPrimary;
+        }
+        return colors.controlBorder;
+      }),
+      trackColor: WidgetStateProperty.resolveWith((states) {
+        if (states.contains(WidgetState.selected)) {
+          return colors.primary;
+        }
+        return colors.surface;
+      }),
+      trackOutlineColor: WidgetStatePropertyAll(colors.controlBorder),
+    ),
+    radioTheme: RadioThemeData(
+      fillColor: WidgetStateProperty.resolveWith((states) {
+        if (states.contains(WidgetState.selected)) {
+          return colors.primary;
+        }
+        return colors.controlBorder;
+      }),
+    ),
+    tooltipTheme: TooltipThemeData(
+      decoration: BoxDecoration(
+        color: colors.text,
+        borderRadius: BorderRadius.circular(VbSpace.radiusSmall),
+      ),
+      textStyle: VbType.secondary.copyWith(color: colors.background),
+    ),
+    textSelectionTheme: TextSelectionThemeData(
+      cursorColor: colors.primary,
+      selectionColor: colors.selection,
+      selectionHandleColor: colors.primary,
+    ),
+  );
+}

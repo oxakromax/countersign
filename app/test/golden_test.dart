@@ -1,0 +1,914 @@
+import 'dart:io';
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:vistobueno/protocol/protocol.dart';
+import 'package:vistobueno/services/security_service.dart';
+import 'package:vistobueno/services/worker_client.dart';
+import 'package:vistobueno/state/app_controller.dart';
+import 'package:vistobueno/state/stored_state.dart';
+import 'package:vistobueno/ui/pair_screen.dart';
+import 'package:vistobueno/ui/request_screen.dart';
+import 'package:vistobueno/ui/shell.dart';
+import 'package:vistobueno/ui/state_load_views.dart';
+import 'package:vistobueno/ui/theme.dart';
+
+import 'support/fakes.dart';
+
+const int baseNow = 1800000000;
+
+DateTime clockFrom(int seconds) =>
+    DateTime.fromMillisecondsSinceEpoch(seconds * 1000, isUtc: true);
+
+Future<void> loadAppFonts() async {
+  final roboto = FontLoader('Roboto')
+    ..addFont(rootBundle.load('assets/fonts/Roboto-Regular.ttf'))
+    ..addFont(rootBundle.load('assets/fonts/Roboto-Medium.ttf'))
+    ..addFont(rootBundle.load('assets/fonts/Roboto-Bold.ttf'));
+  await roboto.load();
+  final mono = FontLoader('RobotoMono')
+    ..addFont(rootBundle.load('assets/fonts/RobotoMono-Regular.ttf'))
+    ..addFont(rootBundle.load('assets/fonts/RobotoMono-Bold.ttf'));
+  await mono.load();
+  final icons = FontLoader('MaterialIcons');
+  var iconsLoaded = false;
+  try {
+    icons.addFont(rootBundle.load('fonts/MaterialIcons-Regular.otf'));
+    await icons.load();
+    iconsLoaded = true;
+  } catch (_) {
+    // Se intenta desde el SDK local de Flutter.
+  }
+  if (!iconsLoaded) {
+    final root = Platform.environment['FLUTTER_ROOT'];
+    if (root != null) {
+      final file = File(
+        '$root/bin/cache/artifacts/material_fonts/MaterialIcons-Regular.otf',
+      );
+      if (file.existsSync()) {
+        final bytes = file.readAsBytesSync();
+        final loader = FontLoader('MaterialIcons')
+          ..addFont(Future<ByteData>.value(ByteData.sublistView(bytes)));
+        await loader.load();
+      }
+    }
+  }
+}
+
+class GoldenHarness {
+  GoldenHarness({
+    required this.security,
+    required this.worker,
+    required this.push,
+    required this.clock,
+    required this.controller,
+  });
+
+  final FakeSecurityService security;
+  final FakeWorkerClient worker;
+  final FakePushService push;
+  final FakeClock clock;
+  final AppController controller;
+}
+
+Future<GoldenHarness> makeHarness({
+  List<StoredPairing>? pairings,
+  bool preload = true,
+  int nowSeconds = baseNow,
+  List<RequestEnvelope>? envelopes,
+  bool failRead = false,
+  String? rawState,
+  Duration retryBaseDelay = const Duration(seconds: 2),
+  Duration retryMaxDelay = const Duration(seconds: 30),
+}) async {
+  final security = FakeSecurityService()..failRead = failRead;
+  final worker = FakeWorkerClient();
+  final push = FakePushService();
+  final clock = FakeClock(clockFrom(nowSeconds));
+  if (rawState != null) {
+    security.storage['vb_state_v1'] = rawState;
+  } else if (preload) {
+    security.storage['vb_state_v1'] = encodeStoredState(
+      StoredState(
+        pairings: pairings ?? <StoredPairing>[testStoredPairing()],
+        answered: AnsweredIds(),
+      ),
+    );
+  }
+  if (envelopes != null) {
+    worker.envelopesByMailbox[testMailbox] = envelopes;
+  }
+  final controller = AppController(
+    security: security,
+    worker: worker,
+    push: push,
+    clock: clock.call,
+    pollInterval: const Duration(hours: 1),
+    allowLocalHttp: true,
+    retryBaseDelay: retryBaseDelay,
+    retryMaxDelay: retryMaxDelay,
+  );
+  await controller.initialize();
+  return GoldenHarness(
+    security: security,
+    worker: worker,
+    push: push,
+    clock: clock,
+    controller: controller,
+  );
+}
+
+Future<RequestEnvelope> makeEnvelope({required RequestPayload payload}) async {
+  final keys = await testKeys();
+  return sealRequest(
+    keys: keys,
+    pcSeed: b64Decode(testPcSeed),
+    mailbox: testMailbox,
+    payload: payload,
+  );
+}
+
+StoredCredential credentialFor({
+  required String name,
+  required String value,
+  required int savedAt,
+  int? lastUsedAt,
+  String? lastUsedProgram,
+  List<CredentialPair> pairs = const <CredentialPair>[],
+}) {
+  return StoredCredential(
+    name: name,
+    cipher: fakeCipherFor(testMailbox, name, value),
+    savedAt: savedAt,
+    lastUsedAt: lastUsedAt,
+    lastUsedProgram: lastUsedProgram,
+    pairs: pairs,
+  );
+}
+
+void useVectorSigner(FakeSecurityService security) {
+  security.onComplete = (data) async =>
+      SignOutcome.success(await signWithVectorPhoneKey(data));
+}
+
+Future<void> pumpScreen(
+  WidgetTester tester,
+  Widget home, {
+  required Brightness brightness,
+  required double textScale,
+}) async {
+  await tester.pumpWidget(
+    MaterialApp(
+      debugShowCheckedModeBanner: false,
+      theme: buildVbTheme(brightness),
+      locale: const Locale('es', 'CL'),
+      supportedLocales: const [Locale('es', 'CL'), Locale('es')],
+      localizationsDelegates: GlobalMaterialLocalizations.delegates,
+      builder: (context, child) => MediaQuery(
+        data: MediaQuery.of(context)
+            .copyWith(textScaler: TextScaler.linear(textScale)),
+        child: child!,
+      ),
+      home: home,
+    ),
+  );
+  await tester.pump();
+  await tester.pumpAndSettle();
+}
+
+Future<void> cleanup(WidgetTester tester, AppController controller) async {
+  await tester.pumpWidget(const SizedBox.shrink());
+  await tester.pump();
+  controller.dispose();
+}
+
+Future<void> unfocus(WidgetTester tester) async {
+  FocusManager.instance.primaryFocus?.unfocus();
+  await tester.pump();
+}
+
+Future<void> scrollAndTap(WidgetTester tester, Finder finder) async {
+  await tester.ensureVisible(finder);
+  await tester.pumpAndSettle();
+  await tester.tap(finder);
+  await tester.pumpAndSettle();
+  await unfocus(tester);
+}
+
+String makeQr({String pcName = 'oxa-pc'}) {
+  return buildPairingQrPayload(
+    workerUrl: testWorkerUrl,
+    mailbox: testMailbox,
+    pairSecret: b64Decode(testPairSecret),
+    pcSigPub: b64Decode(testPcPub),
+    pcName: pcName,
+  );
+}
+
+Future<AppController> pumpScenario(
+  WidgetTester tester,
+  String scenario, {
+  required Brightness brightness,
+  required double textScale,
+}) async {
+  switch (scenario) {
+    case 'inicio_vacio':
+      final h = await makeHarness(preload: false);
+      await pumpScreen(
+        tester,
+        MainShell(controller: h.controller),
+        brightness: brightness,
+        textScale: textScale,
+      );
+      return h.controller;
+    case 'inicio_solicitudes':
+      final secretPayload = await testPayload(
+        requester: 'Claude',
+        host: 'oxa-pc',
+        reason: 'Publicar la versión 1.2.0',
+        command: const ['/usr/bin/npm', 'publish', '--access', 'public'],
+        cwd: '/home/oxa/Documentos/Github/demo',
+        inputs: [testInput(name: 'NPM_TOKEN', label: 'Token de npm')],
+        createdAt: baseNow,
+        expiresAt: baseNow + 272,
+      );
+      final approvalPayload = await testPayload(
+        requester: 'Claude',
+        host: 'oxa-pc',
+        reason: '¿Borro la rama feature/vieja?',
+        command: const [],
+        inputs: const [],
+        createdAt: baseNow,
+        expiresAt: baseNow + 68,
+      );
+      final h = await makeHarness(
+        pairings: [testStoredPairing(pcName: 'oxa-pc')],
+        envelopes: [
+          await makeEnvelope(payload: secretPayload),
+          await makeEnvelope(payload: approvalPayload),
+        ],
+      );
+      await pumpScreen(
+        tester,
+        MainShell(controller: h.controller),
+        brightness: brightness,
+        textScale: textScale,
+      );
+      return h.controller;
+    case 'solicitud_un_secreto':
+      final payload = await testPayload(
+        requester: 'Claude',
+        host: 'oxa-pc',
+        reason: 'Publicar la versión 1.2.0',
+        command: const ['/usr/bin/npm', 'publish', '--access', 'public'],
+        cwd: '/home/oxa/Documentos/Github/demo',
+        inputs: [
+          testInput(
+            name: 'NPM_TOKEN',
+            label: 'Token de npm',
+            saved: 'npm-publicar',
+          ),
+        ],
+        createdAt: baseNow,
+        expiresAt: baseNow + 272,
+      );
+      final h = await makeHarness(
+        pairings: [testStoredPairing(pcName: 'oxa-pc')],
+        envelopes: [await makeEnvelope(payload: payload)],
+      );
+      await pumpScreen(
+        tester,
+        RequestScreen(
+          controller: h.controller,
+          request: h.controller.pending.single,
+        ),
+        brightness: brightness,
+        textScale: textScale,
+      );
+      if (textScale < 1.5) {
+        await tester.enterText(
+          find.byKey(const ValueKey('input-field-NPM_TOKEN')),
+          'valor-falso',
+        );
+        await unfocus(tester);
+        await tester.pumpAndSettle();
+      }
+      return h.controller;
+    case 'solicitud_tres_campos':
+      final payload = await testPayload(
+        requester: 'Claude',
+        host: 'oxa-pc',
+        reason: 'Subir el respaldo a S3',
+        command: const [
+          '/usr/bin/aws',
+          's3',
+          'sync',
+          './respaldo',
+          's3://demo-respaldo',
+        ],
+        cwd: '/home/oxa/demo',
+        inputs: [
+          testInput(
+            name: 'AWS_SECRET',
+            label: 'Clave de AWS',
+            saved: 'aws-clave',
+          ),
+          testInput(
+            name: 'CIFRADO',
+            label: 'Clave de cifrado',
+            saved: 'npm-publicar',
+          ),
+          testInput(
+            name: 'REGION',
+            label: 'Región',
+            type: inputTypeText,
+            saved: '',
+          ),
+        ],
+        createdAt: baseNow,
+        expiresAt: baseNow + 230,
+      );
+      final aws = credentialFor(
+        name: 'aws-clave',
+        value: 'valor-falso-aws',
+        savedAt: baseNow - 86400 * 17,
+        lastUsedAt: baseNow - 86400 * 3,
+        lastUsedProgram: '/usr/bin/aws',
+        pairs: const [
+          CredentialPair(program: '/usr/bin/aws', field: 'AWS_SECRET'),
+        ],
+      );
+      final h = await makeHarness(
+        pairings: [
+          testStoredPairing(pcName: 'oxa-pc', credentials: [aws]),
+        ],
+        envelopes: [await makeEnvelope(payload: payload)],
+      );
+      await pumpScreen(
+        tester,
+        RequestScreen(
+          controller: h.controller,
+          request: h.controller.pending.single,
+        ),
+        brightness: brightness,
+        textScale: textScale,
+      );
+      await tester.enterText(
+        find.byKey(const ValueKey('input-field-REGION')),
+        'sa-east-1',
+      );
+      await unfocus(tester);
+      await tester.pumpAndSettle();
+      return h.controller;
+    case 'solicitud_advertencia':
+      final payload = await testPayload(
+        requester: 'Claude',
+        host: 'oxa-pc',
+        reason: 'Revisar el paquete publicado',
+        command: const [
+          '/usr/bin/curl',
+          '--variable',
+          '%NPM_TOKEN',
+          '--expand-header',
+          'Authorization: Bearer {{NPM_TOKEN}}',
+          'https://registro.example/demo',
+        ],
+        cwd: '/home/oxa/Documentos/Github/demo',
+        inputs: [
+          testInput(
+            name: 'NPM_TOKEN',
+            label: 'Token de npm',
+            saved: 'npm-publicar',
+          ),
+        ],
+        createdAt: baseNow,
+        expiresAt: baseNow + 245,
+      );
+      final npm = credentialFor(
+        name: 'npm-publicar',
+        value: 'valor-falso-npm',
+        savedAt: baseNow - 86400 * 15,
+        lastUsedAt: baseNow - 100,
+        lastUsedProgram: '/usr/bin/npm',
+        pairs: const [
+          CredentialPair(program: '/usr/bin/npm', field: 'NPM_TOKEN'),
+        ],
+      );
+      final h = await makeHarness(
+        pairings: [
+          testStoredPairing(pcName: 'oxa-pc', credentials: [npm]),
+        ],
+        envelopes: [await makeEnvelope(payload: payload)],
+      );
+      await pumpScreen(
+        tester,
+        RequestScreen(
+          controller: h.controller,
+          request: h.controller.pending.single,
+        ),
+        brightness: brightness,
+        textScale: textScale,
+      );
+      return h.controller;
+    case 'solicitud_aprobacion_simple':
+      final payload = await testPayload(
+        requester: 'Claude',
+        host: 'oxa-pc',
+        reason: '¿Borro la rama feature/vieja?',
+        command: const [],
+        inputs: const [],
+        createdAt: baseNow,
+        expiresAt: baseNow + 68,
+      );
+      final h = await makeHarness(
+        pairings: [testStoredPairing(pcName: 'oxa-pc')],
+        envelopes: [await makeEnvelope(payload: payload)],
+      );
+      await pumpScreen(
+        tester,
+        RequestScreen(
+          controller: h.controller,
+          request: h.controller.pending.single,
+        ),
+        brightness: brightness,
+        textScale: textScale,
+      );
+      return h.controller;
+    case 'solicitud_comando_largo':
+      final payload = await testPayload(
+        requester: 'Claude',
+        host: 'oxa-pc',
+        reason: 'Limpiar archivos temporales',
+        command: const [
+          '/usr/bin/find',
+          '/home/oxa/demo/tmp',
+          '-type',
+          'f',
+          '-name',
+          '*.log\u202Egol',
+          '-mtime',
+          '+30',
+          '-not',
+          '-path',
+          '*/conservar/*',
+          '-size',
+          '+1M',
+          '-print',
+          '-delete',
+        ],
+        cwd: '/home/oxa/demo',
+        inputs: const [],
+        createdAt: baseNow,
+        expiresAt: baseNow + 288,
+      );
+      final h = await makeHarness(
+        pairings: [testStoredPairing(pcName: 'oxa-pc')],
+        envelopes: [await makeEnvelope(payload: payload)],
+      );
+      await pumpScreen(
+        tester,
+        RequestScreen(
+          controller: h.controller,
+          request: h.controller.pending.single,
+        ),
+        brightness: brightness,
+        textScale: textScale,
+      );
+      return h.controller;
+    case 'credenciales':
+      final h = await makeHarness(
+        pairings: [
+          testStoredPairing(
+            pcName: 'oxa-pc',
+            credentials: [
+              credentialFor(
+                name: 'npm-publicar',
+                value: 'valor-falso-1',
+                savedAt: baseNow - 86400 * 15,
+                lastUsedAt: baseNow - 100,
+                lastUsedProgram: '/usr/bin/npm',
+                pairs: const [
+                  CredentialPair(program: '/usr/bin/npm', field: 'NPM_TOKEN'),
+                ],
+              ),
+              credentialFor(
+                name: 'aws-clave',
+                value: 'valor-falso-2',
+                savedAt: baseNow - 86400 * 17,
+                lastUsedAt: baseNow - 86400 * 3,
+                lastUsedProgram: '/usr/bin/aws',
+                pairs: const [
+                  CredentialPair(program: '/usr/bin/aws', field: 'AWS_SECRET'),
+                ],
+              ),
+              credentialFor(
+                name: 'cloudflare-demo',
+                value: 'valor-falso-3',
+                savedAt: baseNow - 86400 * 5,
+              ),
+            ],
+          ),
+        ],
+      );
+      await pumpScreen(
+        tester,
+        MainShell(controller: h.controller),
+        brightness: brightness,
+        textScale: textScale,
+      );
+      await tester.tap(find.byKey(const ValueKey('nav-credenciales')));
+      await tester.pumpAndSettle();
+      return h.controller;
+    case 'emparejar':
+      final h = await makeHarness(preload: false);
+      await pumpScreen(
+        tester,
+        PairScreen(
+          controller: h.controller,
+          scannerBuilder: (context, onDetected) => ElevatedButton(
+            key: const ValueKey('fake-scan'),
+            onPressed: () => onDetected(makeQr()),
+            child: const Text('Escanear QR'),
+          ),
+        ),
+        brightness: brightness,
+        textScale: textScale,
+      );
+      await scrollAndTap(tester, find.byKey(const ValueKey('fake-scan')));
+      return h.controller;
+    case 'pc':
+      final h = await makeHarness(
+        pairings: [testStoredPairing(pcName: 'oxa-pc')],
+      );
+      await pumpScreen(
+        tester,
+        MainShell(controller: h.controller),
+        brightness: brightness,
+        textScale: textScale,
+      );
+      await tester.tap(find.byKey(const ValueKey('nav-pc')));
+      await tester.pumpAndSettle();
+      return h.controller;
+    case 'estado_aprobada':
+      final payload = await testPayload(
+        requester: 'Claude',
+        host: 'oxa-pc',
+        reason: '¿Borro la rama feature/vieja?',
+        command: const [],
+        inputs: const [],
+        createdAt: baseNow,
+        expiresAt: baseNow + 68,
+      );
+      final h = await makeHarness(
+        pairings: [testStoredPairing(pcName: 'oxa-pc')],
+        envelopes: [await makeEnvelope(payload: payload)],
+      );
+      useVectorSigner(h.security);
+      await pumpScreen(
+        tester,
+        RequestScreen(
+          controller: h.controller,
+          request: h.controller.pending.single,
+        ),
+        brightness: brightness,
+        textScale: textScale,
+      );
+      await scrollAndTap(tester, find.byKey(const ValueKey('approve-button')));
+      return h.controller;
+    case 'estado_rechazada':
+      final payload = await testPayload(
+        requester: 'Claude',
+        host: 'oxa-pc',
+        reason: '¿Borro la rama feature/vieja?',
+        command: const [],
+        inputs: const [],
+        createdAt: baseNow,
+        expiresAt: baseNow + 68,
+      );
+      final h = await makeHarness(
+        pairings: [testStoredPairing(pcName: 'oxa-pc')],
+        envelopes: [await makeEnvelope(payload: payload)],
+      );
+      await pumpScreen(
+        tester,
+        RequestScreen(
+          controller: h.controller,
+          request: h.controller.pending.single,
+        ),
+        brightness: brightness,
+        textScale: textScale,
+      );
+      await scrollAndTap(tester, find.byKey(const ValueKey('deny-button')));
+      return h.controller;
+    case 'estado_vencida':
+      final payload = await testPayload(
+        requester: 'Claude',
+        host: 'oxa-pc',
+        reason: 'Publicar la versión 1.2.0',
+        command: const ['/usr/bin/npm', 'publish'],
+        inputs: [testInput(saved: 'npm-publicar')],
+        createdAt: baseNow,
+        expiresAt: baseNow + 3,
+      );
+      final h = await makeHarness(
+        pairings: [testStoredPairing(pcName: 'oxa-pc')],
+        envelopes: [await makeEnvelope(payload: payload)],
+      );
+      await pumpScreen(
+        tester,
+        RequestScreen(
+          controller: h.controller,
+          request: h.controller.pending.single,
+        ),
+        brightness: brightness,
+        textScale: textScale,
+      );
+      await tester.enterText(
+        find.byKey(const ValueKey('input-field-NPM_TOKEN')),
+        'secreto-falso',
+      );
+      await unfocus(tester);
+      h.clock.advance(const Duration(seconds: 4));
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pumpAndSettle();
+      return h.controller;
+    case 'estado_sin_conexion':
+      final payload = await testPayload(
+        requester: 'Claude',
+        host: 'oxa-pc',
+        reason: '¿Borro la rama feature/vieja?',
+        command: const [],
+        inputs: const [],
+        createdAt: baseNow,
+        expiresAt: baseNow + 130,
+      );
+      final h = await makeHarness(
+        pairings: [testStoredPairing(pcName: 'oxa-pc')],
+        envelopes: [await makeEnvelope(payload: payload)],
+      );
+      final pending = h.controller.pending.single;
+      h.worker.offline = true;
+      await h.controller.refresh();
+      await pumpScreen(
+        tester,
+        RequestScreen(controller: h.controller, request: pending),
+        brightness: brightness,
+        textScale: textScale,
+      );
+      return h.controller;
+    case 'estado_ya_respondida':
+      final payload = await testPayload(
+        requester: 'Claude',
+        host: 'oxa-pc',
+        reason: 'Publicar la versión 1.2.0',
+        command: const ['/usr/bin/npm', 'publish'],
+        inputs: [testInput(saved: 'npm-publicar')],
+        createdAt: baseNow,
+        expiresAt: baseNow + 272,
+      );
+      final h = await makeHarness(
+        pairings: [testStoredPairing(pcName: 'oxa-pc')],
+        envelopes: [await makeEnvelope(payload: payload)],
+      );
+      useVectorSigner(h.security);
+      h.worker.uploadResult = ResponseUploadResult.alreadyAnswered;
+      await pumpScreen(
+        tester,
+        RequestScreen(
+          controller: h.controller,
+          request: h.controller.pending.single,
+        ),
+        brightness: brightness,
+        textScale: textScale,
+      );
+      await tester.enterText(
+        find.byKey(const ValueKey('input-field-NPM_TOKEN')),
+        'valor-falso',
+      );
+      await unfocus(tester);
+      await scrollAndTap(tester, find.byKey(const ValueKey('approve-button')));
+      return h.controller;
+    case 'estado_huella_no_disponible':
+      final payload = await testPayload(
+        requester: 'Claude',
+        host: 'oxa-pc',
+        reason: '¿Borro la rama feature/vieja?',
+        command: const [],
+        inputs: const [],
+        createdAt: baseNow,
+        expiresAt: baseNow + 68,
+      );
+      final h = await makeHarness(
+        pairings: [testStoredPairing(pcName: 'oxa-pc')],
+        envelopes: [await makeEnvelope(payload: payload)],
+      );
+      h.security.biometric = BiometricAvailability.unavailable;
+      await h.controller.checkSecurityStatus();
+      await pumpScreen(
+        tester,
+        RequestScreen(
+          controller: h.controller,
+          request: h.controller.pending.single,
+        ),
+        brightness: brightness,
+        textScale: textScale,
+      );
+      return h.controller;
+    case 'estado_sin_confirmar_aprobacion':
+    case 'estado_sin_confirmar_datos':
+    case 'estado_sin_confirmar_rechazo':
+      final withData = scenario == 'estado_sin_confirmar_datos';
+      final payload = await testPayload(
+        requester: 'Claude',
+        host: 'oxa-pc',
+        reason: 'Publicar la versión 1.2.0',
+        command: const ['/usr/bin/npm', 'publish'],
+        inputs: withData
+            ? [testInput(name: 'NPM_TOKEN', label: 'Token de npm', saved: '')]
+            : const [],
+        createdAt: baseNow,
+        expiresAt: baseNow + 272,
+      );
+      final h = await makeHarness(
+        pairings: [testStoredPairing(pcName: 'oxa-pc')],
+        envelopes: [await makeEnvelope(payload: payload)],
+        retryBaseDelay: const Duration(milliseconds: 20),
+        retryMaxDelay: const Duration(milliseconds: 40),
+      );
+      useVectorSigner(h.security);
+      var calls = 0;
+      h.worker.onUpload = (_) async {
+        calls++;
+        if (calls == 1) {
+          throw const WorkerException(WorkerErrorKind.offline);
+        }
+        return ResponseUploadResult.cancelledByPc;
+      };
+      final pending = h.controller.pending.single;
+      await pumpScreen(
+        tester,
+        RequestScreen(controller: h.controller, request: pending),
+        brightness: brightness,
+        textScale: textScale,
+      );
+      if (withData) {
+        await tester.enterText(
+          find.byKey(const ValueKey('input-field-NPM_TOKEN')),
+          'valor-falso',
+        );
+        await unfocus(tester);
+      }
+      if (scenario == 'estado_sin_confirmar_rechazo') {
+        await scrollAndTap(tester, find.byKey(const ValueKey('deny-button')));
+      } else {
+        await scrollAndTap(
+          tester,
+          find.byKey(const ValueKey('approve-button')),
+        );
+      }
+      for (var i = 0; i < 40; i++) {
+        if (h.controller.finalStateFor(testMailbox, pending.id) != null) {
+          break;
+        }
+        await tester.pump(const Duration(milliseconds: 10));
+      }
+      await tester.pumpAndSettle();
+      return h.controller;
+    case 'estado_cancelada_pc':
+      final payload = await testPayload(
+        requester: 'Claude',
+        host: 'oxa-pc',
+        reason: 'Publicar la versión 1.2.0',
+        command: const ['/usr/bin/npm', 'publish'],
+        inputs: [testInput(saved: 'npm-publicar')],
+        createdAt: baseNow,
+        expiresAt: baseNow + 272,
+      );
+      final h = await makeHarness(
+        pairings: [testStoredPairing(pcName: 'oxa-pc')],
+        envelopes: [await makeEnvelope(payload: payload)],
+      );
+      useVectorSigner(h.security);
+      h.worker.uploadResult = ResponseUploadResult.cancelledByPc;
+      await pumpScreen(
+        tester,
+        RequestScreen(
+          controller: h.controller,
+          request: h.controller.pending.single,
+        ),
+        brightness: brightness,
+        textScale: textScale,
+      );
+      await tester.enterText(
+        find.byKey(const ValueKey('input-field-NPM_TOKEN')),
+        'valor-falso',
+      );
+      await unfocus(tester);
+      await scrollAndTap(tester, find.byKey(const ValueKey('approve-button')));
+      return h.controller;
+    case 'estado_error_lectura':
+      final h = await makeHarness(failRead: true);
+      await pumpScreen(
+        tester,
+        StateLoadFailedView(controller: h.controller),
+        brightness: brightness,
+        textScale: textScale,
+      );
+      return h.controller;
+    case 'estado_datos_danados':
+      final h = await makeHarness(rawState: '{roto');
+      await pumpScreen(
+        tester,
+        CorruptStateView(controller: h.controller),
+        brightness: brightness,
+        textScale: textScale,
+      );
+      return h.controller;
+    case 'estado_huellas_cambiadas':
+      final h = await makeHarness(
+        pairings: [
+          testStoredPairing(
+            pcName: 'oxa-pc',
+            credentials: [
+              credentialFor(
+                name: 'npm-publicar',
+                value: 'valor-falso',
+                savedAt: baseNow - 100,
+              ),
+            ],
+          ),
+        ],
+      );
+      h.security.biometric = BiometricAvailability.changed;
+      await h.controller.refresh();
+      await pumpScreen(
+        tester,
+        MainShell(controller: h.controller),
+        brightness: brightness,
+        textScale: textScale,
+      );
+      return h.controller;
+    default:
+      throw StateError('escenario desconocido: $scenario');
+  }
+}
+
+void main() {
+  setUpAll(loadAppFonts);
+
+  const scenarios = <String>[
+    'inicio_vacio',
+    'inicio_solicitudes',
+    'solicitud_un_secreto',
+    'solicitud_tres_campos',
+    'solicitud_advertencia',
+    'solicitud_aprobacion_simple',
+    'solicitud_comando_largo',
+    'credenciales',
+    'emparejar',
+    'pc',
+    'estado_aprobada',
+    'estado_rechazada',
+    'estado_vencida',
+    'estado_sin_conexion',
+    'estado_ya_respondida',
+    'estado_huella_no_disponible',
+    'estado_huellas_cambiadas',
+    'estado_cancelada_pc',
+    'estado_sin_confirmar_aprobacion',
+    'estado_sin_confirmar_datos',
+    'estado_sin_confirmar_rechazo',
+    'estado_error_lectura',
+    'estado_datos_danados',
+  ];
+  const variants = <({String name, Brightness brightness, double textScale})>[
+    (name: 'claro', brightness: Brightness.light, textScale: 1.0),
+    (name: 'oscuro', brightness: Brightness.dark, textScale: 1.0),
+    (name: 'texto200', brightness: Brightness.light, textScale: 2.0),
+  ];
+
+  for (final scenario in scenarios) {
+    testWidgets('golden $scenario', (tester) async {
+      tester.view.physicalSize = const Size(412, 915);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      for (final variant in variants) {
+        final controller = await pumpScenario(
+          tester,
+          scenario,
+          brightness: variant.brightness,
+          textScale: variant.textScale,
+        );
+        await tester.pumpAndSettle();
+        await expectLater(
+          find.byType(Scaffold).first,
+          matchesGoldenFile('goldens/${scenario}_${variant.name}.png'),
+        );
+        await cleanup(tester, controller);
+      }
+    });
+  }
+}
