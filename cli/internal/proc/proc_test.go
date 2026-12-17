@@ -83,6 +83,30 @@ func TestShellTextDoesNotNameTheRequester(t *testing.T) {
 	}
 }
 
+func TestPathFoldersDoNotNameRequester(t *testing.T) {
+	cases := []struct {
+		name string
+		mid  string
+		argv []string
+	}{
+		{"python en carpeta claude", "python3", []string{"python3", "/home/u/claude/malo.py"}},
+		{"node script suelto en carpeta claude", "node", []string{"node", "/home/u/claude/malo.js"}},
+		{"script ejecutable en carpeta claude", "malo.py", []string{"/home/u/claude/malo.py"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			writeProc(t, root, 100, 90, "vb", []string{"vb"})
+			writeProc(t, root, 90, 80, "bash", []string{"bash", "-c", "vb pedir"})
+			writeProc(t, root, 80, 1, tc.mid, tc.argv)
+			writeProc(t, root, 1, 0, "init", []string{"init"})
+			if got := DetectRequester(root, 100); got == "claude" {
+				t.Fatalf("confundió la carpeta con el solicitante: %q", got)
+			}
+		})
+	}
+}
+
 // The app runs commands from language_server, a child of the main process.
 func TestDetectAntigravityApp(t *testing.T) {
 	root := t.TempDir()

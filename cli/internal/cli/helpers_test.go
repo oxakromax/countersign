@@ -8,7 +8,6 @@ import (
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/x509"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -49,6 +48,7 @@ type mockTerminal struct {
 	passwords       []string
 	lines           []string
 	lineErr         error
+	lineFn          func(ctx context.Context, prompt string) (string, error)
 	lineStarted     chan struct{}
 	lineRelease     chan struct{}
 	passwordStarted chan struct{}
@@ -84,8 +84,13 @@ func (m *mockTerminal) ReadPassword(ctx context.Context, _ string) ([]byte, erro
 	return []byte(s), nil
 }
 
-func (m *mockTerminal) ReadLine(ctx context.Context, _ string) (string, error) {
+func (m *mockTerminal) ReadLine(ctx context.Context, prompt string) (string, error) {
 	m.mu.Lock()
+	if m.lineFn != nil {
+		fn := m.lineFn
+		m.mu.Unlock()
+		return fn(ctx, prompt)
+	}
 	if m.lineStarted != nil {
 		select {
 		case m.lineStarted <- struct{}{}:
@@ -121,7 +126,7 @@ type testFixture struct {
 	phoneKey *ecdsa.PrivateKey
 	pcPub    ed25519.PublicKey
 	pcPriv   ed25519.PrivateKey
-	pairSec  []byte
+	root     []byte
 	seed     []byte
 	pcToken  string
 	cfg      config.Config
@@ -138,11 +143,11 @@ func newFixture(t *testing.T) *testFixture {
 	fake := fakeworker.New(testEnrollToken)
 	t.Cleanup(fake.Close)
 	mailbox := protocol.NewID()
-	pairSec := make([]byte, 32)
-	if _, err := rand.Read(pairSec); err != nil {
+	root := make([]byte, 32)
+	if _, err := rand.Read(root); err != nil {
 		t.Fatal(err)
 	}
-	keys, err := protocol.DeriveKeys(pairSec, mailbox)
+	keys, err := protocol.DeriveKeys(root, mailbox)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -164,8 +169,7 @@ func newFixture(t *testing.T) *testFixture {
 		t.Fatal(err)
 	}
 	name := "POCO falso"
-	mac := protocol.PairMAC(keys.Mac, mailbox, spkiBytes, name)
-	fake.SeedPaired(mailbox, pcToken, keys.PhoneToken, protocol.B64(spkiBytes), name, protocol.B64(mac))
+	fake.SeedPaired(mailbox, pcToken, keys.PhoneToken, protocol.B64(spkiBytes), name)
 	cfg := config.Config{
 		Version:   1,
 		URL:       fake.URL(),
@@ -175,7 +179,7 @@ func newFixture(t *testing.T) *testFixture {
 		PhoneName: name,
 		PhoneSPKI: protocol.B64(spkiBytes),
 	}
-	if err := config.SaveSecrets(pairSec, pcPriv.Seed(), pcToken); err != nil {
+	if err := config.SaveSecrets(root, pcPriv.Seed(), pcToken); err != nil {
 		t.Fatal(err)
 	}
 	if err := config.SaveConfig(cfg); err != nil {
@@ -188,7 +192,7 @@ func newFixture(t *testing.T) *testFixture {
 		phoneKey: phoneKey,
 		pcPub:    pcPub,
 		pcPriv:   pcPriv,
-		pairSec:  pairSec,
+		root:     root,
 		seed:     pcPriv.Seed(),
 		pcToken:  pcToken,
 		cfg:      cfg,
@@ -275,23 +279,6 @@ func denyPending(t *testing.T, fx *testFixture, env protocol.Envelope) (protocol
 		t.Fatal(err)
 	}
 	return req, res
-}
-
-func parsePairingURI(t *testing.T, uri string) pairPayload {
-	t.Helper()
-	const prefix = "vistobueno://pair?d="
-	if !strings.HasPrefix(uri, prefix) {
-		t.Fatalf("URI inesperada: %q", uri)
-	}
-	raw, err := protocol.UnB64(strings.TrimPrefix(uri, prefix))
-	if err != nil {
-		t.Fatalf("payload base64: %v", err)
-	}
-	var p pairPayload
-	if err := json.Unmarshal(raw, &p); err != nil {
-		t.Fatalf("payload JSON: %v", err)
-	}
-	return p
 }
 
 func assertNoSecret(t *testing.T, where, haystack string, secret []byte) {

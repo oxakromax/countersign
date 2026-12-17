@@ -138,9 +138,59 @@ String decodeUtf8Strict(List<int> bytes) {
   }
 }
 
+/// Detecta surrogates UTF-16 sueltos que no forman un carácter válido.
+bool hasLoneSurrogate(String value) {
+  for (var i = 0; i < value.length; i++) {
+    final unit = value.codeUnitAt(i);
+    if (unit >= 0xd800 && unit <= 0xdbff) {
+      if (i + 1 >= value.length) {
+        return true;
+      }
+      final next = value.codeUnitAt(i + 1);
+      if (next < 0xdc00 || next > 0xdfff) {
+        return true;
+      }
+      i++;
+    } else if (unit >= 0xdc00 && unit <= 0xdfff) {
+      return true;
+    }
+  }
+  return false;
+}
+
+bool hasValidUnicode(String value) => !hasLoneSurrogate(value);
+
+bool _containsLoneSurrogate(dynamic value) {
+  if (value is String) {
+    return hasLoneSurrogate(value);
+  }
+  if (value is List) {
+    for (final item in value) {
+      if (_containsLoneSurrogate(item)) {
+        return true;
+      }
+    }
+    return false;
+  }
+  if (value is Map) {
+    for (final entry in value.entries) {
+      if (entry.key is! String ||
+          hasLoneSurrogate(entry.key as String) ||
+          _containsLoneSurrogate(entry.value)) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
 dynamic decodeJsonStrict(List<int> bytes) {
   try {
-    return jsonDecode(decodeUtf8Strict(bytes));
+    final decoded = jsonDecode(decodeUtf8Strict(bytes));
+    if (_containsLoneSurrogate(decoded)) {
+      throw const ProtocolException();
+    }
+    return decoded;
   } catch (error) {
     if (error is ProtocolException) {
       rethrow;

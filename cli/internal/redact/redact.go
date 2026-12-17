@@ -21,8 +21,8 @@ const Replacement = "[oculto]"
 // are sorted longest first so a secret contained in another is fully hidden.
 func PatternsMany(secrets [][]byte) []string {
 	seen := make(map[string]struct{})
-	add := func(s string) {
-		if s == "" || len(s) < 4 {
+	add := func(s string, minLen int) {
+		if s == "" || len(s) < minLen {
 			return
 		}
 		if _, ok := seen[s]; ok {
@@ -34,12 +34,15 @@ func PatternsMany(secrets [][]byte) []string {
 		if len(secret) < 4 {
 			continue
 		}
-		add(string(secret))
-		for _, line := range strings.Split(string(secret), "\n") {
+		raw := string(secret)
+		add(raw, 4)
+		if trimmed := strings.TrimSpace(raw); trimmed != raw {
+			add(trimmed, 3)
+		}
+		for _, line := range strings.Split(raw, "\n") {
 			line = strings.TrimSuffix(line, "\r")
-			if len(line) >= 8 {
-				add(line)
-			}
+			add(line, 8)
+			add(strings.TrimSpace(line), 8)
 		}
 	}
 	out := make([]string, 0, len(seen))

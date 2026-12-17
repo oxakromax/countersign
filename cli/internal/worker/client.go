@@ -6,6 +6,7 @@ package worker
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -148,7 +149,10 @@ func NewClient(rawURL string, opts Options) (*Client, error) {
 			Timeout:   5 * time.Second,
 			KeepAlive: 30 * time.Second,
 		}).DialContext,
-		ForceAttemptHTTP2:     true,
+		// HTTP/2 debugging (GODEBUG=http2debug=1) can dump request headers,
+		// including bearer tokens. Use HTTP/1.1 only.
+		ForceAttemptHTTP2:     false,
+		TLSNextProto:          make(map[string]func(string, *tls.Conn) http.RoundTripper),
 		MaxIdleConns:          4,
 		IdleConnTimeout:       30 * time.Second,
 		TLSHandshakeTimeout:   5 * time.Second,
@@ -350,20 +354,13 @@ func (c *Client) do(ctx context.Context, method, path, query, token string, body
 	return 0, nil, 0, lastErr
 }
 
-// Pairing is the phone's pairing submission as returned to the PC.
-type Pairing struct {
-	SPKI string `json:"spki"`
-	Name string `json:"name"`
-	MAC  string `json:"mac"`
-}
-
 // CreateMailbox creates a mailbox with the enrollment token.
-func (c *Client) CreateMailbox(ctx context.Context, enrollToken, mailbox, pcTokenHash, phoneTokenHash string) (int64, error) {
+func (c *Client) CreateMailbox(ctx context.Context, enrollToken, mailbox, pcTokenHash, pairTokenHash string) (int64, error) {
 	body, err := json.Marshal(struct {
-		Mailbox        string `json:"mailbox"`
-		PCTokenHash    string `json:"pcTokenHash"`
-		PhoneTokenHash string `json:"phoneTokenHash"`
-	}{mailbox, pcTokenHash, phoneTokenHash})
+		Mailbox       string `json:"mailbox"`
+		PCTokenHash   string `json:"pcTokenHash"`
+		PairTokenHash string `json:"pairTokenHash"`
+	}{mailbox, pcTokenHash, pairTokenHash})
 	if err != nil {
 		return 0, err
 	}
@@ -383,8 +380,8 @@ func (c *Client) CreateMailbox(ctx context.Context, enrollToken, mailbox, pcToke
 	return out.PairingExpiresAt, nil
 }
 
-// GetPairing polls the pairing submission. pending is true on 404.
-func (c *Client) GetPairing(ctx context.Context, pcToken, mailbox string) (p *Pairing, pending bool, err error) {
+// GetPairing polls the phone's pairing offer. pending is true on 404.
+func (c *Client) GetPairing(ctx context.Context, pcToken, mailbox string) (offer *protocol.PairOffer, pending bool, err error) {
 	path := "/v1/mailboxes/" + mailbox + "/pairing"
 	status, data, retryAfter, err := c.do(ctx, http.MethodGet, path, "", pcToken, nil, c.opts.RequestTimeout, true)
 	if err != nil {
@@ -392,7 +389,7 @@ func (c *Client) GetPairing(ctx context.Context, pcToken, mailbox string) (p *Pa
 	}
 	switch status {
 	case http.StatusOK:
-		var out Pairing
+		var out protocol.PairOffer
 		if json.Unmarshal(data, &out) != nil {
 			return nil, false, fmt.Errorf("%w: emparejamiento", ErrBadPayload)
 		}
@@ -404,10 +401,33 @@ func (c *Client) GetPairing(ctx context.Context, pcToken, mailbox string) (p *Pa
 	}
 }
 
-// ConfirmPairing confirms that the person verified the SAS code.
-func (c *Client) ConfirmPairing(ctx context.Context, pcToken, mailbox string) error {
+// RevealPairing publishes the PC's reveal after it accepted the phone's offer.
+func (c *Client) RevealPairing(ctx context.Context, pcToken, mailbox string, reveal protocol.PairReveal) error {
+	body, err := json.Marshal(reveal)
+	if err != nil {
+		return err
+	}
+	path := "/v1/mailboxes/" + mailbox + "/pairing/reveal"
+	status, data, retryAfter, err := c.do(ctx, http.MethodPut, path, "", pcToken, body, c.opts.RequestTimeout, false)
+	if err != nil {
+		return err
+	}
+	if status != http.StatusNoContent {
+		return apiError(status, data, retryAfter)
+	}
+	return nil
+}
+
+// ConfirmPairing confirms the pairing by sending the hash of the phone token.
+func (c *Client) ConfirmPairing(ctx context.Context, pcToken, mailbox, phoneTokenHash string) error {
+	body, err := json.Marshal(struct {
+		PhoneTokenHash string `json:"phoneTokenHash"`
+	}{phoneTokenHash})
+	if err != nil {
+		return err
+	}
 	path := "/v1/mailboxes/" + mailbox + "/pairing/confirm"
-	status, data, retryAfter, err := c.do(ctx, http.MethodPost, path, "", pcToken, nil, c.opts.RequestTimeout, false)
+	status, data, retryAfter, err := c.do(ctx, http.MethodPost, path, "", pcToken, body, c.opts.RequestTimeout, false)
 	if err != nil {
 		return err
 	}

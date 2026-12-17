@@ -17,11 +17,10 @@ export JAVA_HOME=/usr/lib/jvm/java-21-openjdk
 export PATH=$JAVA_HOME/bin:$PATH
 
 cd app
-dart format --output=none --set-exit-if-changed lib test
+dart format --output=none --set-exit-if-changed .
 flutter analyze
 flutter test
 flutter build apk --debug
-flutter build apk --release
 ```
 
 Las capturas de las pantallas (claro, oscuro y texto al 200 %) se generan con las pruebas
@@ -31,57 +30,85 @@ golden en `test/goldens/` usando las fuentes locales. Para regenerarlas:
 flutter test --update-goldens test/golden_test.dart
 ```
 
-La compilación release firma con la clave de depuración **solo** si falta
-`android/key.properties`, mostrando un aviso en la salida. Para firmar en serio, crea
-`android/key.properties` con `storeFile`, `storePassword`, `keyAlias` y `keyPassword`
+`minSdk` es 31. Cualquier compilación release **falla** con un mensaje claro si falta
+`android/key.properties`; nunca se firma con la llave de depuración. Para firmar en serio,
+crea `android/key.properties` con `storeFile`, `storePassword`, `keyAlias` y `keyPassword`
 (no lo subas al repositorio).
 
-## Seguridad
+## Seguridad y comportamiento
 
-- La clave `phSig` (EC P-256, propósito SIGN, SHA-256) vive en Android Keystore, exige
-  biometría fuerte en cada uso (`AUTH_BIOMETRIC_STRONG`, timeout 0), se invalida al cambiar
-  la huella, prefiere StrongBox y cae a TEE solo si falla. Se comprueba
-  `KeyInfo.securityLevel`; una clave solo de software nunca se acepta para emparejar.
-- Las aprobaciones usan una sola huella en el orden del protocolo: `initSign` →
-  `BiometricPrompt` con `CryptoObject(Signature)` → descifrar credenciales si hace falta →
-  cifrar la respuesta → `update` y `sign`. El diálogo muestra un resumen de lo aprobado.
-  Rechazar no pide huella ni espera a ver el comando.
-- Las credenciales guardadas viven por emparejamiento en el estado cifrado con AES-GCM, y
-  sus valores se cifran además con una clave AES-256-GCM propia de Android Keystore, no
-  exportable, con `setUserAuthenticationParameters(10, AUTH_BIOMETRIC_STRONG)` e
-  invalidación al cambiar las huellas. Guardar, reemplazar, renombrar y usar exigen huella
-  (si el descifrado pide autenticación de nuevo se muestra una segunda huella; nunca se
-  relaja la clave). Desemparejar borra las credenciales del PC y, al quedar sin PCs, las
-  llaves. Los valores nunca se muestran después de guardados.
-- `S`, los emparejamientos, credenciales cifradas y los `id` respondidos se guardan con una
-  clave AES-GCM de Android Keystore. `allowBackup="false"` y las reglas de copia excluyen
-  todo.
-- Toda la app usa `FLAG_SECURE` y oculta superposiciones (`HIDE_OVERLAY_WINDOWS` en Android
-  12+). Los campos `secret` están ocultos, sin autocorrección, sugerencias, autocompletado ni
-  aprendizaje del teclado, con botón de mostrar mientras se mantiene pulsado. Lo escrito se
-  conserva hasta 60 s fuera de la app (perder el foco, como el diálogo de huella, no borra
-  nada); `detached`, vencer, responder o salir de la pantalla lo borran de inmediato. Los
-  buffers de una aprobación en curso los limpia solo quien la lanzó. El interruptor de
-  guardar indica el nombre («Guardar como …» o «Reemplazar … guardada») y empieza apagado.
-  Las credenciales recuerdan su tipo (`secret` o `text`); una `secret` nunca se ofrece ni se
-  acepta en un campo `text`.
-- Solo HTTPS; en builds debug también se permite `http://localhost` y `http://127.0.0.1`
-  (validado en Dart y en `network_security_config`).
-- El protocolo está en `lib/protocol/` en Dart puro (`cryptography` para X25519, Ed25519,
-  HKDF, AES-GCM y HMAC; `pointycastle` solo para verificar firmas P-256 DER en vectores y en
-  la comprobación de respuestas). Los rechazos fallan cerrado, se validan las reglas de
-  `inputs`, se rechaza U+0000 en valores y los `id` respondidos se recuerdan hasta que vencen.
-- Si falla la red, vence el tiempo, o el Worker responde 429 o 5xx al responder, se conserva
-  y reenvía la misma respuesta firmada con espera creciente hasta que venza; un 204 o 409
-  del reenvío cuenta como enviada. Un 404 o una solicitud que desaparece de un refresh
-  correcto, sin reintentos inciertos, se muestra como «El PC canceló la solicitud». Si ya
-  hubo un envío sin confirmar y luego llega 404, 410, un error definitivo (como 401) o vence
-  el plazo, se muestra «No sabemos si llegó tu respuesta» y se aplica igual lo que la
-  persona autorizó (guardar la credencial y registrar el uso). Un fallo al leer el estado
-  guardado bloquea escrituras y emparejamiento hasta reintentar; un estado dañado se puede
-  borrar con confirmación.
-- Todo texto ajeno se escapa con `escapeUntrusted`: controles y bidireccionales se ven como
-  `[U+XXXX]`, y los caracteres invisibles del comando se señalan indicando el argumento.
+- **Emparejamiento nuevo:** el QR trae `{v,u,m,k,c}` (buzón, URL, `S` y el compromiso `C`
+  del PC). La app crea `phSig` si no existe y un par X25519 efímero, sube la oferta firmada
+  con `kPair` y consulta la revelación cada 2 s hasta que vence. Verifica `C` en tiempo
+  constante antes de aceptar el nombre del PC, deriva `R` y el código de 6 dígitos, y
+  descarta `S`, `kPair`, el efímero y el nonce. Guarda `R`, nunca el secreto del QR. Un
+  compromiso distinto muestra un error claro y borra el buzón y lo creado. El nombre del
+  celular se adapta al contrato (1 a 64 caracteres imprimibles).
+- **Emparejamiento sin confirmar:** al derivar el código queda como pendiente, no como PC
+  activo. Al volver a la app aparece como «sin confirmar» en Inicio y en PC, con las
+  opciones «Comprobar» y «Borrar». «Ya lo escribí» consulta las solicitudes con `phoneToken`:
+  200 confirma y pasa a activo; 401 muestra «El PC todavía no confirma. Revisa que
+  escribiste el código». Borrar antes de confirmar usa `pairToken`; desemparejar un PC
+  activo usa `phoneToken`.
+- **Keystore:** `phSig` EC P-256 vive en Android Keystore con protección hardware
+  (StrongBox o TEE), biometría fuerte en cada uso (`timeout 0`) e invalidación al cambiar
+  huellas. Solo `KeyPermanentlyInvalidatedException` (directa o como causa) significa
+  «huellas cambiadas». Alias ausente, `UnrecoverableKeyException` u otros errores son «no
+  disponible»: se reintenta sin borrar nada. Agregar un segundo PC reutiliza la llave
+  existente y nunca la reemplaza. Volver a emparejar explica qué emparejamientos y
+  credenciales se perderán y pide confirmación antes de borrar. Si el estado de los
+  fragmentos está guardado (`isStateSaved`), el diálogo de huella no se abre y responde
+  `cancelled`, dejando todo listo para reintentar.
+- **Aprobación:** una sola huella en el orden del protocolo: `initSign` →
+  `BiometricPrompt` con `CryptoObject(Signature)` → descifrar credenciales → cifrar la
+  respuesta → `update` y `sign`. El diálogo muestra primero el PC emparejado y el comando;
+  el motivo no aparece ahí. Rechazar no pide huella ni espera a ver el comando. Si ya hay una
+  respuesta en camino (`isResponsePending`), Aprobar, Rechazar y los campos quedan
+  bloqueados. Un 409 solo confirma la decisión si esa es la única que se firmó para la
+  solicitud.
+- **Credenciales guardadas:** viven por emparejamiento en el estado cifrado con AES-GCM y
+  sus valores con una clave AES-256-GCM propia de Android Keystore, no exportable, con
+  `setUserAuthenticationParameters(10, AUTH_BIOMETRIC_STRONG)` e invalidación al cambiar
+  huellas. La lista y el formulario de reemplazo muestran y permiten cambiar el tipo
+  (`secret` o `text`); pasar a «dato visible» exige escribir un valor nuevo. Una credencial
+  `secret` nunca se ofrece ni se acepta en un campo `text`. Los valores nunca se muestran
+  después de guardados. Guardar, reemplazar, renombrar y usar exigen huella; desemparejar
+  borra las credenciales del PC y, si no quedan PCs ni pendientes, las llaves. Si falla la
+  escritura local al desemparejar, se avisa y no se da por borrado.
+- **Estado guardado:** los emparejamientos activos, pendientes, credenciales cifradas y los
+  `id` respondidos se guardan con una clave AES-GCM de Android Keystore.
+  `allowBackup="false"` y las reglas de copia excluyen todo. Un fallo de lectura bloquea
+  escrituras y emparejamiento hasta reintentar; un estado dañado se puede borrar con
+  confirmación.
+- **Pantalla y foco:** toda la app usa `FLAG_SECURE` y oculta superposiciones
+  (`HIDE_OVERLAY_WINDOWS` y `setHideOverlayWindows`). Los campos `secret` están ocultos, sin
+  autocorrección, sugerencias, autocompletado ni aprendizaje del teclado, con botón de
+  mostrar mientras se mantiene pulsado. Lo escrito se conserva hasta 60 s fuera de la app
+  (perder el foco, como el diálogo de huella, no borra nada); `detached`, vencer, responder
+  o salir de la pantalla lo borran de inmediato. Con más de un dato pendiente, sobre los
+  botones va solo la cantidad; los dos botones siguen visibles con 8 campos al 200 %.
+- **De qué PC viene:** la lista, la solicitud, el diálogo de huella y las pantallas finales
+  muestran el nombre del PC emparejado. El solicitante aparece como «dice ser …». Si la
+  solicitud declara otro `host`, se avisa.
+- **Texto engañoso:** todo texto ajeno se escapa con `escapeUntrusted`: controles,
+  bidireccionales, U+FFFD, U+0338, U+FFF0–U+FFF8, U+1BCA0–U+1BCA3, U+1D159,
+  U+1D173–U+1D17A, U+13430–U+1343F, invisibles y espacios no ASCII se ven como `[U+XXXX]`.
+  Se avisa si el comando, la carpeta o el solicitante tienen letras no latinas; las tildes,
+  la ñ y los emojis comunes no alarman en el motivo. El protocolo descarta solicitudes con
+  surrogates sueltos.
+- **Transporte y protocolo:** solo HTTPS; en builds debug también se permite
+  `http://localhost` y `http://127.0.0.1` (validado en Dart y en
+  `network_security_config`). El protocolo está en `lib/protocol/` en Dart puro
+  (`cryptography` para X25519, Ed25519, HKDF, AES-GCM y HMAC; `pointycastle` solo para
+  verificar firmas P-256 DER en vectores y respuestas). La lectura de respuestas HTTP se
+  corta en cuanto supera 512 KiB, sin cargar todo en memoria.
+- **Envío incierto:** si falla la red, vence el tiempo, o el Worker responde 429 o 5xx al
+  responder, se conserva y reenvía la misma respuesta firmada con espera creciente hasta
+  que venza; un 204 o 409 del reenvío cuenta como enviada. Un 404 o 410 en el primer envío
+  (o tras un envío sin confirmar), un error definitivo o el vencimiento tras un envío sin
+  confirmar muestran «No sabemos si llegó tu respuesta», nunca «El PC canceló» ni «No se
+  envió nada», y aplican igual lo autorizado (guardar credencial y registrar uso). «El PC
+  canceló la solicitud» queda solo para cuando desaparece sin haberse enviado nada.
 
 ## Tipografías
 
@@ -111,11 +138,12 @@ pendiente» y al tocarla abre la solicitud.
 - `lib/protocol/`: codificación estricta, LP, claves, QR, `inputs`, apertura/creación de
   solicitudes y respuestas con lista de valores, `AnsweredIds`.
 - `lib/services/`: canal Kotlin de seguridad, cliente HTTP del Worker, push.
-- `lib/state/`: estado guardado cifrado (emparejamientos y credenciales) y `AppController`.
+- `lib/state/`: estado guardado cifrado (emparejamientos activos y pendientes, credenciales)
+  y `AppController`.
 - `lib/ui/`: tema único (`theme.dart`), navegación (`shell.dart`) y pantallas Solicitudes,
   Solicitud, Credenciales, PC y Emparejar, más estados reutilizables.
 - `android/app/src/main/kotlin/dev/oxakromax/vistobueno/`: `HardwareKeyStore.kt`
   (`phSig` y clave de credenciales), `SecureStore.kt`, `SecurityChannel.kt`, `MainActivity.kt`.
-- `test/`: vectores de `../protocolo/vectores.json`, rechazos, texto no confiable,
-  controlador con credenciales, pantallas con cliente y firma simulados, desbordes al 200 %
-  y pruebas golden.
+- `test/`: vectores de `../protocolo/vectores.json` (incluido `pairing`), rechazos, texto
+  no confiable, controlador con credenciales y emparejamiento pendiente, pantallas con
+  cliente y firma simulados, desbordes al 200 % y pruebas golden.

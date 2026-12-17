@@ -763,6 +763,7 @@ func TestDangerousEnvNamesRejected(t *testing.T) {
 		"ENV", "IFS", "NODE_OPTIONS", "PYTHONPATH", "PYTHONHOME", "GIT_SSH_COMMAND",
 		"NPM_CONFIG_NODE_OPTIONS", "BASH_FUNC_x%%", "1MAL", "MAL-NOMBRE", "A=B", "",
 		"path", "python_token", "NODE_DEBUG", "YARN_CACHE_FOLDER",
+		"GIT_CONFIG_COUNT", "GIT_PROXY_COMMAND",
 	}
 	for _, flag := range []string{"--env", "--texto"} {
 		for _, name := range names {
@@ -915,7 +916,7 @@ func TestEstadoYDesemparejar(t *testing.T) {
 				t.Fatalf("estado sin %q: %q", want, res.out)
 			}
 		}
-		assertNoSecret(t, "estado", res.out, []byte(protocol.B64(fx.pairSec)))
+		assertNoSecret(t, "estado", res.out, []byte(protocol.B64(fx.root)))
 		assertNoSecret(t, "estado", res.out, []byte(fx.pcToken))
 		res = runCLI(t, []string{"desemparejar"}, &mockTerminal{}, defaultTestDeps())
 		if res.code != ExitOK {
@@ -962,6 +963,31 @@ func TestRequestRequesterFromProc(t *testing.T) {
 	}
 	out := awaitResult(t, done, 5*time.Second)
 	if out.code != ExitDenied {
+		t.Fatalf("código %d", out.code)
+	}
+}
+
+// El celular avisa si el equipo no coincide con el nombre emparejado: los dos
+// deben pasar por la misma adaptación o un nombre raro avisaría siempre.
+func TestRequestHostMatchesPairedName(t *testing.T) {
+	fx := newFixture(t)
+	deps := defaultTestDeps()
+	raw := " equipo\u202e\tde " + strings.Repeat("x", 80)
+	deps.Hostname = func() (string, error) { return raw, nil }
+	done, _, _ := startCLI(t, []string{"pedir", "--motivo", "equipo", "--env", "TOKEN", "--", "true"}, &mockTerminal{}, deps)
+	env, err := fx.fake.WaitForPendingRequest(fx.mailbox, 3*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req, _ := openPending(t, fx, env)
+	if want := adaptDeviceName(raw); req.Host != want || !protocol.ValidDeviceName(req.Host) {
+		t.Fatalf("host %q, quiero %q", req.Host, want)
+	}
+	_, res := denyPending(t, fx, env)
+	if err := fx.fake.PhonePutResponse(fx.phone, fx.mailbox, env.ID, res); err != nil {
+		t.Fatal(err)
+	}
+	if out := awaitResult(t, done, 5*time.Second); out.code != ExitDenied {
 		t.Fatalf("código %d", out.code)
 	}
 }

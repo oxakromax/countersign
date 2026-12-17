@@ -49,8 +49,24 @@ class HardwareKeyStore(private val activity: FragmentActivity) {
     @Volatile
     private var approvalInProgress: Boolean = false
 
+    private var activePrompt: BiometricPrompt? = null
+
     private fun keyStore(): KeyStore =
         KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
+
+    private fun isPermanentlyInvalidated(error: Throwable): Boolean {
+        var current: Throwable? = error
+        val seen = HashSet<Throwable>()
+        while (current != null && seen.add(current)) {
+            if (current is KeyPermanentlyInvalidatedException) {
+                return true
+            }
+            current = current.cause
+        }
+        return false
+    }
+
+    private fun stateSaved(): Boolean = activity.supportFragmentManager.isStateSaved
 
     private fun biometricAvailable(): Boolean {
         return BiometricManager.from(activity)
@@ -91,44 +107,27 @@ class HardwareKeyStore(private val activity: FragmentActivity) {
         }
         val key = try {
             store.getKey(ALIAS, null)
-        } catch (_: KeyPermanentlyInvalidatedException) {
-            return changedStatus(true)
-        } catch (_: UnrecoverableKeyException) {
-            return changedStatus(true)
-        } catch (_: Exception) {
-            return unavailableStatus()
+        } catch (error: Exception) {
+            return if (isPermanentlyInvalidated(error)) changedStatus(true) else unavailableStatus()
         }
-        if (key == null) {
-            // El alias desapareció después de una consulta que funcionó.
-            return changedStatus(true)
-        }
-        if (key !is PrivateKey) {
+        if (key == null || key !is PrivateKey) {
             return unavailableStatus()
         }
         val level = try {
             securityLevel(key)
-        } catch (_: KeyPermanentlyInvalidatedException) {
-            return changedStatus(true)
-        } catch (_: UnrecoverableKeyException) {
-            return changedStatus(true)
-        } catch (_: Exception) {
-            return unavailableStatus()
+        } catch (error: Exception) {
+            return if (isPermanentlyInvalidated(error)) changedStatus(true) else unavailableStatus()
         }
         if (!isHardwareLevel(level)) {
             return unavailableStatus()
         }
-        val invalidated = try {
+        try {
             Signature.getInstance(SIGNATURE_ALGORITHM).initSign(key)
-            false
-        } catch (_: KeyPermanentlyInvalidatedException) {
-            true
-        } catch (_: UnrecoverableKeyException) {
-            true
-        } catch (_: Exception) {
+        } catch (error: Exception) {
+            if (isPermanentlyInvalidated(error)) {
+                return changedStatus(true)
+            }
             return unavailableStatus()
-        }
-        if (invalidated) {
-            return changedStatus(true)
         }
         return mapOf(
             "biometric" to if (biometricAvailable()) "available" else "unavailable",
@@ -136,43 +135,70 @@ class HardwareKeyStore(private val activity: FragmentActivity) {
         )
     }
 
-    fun ensurePhoneKey(): Map<String, Any> {
-        val store = keyStore()
-        if (store.containsAlias(ALIAS)) {
+    /**
+     * Con [createIfMissing] en false nunca crea una llave: si hay emparejamientos
+     * y Android dice que no existe, puede ser un error pasajero, y crearla
+     * reemplazaría la que esos emparejamientos usan.
+     */
+    fun ensurePhoneKey(createIfMissing: Boolean): Map<String, Any> {
+        val store = try {
+            keyStore()
+        } catch (_: Exception) {
+            throw HardwareKeyException("unavailable")
+        }
+        val hasExisting = try {
+            store.containsAlias(ALIAS)
+        } catch (_: Exception) {
+            throw HardwareKeyException("unavailable")
+        }
+        if (hasExisting) {
             val existing = try {
-                store.getKey(ALIAS, null) as? PrivateKey
+                store.getKey(ALIAS, null)
+            } catch (error: Exception) {
+                throw HardwareKeyException(
+                    if (isPermanentlyInvalidated(error)) "changed" else "unavailable",
+                )
+            }
+            if (existing == null || existing !is PrivateKey) {
+                throw HardwareKeyException("unavailable")
+            }
+            val level = try {
+                securityLevel(existing)
+            } catch (error: Exception) {
+                throw HardwareKeyException(
+                    if (isPermanentlyInvalidated(error)) "changed" else "unavailable",
+                )
+            }
+            if (!isHardwareLevel(level)) {
+                throw HardwareKeyException("noHardware")
+            }
+            try {
+                Signature.getInstance(SIGNATURE_ALGORITHM).initSign(existing)
+            } catch (error: Exception) {
+                throw HardwareKeyException(
+                    if (isPermanentlyInvalidated(error)) "changed" else "unavailable",
+                )
+            }
+            val spki = try {
+                store.getCertificate(ALIAS)?.publicKey?.encoded
             } catch (_: Exception) {
                 null
             }
-            if (existing != null) {
-                val level = try {
-                    securityLevel(existing)
-                } catch (_: Exception) {
-                    KeyProperties.SECURITY_LEVEL_SOFTWARE
-                }
-                if (isHardwareLevel(level) && !isInvalidated(existing)) {
-                    val spki = store.getCertificate(ALIAS)?.publicKey?.encoded
-                    if (spki != null && spki.isNotEmpty()) {
-                        return mapOf(
-                            "spki" to spki,
-                            "level" to levelName(level),
-                        )
-                    }
-                }
+            if (spki == null || spki.isEmpty()) {
+                throw HardwareKeyException("unavailable")
             }
-            try {
-                store.deleteEntry(ALIAS)
-            } catch (_: Exception) {
-                // Se intenta regenerar de todos modos.
-            }
+            return mapOf(
+                "spki" to spki,
+                "level" to levelName(level),
+            )
+        }
+        if (!createIfMissing) {
+            throw HardwareKeyException("unavailable")
         }
 
-        // Sin phSig válido no hay credenciales usables: se estrena clave de credenciales.
-        deleteCredentialKey()
-        cancelApproval()
-
-        val canUseStrongBox = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P &&
-            activity.packageManager.hasSystemFeature(PackageManager.FEATURE_STRONGBOX_KEYSTORE)
+        val canUseStrongBox = activity.packageManager.hasSystemFeature(
+            PackageManager.FEATURE_STRONGBOX_KEYSTORE,
+        )
         if (canUseStrongBox) {
             try {
                 return generateKey(strongBox = true)
@@ -212,6 +238,12 @@ class HardwareKeyStore(private val activity: FragmentActivity) {
      */
     fun beginApproval(summary: String, result: MethodChannel.Result) {
         val once = OnceResult(result)
+        if (stateSaved()) {
+            activeSignature = null
+            approvalInProgress = false
+            once.finish(failure("cancelled"))
+            return
+        }
         if (approvalInProgress) {
             once.finish(failure("unavailable"))
             return
@@ -230,39 +262,31 @@ class HardwareKeyStore(private val activity: FragmentActivity) {
             return
         }
         if (!hasKey) {
-            once.finish(failure("no_key"))
+            once.finish(failure("unavailable"))
             return
         }
         val privateKey = try {
             store.getKey(ALIAS, null)
-        } catch (_: KeyPermanentlyInvalidatedException) {
-            once.finish(failure("changed"))
-            return
-        } catch (_: UnrecoverableKeyException) {
-            once.finish(failure("changed"))
-            return
-        } catch (_: Exception) {
-            once.finish(failure("unavailable"))
+        } catch (error: Exception) {
+            once.finish(
+                failure(if (isPermanentlyInvalidated(error)) "changed" else "unavailable"),
+            )
             return
         }
         if (privateKey == null) {
-            once.finish(failure("no_key"))
+            once.finish(failure("unavailable"))
             return
         }
         if (privateKey !is PrivateKey) {
-            once.finish(failure("changed"))
+            once.finish(failure("unavailable"))
             return
         }
         val level = try {
             securityLevel(privateKey)
-        } catch (_: KeyPermanentlyInvalidatedException) {
-            once.finish(failure("changed"))
-            return
-        } catch (_: UnrecoverableKeyException) {
-            once.finish(failure("changed"))
-            return
-        } catch (_: Exception) {
-            once.finish(failure("unavailable"))
+        } catch (error: Exception) {
+            once.finish(
+                failure(if (isPermanentlyInvalidated(error)) "changed" else "unavailable"),
+            )
             return
         }
         if (!isHardwareLevel(level)) {
@@ -273,14 +297,10 @@ class HardwareKeyStore(private val activity: FragmentActivity) {
             Signature.getInstance(SIGNATURE_ALGORITHM).apply {
                 initSign(privateKey)
             }
-        } catch (_: KeyPermanentlyInvalidatedException) {
-            once.finish(failure("changed"))
-            return
-        } catch (_: UnrecoverableKeyException) {
-            once.finish(failure("changed"))
-            return
-        } catch (_: Exception) {
-            once.finish(failure("unavailable"))
+        } catch (error: Exception) {
+            once.finish(
+                failure(if (isPermanentlyInvalidated(error)) "changed" else "unavailable"),
+            )
             return
         }
         approvalInProgress = true
@@ -289,6 +309,7 @@ class HardwareKeyStore(private val activity: FragmentActivity) {
             override fun onAuthenticationSucceeded(
                 authResult: BiometricPrompt.AuthenticationResult,
             ) {
+                activePrompt = null
                 val authorized = authResult.cryptoObject?.signature
                 if (authorized == null) {
                     approvalInProgress = false
@@ -300,6 +321,7 @@ class HardwareKeyStore(private val activity: FragmentActivity) {
             }
 
             override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+                activePrompt = null
                 activeSignature = null
                 approvalInProgress = false
                 once.finish(failure(mapError(errorCode)))
@@ -321,18 +343,28 @@ class HardwareKeyStore(private val activity: FragmentActivity) {
             .build()
         try {
             mainHandler.post {
-                try {
-                    prompt.authenticate(info, BiometricPrompt.CryptoObject(signature))
-                } catch (_: Exception) {
+                if (stateSaved()) {
+                    activePrompt = null
                     activeSignature = null
                     approvalInProgress = false
-                    once.finish(failure("error"))
+                    once.finish(failure("cancelled"))
+                    return@post
+                }
+                try {
+                    activePrompt = prompt
+                    prompt.authenticate(info, BiometricPrompt.CryptoObject(signature))
+                } catch (_: Exception) {
+                    activePrompt = null
+                    activeSignature = null
+                    approvalInProgress = false
+                    once.finish(failure(if (stateSaved()) "cancelled" else "error"))
                 }
             }
         } catch (_: Exception) {
+            activePrompt = null
             activeSignature = null
             approvalInProgress = false
-            once.finish(failure("error"))
+            once.finish(failure(if (stateSaved()) "cancelled" else "error"))
         }
     }
 
@@ -358,27 +390,41 @@ class HardwareKeyStore(private val activity: FragmentActivity) {
                     ),
                 )
             }
-        } catch (_: KeyPermanentlyInvalidatedException) {
-            once.finish(failure("changed"))
-        } catch (_: Exception) {
-            once.finish(failure("error"))
+        } catch (error: Exception) {
+            if (isPermanentlyInvalidated(error)) {
+                once.finish(failure("changed"))
+            } else {
+                once.finish(failure("unavailable"))
+            }
         }
     }
 
     fun cancelApproval() {
+        val prompt = activePrompt
+        activePrompt = null
         activeSignature = null
         approvalInProgress = false
+        if (prompt != null) {
+            mainHandler.post {
+                try {
+                    prompt.cancelAuthentication()
+                } catch (_: Exception) {
+                    // El diálogo ya no estaba activo.
+                }
+            }
+        }
     }
 
     fun encryptCredential(
         value: ByteArray,
         aad: ByteArray,
         prompt: String,
+        createIfMissing: Boolean,
         result: MethodChannel.Result,
     ) {
         val once = OnceResult(result)
         runWithCredentialAuth(prompt, once, {
-            encryptWithCredentialKey(value, aad, createIfMissing = true)
+            encryptWithCredentialKey(value, aad, createIfMissing)
         }, { cipherText ->
             once.success(cipherText)
         })
@@ -432,14 +478,14 @@ class HardwareKeyStore(private val activity: FragmentActivity) {
         } catch (error: HardwareKeyException) {
             once.error(error.code)
             return
-        } catch (_: KeyPermanentlyInvalidatedException) {
-            once.error("changed")
-            return
-        } catch (_: UnrecoverableKeyException) {
-            once.error("changed")
-            return
-        } catch (_: Exception) {
-            once.error("error")
+        } catch (error: Exception) {
+            if (isPermanentlyInvalidated(error)) {
+                once.error("changed")
+            } else if (error is UnrecoverableKeyException) {
+                once.error("unavailable")
+            } else {
+                once.error("error")
+            }
             return
         }
         promptCredentialAuth(prompt, once) {
@@ -447,14 +493,16 @@ class HardwareKeyStore(private val activity: FragmentActivity) {
                 onSuccess(operation())
             } catch (error: HardwareKeyException) {
                 once.error(error.code)
-            } catch (_: KeyPermanentlyInvalidatedException) {
-                once.error("changed")
-            } catch (_: UnrecoverableKeyException) {
-                once.error("changed")
-            } catch (_: UserNotAuthenticatedException) {
-                once.error("unavailable")
-            } catch (_: Exception) {
-                once.error("error")
+            } catch (error: Exception) {
+                if (isPermanentlyInvalidated(error)) {
+                    once.error("changed")
+                } else if (error is UserNotAuthenticatedException ||
+                    error is UnrecoverableKeyException
+                ) {
+                    once.error("unavailable")
+                } else {
+                    once.error("error")
+                }
             }
         }
     }
@@ -464,6 +512,10 @@ class HardwareKeyStore(private val activity: FragmentActivity) {
         once: OnceResult,
         onAuthenticated: () -> Unit,
     ) {
+        if (stateSaved()) {
+            once.error("cancelled")
+            return
+        }
         val callback = object : BiometricPrompt.AuthenticationCallback() {
             override fun onAuthenticationSucceeded(
                 authResult: BiometricPrompt.AuthenticationResult,
@@ -486,10 +538,14 @@ class HardwareKeyStore(private val activity: FragmentActivity) {
             .setNegativeButtonText("Cancelar")
             .build()
         mainHandler.post {
+            if (stateSaved()) {
+                once.error("cancelled")
+                return@post
+            }
             try {
                 biometricPrompt.authenticate(info)
             } catch (_: Exception) {
-                once.error("error")
+                once.error(if (stateSaved()) "cancelled" else "error")
             }
         }
     }
@@ -535,33 +591,38 @@ class HardwareKeyStore(private val activity: FragmentActivity) {
         } catch (_: Exception) {
             throw HardwareKeyException("unavailable")
         }
-        val existing = try {
-            store.getKey(CREDENTIAL_ALIAS, null)
-        } catch (_: KeyPermanentlyInvalidatedException) {
-            throw HardwareKeyException("changed")
-        } catch (_: UnrecoverableKeyException) {
-            throw HardwareKeyException("changed")
+        val hasAlias = try {
+            store.containsAlias(CREDENTIAL_ALIAS)
         } catch (_: Exception) {
             throw HardwareKeyException("unavailable")
         }
-        if (existing is SecretKey) {
-            val level = try {
-                secretKeySecurityLevel(existing)
-            } catch (_: KeyPermanentlyInvalidatedException) {
-                throw HardwareKeyException("changed")
-            } catch (_: UnrecoverableKeyException) {
-                throw HardwareKeyException("changed")
-            } catch (_: Exception) {
-                throw HardwareKeyException("unavailable")
+        if (hasAlias) {
+            val existing = try {
+                store.getKey(CREDENTIAL_ALIAS, null)
+            } catch (error: Exception) {
+                throw HardwareKeyException(
+                    if (isPermanentlyInvalidated(error)) "changed" else "unavailable",
+                )
             }
-            if (!isHardwareLevel(level)) {
-                deleteCredentialKey()
-                throw HardwareKeyException(if (createIfMissing) "noHardware" else "changed")
+            if (existing is SecretKey) {
+                val level = try {
+                    secretKeySecurityLevel(existing)
+                } catch (error: Exception) {
+                    throw HardwareKeyException(
+                        if (isPermanentlyInvalidated(error)) "changed" else "unavailable",
+                    )
+                }
+                if (!isHardwareLevel(level)) {
+                    throw HardwareKeyException(
+                        if (createIfMissing) "noHardware" else "unavailable",
+                    )
+                }
+                return existing
             }
-            return existing
+            throw HardwareKeyException("unavailable")
         }
         if (!createIfMissing) {
-            throw HardwareKeyException("changed")
+            throw HardwareKeyException("unavailable")
         }
         val generator = KeyGenerator.getInstance(
             KeyProperties.KEY_ALGORITHM_AES,
@@ -577,15 +638,10 @@ class HardwareKeyStore(private val activity: FragmentActivity) {
             .setUserAuthenticationRequired(true)
             .setInvalidatedByBiometricEnrollment(true)
             .setRandomizedEncryptionRequired(true)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            builder.setUserAuthenticationParameters(
+            .setUserAuthenticationParameters(
                 10,
                 KeyProperties.AUTH_BIOMETRIC_STRONG,
             )
-        } else {
-            @Suppress("DEPRECATION")
-            builder.setUserAuthenticationValidityDurationSeconds(10)
-        }
         generator.init(builder.build())
         val generated = generator.generateKey()
         val level = try {
@@ -606,15 +662,7 @@ class HardwareKeyStore(private val activity: FragmentActivity) {
             ANDROID_KEYSTORE,
         )
         val keyInfo = factory.getKeySpec(key, KeyInfo::class.java) as KeyInfo
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            return keyInfo.securityLevel
-        }
-        @Suppress("DEPRECATION")
-        return if (keyInfo.isInsideSecureHardware) {
-            KeyProperties.SECURITY_LEVEL_TRUSTED_ENVIRONMENT
-        } else {
-            KeyProperties.SECURITY_LEVEL_SOFTWARE
-        }
+        return keyInfo.securityLevel
     }
 
     private fun deleteCredentialKey() {
@@ -634,16 +682,11 @@ class HardwareKeyStore(private val activity: FragmentActivity) {
             .setDigests(KeyProperties.DIGEST_SHA256)
             .setUserAuthenticationRequired(true)
             .setInvalidatedByBiometricEnrollment(true)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            builder.setUserAuthenticationParameters(
+            .setUserAuthenticationParameters(
                 0,
                 KeyProperties.AUTH_BIOMETRIC_STRONG,
             )
-        } else {
-            @Suppress("DEPRECATION")
-            builder.setUserAuthenticationValidityDurationSeconds(-1)
-        }
-        if (strongBox && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+        if (strongBox) {
             builder.setIsStrongBoxBacked(true)
         }
         generator.initialize(builder.build())
@@ -680,15 +723,7 @@ class HardwareKeyStore(private val activity: FragmentActivity) {
             privateKey.algorithm,
             ANDROID_KEYSTORE,
         ).getKeySpec(privateKey, KeyInfo::class.java) as KeyInfo
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            return keyInfo.securityLevel
-        }
-        @Suppress("DEPRECATION")
-        return if (keyInfo.isInsideSecureHardware) {
-            KeyProperties.SECURITY_LEVEL_TRUSTED_ENVIRONMENT
-        } else {
-            KeyProperties.SECURITY_LEVEL_SOFTWARE
-        }
+        return keyInfo.securityLevel
     }
 
     private fun isHardwareLevel(level: Int): Boolean {
@@ -698,17 +733,6 @@ class HardwareKeyStore(private val activity: FragmentActivity) {
 
     private fun levelName(level: Int): String {
         return if (level == KeyProperties.SECURITY_LEVEL_STRONGBOX) "strongbox" else "tee"
-    }
-
-    private fun isInvalidated(privateKey: PrivateKey): Boolean {
-        return try {
-            Signature.getInstance(SIGNATURE_ALGORITHM).initSign(privateKey)
-            false
-        } catch (_: KeyPermanentlyInvalidatedException) {
-            true
-        } catch (_: Exception) {
-            false
-        }
     }
 
     private fun mapError(errorCode: Int): String {

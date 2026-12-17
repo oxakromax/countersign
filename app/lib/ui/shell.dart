@@ -27,6 +27,11 @@ class _MainShellState extends State<MainShell> {
         0 => HomeScreen(
           key: const ValueKey('home-screen'),
           controller: widget.controller,
+          onOpenPc: () {
+            setState(() {
+              _index = 2;
+            });
+          },
         ),
         1 => CredentialsScreen(
           key: const ValueKey('credentials-screen'),

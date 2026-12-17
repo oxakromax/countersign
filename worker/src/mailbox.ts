@@ -1,6 +1,8 @@
 import { DurableObject } from "cloudflare:workers";
 import { b64urlDecodeStrict, constantTimeEqual } from "./crypto";
 import {
+  ABANDONED_AFTER_SECONDS,
+  ACTIVITY_TOUCH_INTERVAL_SECONDS,
   CREATE_RATE_LIMIT_MAX,
   CREATE_RATE_WINDOW_MS,
   MAX_PENDING_REQUESTS,
@@ -22,6 +24,7 @@ import { doFail, doOk } from "./types";
 export interface Env {
   MAILBOX: DurableObjectNamespace<Mailbox>;
   ENROLL_LIMITER: DurableObjectNamespace<EnrollLimiter>;
+  IP_RATE_LIMITER?: RateLimit;
   ENROLL_TOKEN?: string;
   FCM_SERVICE_ACCOUNT?: string;
 }
@@ -29,14 +32,21 @@ export interface Env {
 type MetaRow = {
   id: number;
   pc_token_hash: string;
-  phone_token_hash: string;
+  pair_token_hash: string | null;
+  phone_token_hash: string | null;
   pairing_expires_at: number | null;
   confirmed: number;
   spki: string | null;
+  offer_eph_pub: string | null;
   name: string | null;
   mac: string | null;
+  reveal_sig_pub: string | null;
+  reveal_eph_pub: string | null;
+  reveal_nonce: string | null;
+  reveal_name: string | null;
   push_token: string;
   created_at: number;
+  last_used_at: number;
 };
 
 type RequestRow = {
@@ -67,6 +77,11 @@ interface Waiter {
   resolve: (outcome: WaitOutcome) => void;
 }
 
+interface AuthResult {
+  meta: MetaRow;
+  touchedActivity: boolean;
+}
+
 function isMissingTable(error: unknown): boolean {
   return /no such table/i.test(String(error));
 }
@@ -84,7 +99,7 @@ export class Mailbox extends DurableObject<Env> {
     try {
       const rows = this.sql
         .exec<MetaRow>(
-          "SELECT id, pc_token_hash, phone_token_hash, pairing_expires_at, confirmed, spki, name, mac, push_token, created_at FROM meta WHERE id = 1",
+          "SELECT id, pc_token_hash, pair_token_hash, phone_token_hash, pairing_expires_at, confirmed, spki, offer_eph_pub, name, mac, reveal_sig_pub, reveal_eph_pub, reveal_nonce, reveal_name, push_token, created_at, last_used_at FROM meta WHERE id = 1",
         )
         .toArray();
       return rows.length > 0 ? (rows[0] ?? null) : null;
@@ -111,7 +126,7 @@ export class Mailbox extends DurableObject<Env> {
 
   private createSchema(): void {
     this.sql.exec(
-      "CREATE TABLE IF NOT EXISTS meta (id INTEGER PRIMARY KEY CHECK (id = 1), pc_token_hash TEXT NOT NULL, phone_token_hash TEXT NOT NULL, pairing_expires_at INTEGER, confirmed INTEGER NOT NULL DEFAULT 0, spki TEXT, name TEXT, mac TEXT, push_token TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL)",
+      "CREATE TABLE IF NOT EXISTS meta (id INTEGER PRIMARY KEY CHECK (id = 1), pc_token_hash TEXT NOT NULL, pair_token_hash TEXT, phone_token_hash TEXT, pairing_expires_at INTEGER, confirmed INTEGER NOT NULL DEFAULT 0, spki TEXT, offer_eph_pub TEXT, name TEXT, mac TEXT, reveal_sig_pub TEXT, reveal_eph_pub TEXT, reveal_nonce TEXT, reveal_name TEXT, push_token TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL, last_used_at INTEGER NOT NULL)",
     );
     this.sql.exec(
       "CREATE TABLE IF NOT EXISTS requests (id TEXT PRIMARY KEY, expires_at INTEGER NOT NULL, nonce TEXT NOT NULL, box TEXT NOT NULL, response_body TEXT, response_alg TEXT, response_sig TEXT, created_at INTEGER NOT NULL)",
@@ -121,17 +136,45 @@ export class Mailbox extends DurableObject<Env> {
     this.sql.exec("CREATE INDEX IF NOT EXISTS idx_rate_events_role_ts ON rate_events(role, ts)");
   }
 
-  private authenticate(tokenHash: string, role: AuthRole): MetaRow | null {
+  private authenticate(
+    tokenHash: string,
+    role: AuthRole,
+    touchActivity = true,
+  ): AuthResult | null {
     const meta = this.getMeta();
     if (meta === null) return null;
     const incoming = b64urlDecodeStrict(tokenHash);
     const storedPc = b64urlDecodeStrict(meta.pc_token_hash);
-    const storedPhone = b64urlDecodeStrict(meta.phone_token_hash);
-    if (incoming === null || storedPc === null || storedPhone === null) return null;
+    const storedPair =
+      meta.pair_token_hash !== null ? b64urlDecodeStrict(meta.pair_token_hash) : null;
+    const storedPhone =
+      meta.phone_token_hash !== null ? b64urlDecodeStrict(meta.phone_token_hash) : null;
+    if (incoming === null || storedPc === null) return null;
     const matchesPc = constantTimeEqual(incoming, storedPc);
-    const matchesPhone = constantTimeEqual(incoming, storedPhone);
-    const allowed = role === "pc" ? matchesPc : role === "phone" ? matchesPhone : matchesPc || matchesPhone;
-    return allowed ? meta : null;
+    const matchesPair =
+      storedPair !== null && meta.confirmed === 0 && constantTimeEqual(incoming, storedPair);
+    const matchesPhone =
+      storedPhone !== null && meta.confirmed === 1 && constantTimeEqual(incoming, storedPhone);
+    const allowed =
+      role === "pc"
+        ? matchesPc
+        : role === "pair"
+          ? matchesPair
+          : role === "phone"
+            ? matchesPhone
+            : matchesPc || matchesPair || matchesPhone;
+    if (!allowed) return null;
+
+    let touchedActivity = false;
+    if (touchActivity && meta.confirmed === 1) {
+      const nowSec = Math.floor(Date.now() / 1000);
+      if (nowSec - meta.last_used_at >= ACTIVITY_TOUCH_INTERVAL_SECONDS) {
+        this.sql.exec("UPDATE meta SET last_used_at = ? WHERE id = 1", nowSec);
+        meta.last_used_at = nowSec;
+        touchedActivity = true;
+      }
+    }
+    return { meta, touchedActivity };
   }
 
   private isPairingExpired(meta: MetaRow, nowMs: number): boolean {
@@ -212,6 +255,9 @@ export class Mailbox extends DurableObject<Env> {
         }
         if (meta.confirmed === 0 && meta.pairing_expires_at !== null) {
           next = meta.pairing_expires_at;
+        }
+        if (meta.confirmed === 1) {
+          next = meta.last_used_at + ABANDONED_AFTER_SECONDS;
         }
         const nowSec = Math.floor(Date.now() / 1000);
         const rows = this.sql
@@ -303,9 +349,8 @@ export class Mailbox extends DurableObject<Env> {
   }
 
   async create(input: {
-    mailbox: string;
     pcTokenHash: string;
-    phoneTokenHash: string;
+    pairTokenHash: string;
   }): Promise<DoResult<{ pairingExpiresAt: number }>> {
     const nowMs = Date.now();
     const nowSec = Math.floor(nowMs / 1000);
@@ -320,10 +365,11 @@ export class Mailbox extends DurableObject<Env> {
     this.createSchema();
     const pairingExpiresAt = nowSec + PAIRING_TTL_SECONDS;
     this.sql.exec(
-      "INSERT INTO meta (id, pc_token_hash, phone_token_hash, pairing_expires_at, confirmed, spki, name, mac, push_token, created_at) VALUES (1, ?, ?, ?, 0, NULL, NULL, NULL, '', ?)",
+      "INSERT INTO meta (id, pc_token_hash, pair_token_hash, phone_token_hash, pairing_expires_at, confirmed, spki, offer_eph_pub, name, mac, reveal_sig_pub, reveal_eph_pub, reveal_nonce, reveal_name, push_token, created_at, last_used_at) VALUES (1, ?, ?, NULL, ?, 0, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, '', ?, ?)",
       input.pcTokenHash,
-      input.phoneTokenHash,
+      input.pairTokenHash,
       pairingExpiresAt,
+      nowSec,
       nowSec,
     );
     await this.reschedule();
@@ -333,9 +379,11 @@ export class Mailbox extends DurableObject<Env> {
   async getPairing(input: {
     tokenHash: string;
     role: "pc";
-  }): Promise<DoResult<{ spki: string; name: string; mac: string }>> {
-    const meta = this.authenticate(input.tokenHash, input.role);
-    if (meta === null) return doFail(401, "unauthorized");
+  }): Promise<DoResult<{ spki: string; ephPub: string; name: string; mac: string }>> {
+    const auth = this.authenticate(input.tokenHash, input.role);
+    if (auth === null) return doFail(401, "unauthorized");
+    if (auth.touchedActivity) await this.reschedule();
+    const meta = auth.meta;
     const nowMs = Date.now();
     if (this.isPairingExpired(meta, nowMs)) {
       await this.deleteEverything();
@@ -343,22 +391,34 @@ export class Mailbox extends DurableObject<Env> {
     }
     const retryAfter = this.checkRate(nowMs, "pc");
     if (retryAfter !== null) return doFail(429, "rate_limited", retryAfter);
-    if (meta.spki === null || meta.name === null || meta.mac === null) {
+    if (
+      meta.spki === null ||
+      meta.offer_eph_pub === null ||
+      meta.name === null ||
+      meta.mac === null
+    ) {
       return doFail(404, "not_found");
     }
-    return doOk(200, { spki: meta.spki, name: meta.name, mac: meta.mac });
+    return doOk(200, {
+      spki: meta.spki,
+      ephPub: meta.offer_eph_pub,
+      name: meta.name,
+      mac: meta.mac,
+    });
   }
 
   async putPairing(input: {
     tokenHash: string;
-    role: "phone";
+    role: "pair";
     spki: string;
+    ephPub: string;
     name: string;
     mac: string;
     pushToken: string;
   }): Promise<DoResult> {
-    const meta = this.authenticate(input.tokenHash, input.role);
-    if (meta === null) return doFail(401, "unauthorized");
+    const auth = this.authenticate(input.tokenHash, input.role);
+    if (auth === null) return doFail(401, "unauthorized");
+    const meta = auth.meta;
     const nowMs = Date.now();
     if (this.isPairingExpired(meta, nowMs)) {
       await this.deleteEverything();
@@ -366,21 +426,32 @@ export class Mailbox extends DurableObject<Env> {
     }
     const retryAfter = this.checkRate(nowMs, "phone");
     if (retryAfter !== null) return doFail(429, "rate_limited", retryAfter);
-    if (meta.spki !== null) return doFail(409, "conflict");
+    if (meta.spki !== null || meta.offer_eph_pub !== null || meta.mac !== null) {
+      return doFail(409, "conflict");
+    }
     this.sql.exec(
-      "UPDATE meta SET spki = ?, name = ?, mac = ?, push_token = ? WHERE id = 1",
+      "UPDATE meta SET spki = ?, offer_eph_pub = ?, name = ?, mac = ?, push_token = ? WHERE id = 1",
       input.spki,
+      input.ephPub,
       input.name,
       input.mac,
       input.pushToken,
     );
-    await this.reschedule();
     return doOk(204);
   }
 
-  async confirmPairing(input: { tokenHash: string; role: "pc" }): Promise<DoResult> {
-    const meta = this.authenticate(input.tokenHash, input.role);
-    if (meta === null) return doFail(401, "unauthorized");
+  async putReveal(input: {
+    tokenHash: string;
+    role: "pc";
+    sigPub: string;
+    ephPub: string;
+    nonce: string;
+    name: string;
+  }): Promise<DoResult> {
+    const auth = this.authenticate(input.tokenHash, input.role);
+    if (auth === null) return doFail(401, "unauthorized");
+    if (auth.touchedActivity) await this.reschedule();
+    const meta = auth.meta;
     const nowMs = Date.now();
     if (this.isPairingExpired(meta, nowMs)) {
       await this.deleteEverything();
@@ -388,15 +459,101 @@ export class Mailbox extends DurableObject<Env> {
     }
     const retryAfter = this.checkRate(nowMs, "pc");
     if (retryAfter !== null) return doFail(429, "rate_limited", retryAfter);
-    if (meta.spki === null) return doFail(409, "conflict");
-    this.sql.exec("UPDATE meta SET confirmed = 1, pairing_expires_at = NULL WHERE id = 1");
+    if (
+      meta.spki === null ||
+      meta.offer_eph_pub === null ||
+      meta.name === null ||
+      meta.mac === null
+    ) {
+      return doFail(409, "conflict");
+    }
+    if (
+      meta.reveal_sig_pub !== null ||
+      meta.reveal_eph_pub !== null ||
+      meta.reveal_nonce !== null ||
+      meta.reveal_name !== null
+    ) {
+      return doFail(409, "conflict");
+    }
+    this.sql.exec(
+      "UPDATE meta SET reveal_sig_pub = ?, reveal_eph_pub = ?, reveal_nonce = ?, reveal_name = ? WHERE id = 1",
+      input.sigPub,
+      input.ephPub,
+      input.nonce,
+      input.name,
+    );
+    return doOk(204);
+  }
+
+  async getReveal(input: {
+    tokenHash: string;
+    role: "pair";
+  }): Promise<DoResult<{ sigPub: string; ephPub: string; nonce: string; name: string }>> {
+    const auth = this.authenticate(input.tokenHash, input.role);
+    if (auth === null) return doFail(401, "unauthorized");
+    const meta = auth.meta;
+    const nowMs = Date.now();
+    if (this.isPairingExpired(meta, nowMs)) {
+      await this.deleteEverything();
+      return doFail(401, "unauthorized");
+    }
+    const retryAfter = this.checkRate(nowMs, "phone");
+    if (retryAfter !== null) return doFail(429, "rate_limited", retryAfter);
+    if (
+      meta.reveal_sig_pub === null ||
+      meta.reveal_eph_pub === null ||
+      meta.reveal_nonce === null ||
+      meta.reveal_name === null
+    ) {
+      return doFail(404, "not_found");
+    }
+    return doOk(200, {
+      sigPub: meta.reveal_sig_pub,
+      ephPub: meta.reveal_eph_pub,
+      nonce: meta.reveal_nonce,
+      name: meta.reveal_name,
+    });
+  }
+
+  async confirmPairing(input: {
+    tokenHash: string;
+    role: "pc";
+    phoneTokenHash: string;
+  }): Promise<DoResult> {
+    const auth = this.authenticate(input.tokenHash, input.role);
+    if (auth === null) return doFail(401, "unauthorized");
+    if (auth.touchedActivity) await this.reschedule();
+    const meta = auth.meta;
+    const nowMs = Date.now();
+    if (this.isPairingExpired(meta, nowMs)) {
+      await this.deleteEverything();
+      return doFail(401, "unauthorized");
+    }
+    const retryAfter = this.checkRate(nowMs, "pc");
+    if (retryAfter !== null) return doFail(429, "rate_limited", retryAfter);
+    if (
+      meta.reveal_sig_pub === null ||
+      meta.reveal_eph_pub === null ||
+      meta.reveal_nonce === null ||
+      meta.reveal_name === null
+    ) {
+      return doFail(409, "conflict");
+    }
+    const nowSec = Math.floor(nowMs / 1000);
+    this.sql.exec(
+      "UPDATE meta SET phone_token_hash = ?, pair_token_hash = NULL, confirmed = 1, pairing_expires_at = NULL, spki = NULL, offer_eph_pub = NULL, name = NULL, mac = NULL, reveal_sig_pub = NULL, reveal_eph_pub = NULL, reveal_nonce = NULL, reveal_name = NULL, last_used_at = ? WHERE id = 1",
+      input.phoneTokenHash,
+      nowSec,
+    );
     await this.reschedule();
     return doOk(204);
   }
 
   async putPush(input: { tokenHash: string; role: "phone"; pushToken: string }): Promise<DoResult> {
-    const meta = this.authenticate(input.tokenHash, input.role);
-    if (meta === null) return doFail(401, "unauthorized");
+    const auth = this.authenticate(input.tokenHash, input.role);
+    if (auth === null) return doFail(401, "unauthorized");
+    if (auth.touchedActivity) await this.reschedule();
+    const meta = auth.meta;
     const nowMs = Date.now();
     if (this.isPairingExpired(meta, nowMs)) {
       await this.deleteEverything();
@@ -408,9 +565,9 @@ export class Mailbox extends DurableObject<Env> {
     return doOk(204);
   }
 
-  async deleteMailbox(input: { tokenHash: string; role: "any" }): Promise<DoResult> {
-    const meta = this.authenticate(input.tokenHash, input.role);
-    if (meta === null) return doFail(401, "unauthorized");
+  async deleteMailbox(input: { tokenHash: string; role: "delete" }): Promise<DoResult> {
+    const auth = this.authenticate(input.tokenHash, input.role, false);
+    if (auth === null) return doFail(401, "unauthorized");
     await this.deleteEverything();
     return doOk(204);
   }
@@ -430,8 +587,10 @@ export class Mailbox extends DurableObject<Env> {
   async createRequest(
     input: { tokenHash: string; role: "pc" } & RequestEnvelope,
   ): Promise<DoResult<{ expiresAt: number; pushToken: string }>> {
-    const meta = this.authenticate(input.tokenHash, input.role);
-    if (meta === null) return doFail(401, "unauthorized");
+    const auth = this.authenticate(input.tokenHash, input.role);
+    if (auth === null) return doFail(401, "unauthorized");
+    if (auth.touchedActivity) await this.reschedule();
+    const meta = auth.meta;
     const nowMs = Date.now();
     const nowSec = Math.floor(nowMs / 1000);
     if (this.isPairingExpired(meta, nowMs)) {
@@ -473,8 +632,10 @@ export class Mailbox extends DurableObject<Env> {
     tokenHash: string;
     role: "phone";
   }): Promise<DoResult<{ requests: { id: string; expiresAt: number; nonce: string; box: string }[] }>> {
-    const meta = this.authenticate(input.tokenHash, input.role);
-    if (meta === null) return doFail(401, "unauthorized");
+    const auth = this.authenticate(input.tokenHash, input.role);
+    if (auth === null) return doFail(401, "unauthorized");
+    if (auth.touchedActivity) await this.reschedule();
+    const meta = auth.meta;
     const nowMs = Date.now();
     const nowSec = Math.floor(nowMs / 1000);
     if (this.isPairingExpired(meta, nowMs)) {
@@ -509,8 +670,10 @@ export class Mailbox extends DurableObject<Env> {
   async putResponse(
     input: { tokenHash: string; role: "phone"; id: string } & ResponsePayload,
   ): Promise<DoResult> {
-    const meta = this.authenticate(input.tokenHash, input.role);
-    if (meta === null) return doFail(401, "unauthorized");
+    const auth = this.authenticate(input.tokenHash, input.role);
+    if (auth === null) return doFail(401, "unauthorized");
+    if (auth.touchedActivity) await this.reschedule();
+    const meta = auth.meta;
     const nowMs = Date.now();
     const nowSec = Math.floor(nowMs / 1000);
     if (this.isPairingExpired(meta, nowMs)) {
@@ -548,8 +711,10 @@ export class Mailbox extends DurableObject<Env> {
     wait: number;
     waitId: string;
   }): Promise<DoResult<ResponsePayload>> {
-    const meta = this.authenticate(input.tokenHash, input.role);
-    if (meta === null) return doFail(401, "unauthorized");
+    const auth = this.authenticate(input.tokenHash, input.role);
+    if (auth === null) return doFail(401, "unauthorized");
+    if (auth.touchedActivity) await this.reschedule();
+    const meta = auth.meta;
     const nowMs = Date.now();
     const nowSec = Math.floor(nowMs / 1000);
     if (this.isPairingExpired(meta, nowMs)) {
@@ -618,8 +783,10 @@ export class Mailbox extends DurableObject<Env> {
   }
 
   async deleteRequest(input: { tokenHash: string; role: "pc"; id: string }): Promise<DoResult> {
-    const meta = this.authenticate(input.tokenHash, input.role);
-    if (meta === null) return doFail(401, "unauthorized");
+    const auth = this.authenticate(input.tokenHash, input.role);
+    if (auth === null) return doFail(401, "unauthorized");
+    if (auth.touchedActivity) await this.reschedule();
+    const meta = auth.meta;
     const nowMs = Date.now();
     if (this.isPairingExpired(meta, nowMs)) {
       await this.deleteEverything();
@@ -653,6 +820,10 @@ export class Mailbox extends DurableObject<Env> {
       return;
     }
     if (this.isPairingExpired(meta, nowMs)) {
+      await this.deleteEverything(true);
+      return;
+    }
+    if (meta.confirmed === 1 && meta.last_used_at + ABANDONED_AFTER_SECONDS <= nowSec) {
       await this.deleteEverything(true);
       return;
     }

@@ -2,9 +2,15 @@ package worker
 
 import (
 	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/pem"
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -96,7 +102,7 @@ func TestRetriesOnlySafeAndIncreasing(t *testing.T) {
 				return
 			}
 			w.Header().Set("Content-Type", "application/json")
-			_, _ = w.Write([]byte(`{"spki":"c3BraQ","name":"POCO","mac":"bWFj"}`))
+			_, _ = w.Write([]byte(`{"spki":"c3BraQ","ephPub":"ZXBo","name":"POCO","mac":"bWFj"}`))
 			return
 		}
 		postHits.Add(1)
@@ -267,6 +273,117 @@ func TestGetPairing429ReturnsRetryAfterWithoutInternalRetry(t *testing.T) {
 	if hits.Load() != 1 {
 		t.Fatalf("reintentó internamente un 429: %d", hits.Load())
 	}
+}
+
+func TestHTTP2DisabledAndNoTokenWithGODEBUG(t *testing.T) {
+	c, err := NewClient("https://worker.example", Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tr := c.http.Transport.(*http.Transport)
+	if tr.ForceAttemptHTTP2 || tr.TLSNextProto == nil || len(tr.TLSNextProto) != 0 {
+		t.Fatal("el transporte no desactiva HTTP/2")
+	}
+
+	var sawHTTP2 atomic.Bool
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.ProtoMajor != 1 {
+			sawHTTP2.Store(true)
+		}
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/v1/mailboxes":
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusCreated)
+			_, _ = w.Write([]byte(`{"pairingExpiresAt":1800000300}`))
+		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/pairing"):
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"spki":"c3BraQ","ephPub":"ZXBo","name":"POCO","mac":"bWFj"}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	srv.EnableHTTP2 = true
+	srv.StartTLS()
+	defer srv.Close()
+	cert := srv.Certificate()
+	pemBytes := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: cert.Raw})
+	certFile := filepath.Join(t.TempDir(), "cert.pem")
+	if err := os.WriteFile(certFile, pemBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	serverName := ""
+	if len(cert.DNSNames) > 0 {
+		serverName = cert.DNSNames[0]
+	} else if len(cert.IPAddresses) > 0 {
+		serverName = cert.IPAddresses[0].String()
+	}
+	const enrollToken = "enroll-token-secreto-falso"
+	const pcToken = "pc-token-secreto-falso"
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(exe, "-test.run=^TestHTTP2HelperProcess$")
+	var env []string
+	for _, kv := range os.Environ() {
+		key := kv
+		if i := strings.IndexByte(kv, '='); i >= 0 {
+			key = kv[:i]
+		}
+		if strings.HasPrefix(key, "VB_TEST_") || key == "GODEBUG" {
+			continue
+		}
+		env = append(env, kv)
+	}
+	cmd.Env = append(env,
+		"GODEBUG=http2debug=1",
+		"VB_H2_HELPER=1",
+		"VB_TEST_URL="+srv.URL,
+		"VB_TEST_ENROLL="+enrollToken,
+		"VB_TEST_TOKEN="+pcToken,
+		"VB_TEST_CERT="+certFile,
+		"VB_TEST_SERVERNAME="+serverName,
+	)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("helper: %v\n%s", err, out)
+	}
+	if sawHTTP2.Load() {
+		t.Fatal("el servidor vio HTTP/2")
+	}
+	if strings.Contains(string(out), enrollToken) || strings.Contains(string(out), pcToken) {
+		t.Fatalf("GODEBUG=http2debug=1 filtró un token: %s", out)
+	}
+}
+
+func TestHTTP2HelperProcess(t *testing.T) {
+	if os.Getenv("VB_H2_HELPER") != "1" {
+		return
+	}
+	certFile := os.Getenv("VB_TEST_CERT")
+	pemBytes, err := os.ReadFile(certFile)
+	if err != nil {
+		os.Exit(3)
+	}
+	pool := x509.NewCertPool()
+	if !pool.AppendCertsFromPEM(pemBytes) {
+		os.Exit(3)
+	}
+	c, err := NewClient(os.Getenv("VB_TEST_URL"), Options{RetryBase: time.Millisecond, Sleep: noSleep})
+	if err != nil {
+		os.Exit(4)
+	}
+	tr := c.http.Transport.(*http.Transport)
+	tr.TLSClientConfig = &tls.Config{RootCAs: pool, ServerName: os.Getenv("VB_TEST_SERVERNAME")}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if _, err := c.CreateMailbox(ctx, os.Getenv("VB_TEST_ENROLL"), "mb-helper", "pc-hash", "pair-hash"); err != nil {
+		os.Exit(5)
+	}
+	if _, _, err := c.GetPairing(ctx, os.Getenv("VB_TEST_TOKEN"), "mb-helper"); err != nil {
+		os.Exit(6)
+	}
+	os.Exit(0)
 }
 
 func TestGetResponseParses(t *testing.T) {

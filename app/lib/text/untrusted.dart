@@ -4,7 +4,13 @@ bool needsVisibleEscape(int rune) {
   if (rune <= 0x1f || (rune >= 0x7f && rune <= 0x9f)) {
     return true;
   }
-  if (rune == 0x00ad || rune == 0x034f || rune == 0x061c) {
+  if (rune >= 0xd800 && rune <= 0xdfff) {
+    return true;
+  }
+  if (rune == 0x00ad || rune == 0x0338 || rune == 0x034f || rune == 0x061c) {
+    return true;
+  }
+  if (rune == 0xfffd) {
     return true;
   }
   if (rune == 0x17b4 || rune == 0x17b5) {
@@ -17,6 +23,15 @@ bool needsVisibleEscape(int rune) {
     return true;
   }
   if (rune >= 0x180b && rune <= 0x180f) {
+    return true;
+  }
+  if (rune >= 0x13430 && rune <= 0x1343f) {
+    return true;
+  }
+  if (rune >= 0x1bca0 && rune <= 0x1bca3) {
+    return true;
+  }
+  if (rune == 0x1d159) {
     return true;
   }
   if (rune >= 0x1d173 && rune <= 0x1d17a) {
@@ -43,7 +58,7 @@ bool needsVisibleEscape(int rune) {
   if (rune == 0xfeff) {
     return true;
   }
-  if (rune >= 0xfff9 && rune <= 0xfffb) {
+  if (rune >= 0xfff0 && rune <= 0xfffb) {
     return true;
   }
   if (rune >= 0xe0000 && rune <= 0xe0fff) {
@@ -61,6 +76,42 @@ bool needsVisibleEscape(int rune) {
   return false;
 }
 
+// El análisis no reconoce esta propiedad Unicode; el motor de Dart sí.
+final RegExp _pictographPattern = RegExp(
+  // ignore: valid_regexps
+  r'^\p{Extended_Pictographic}$',
+  unicode: true,
+);
+
+bool _isPictograph(int rune) =>
+    _pictographPattern.hasMatch(String.fromCharCode(rune));
+
+/// Igual que [escapeUntrusted], pero deja pasar los invisibles que forman parte
+/// de un emoji común (variación U+FE0F y unión U+200D entre dos emojis). Solo
+/// para el motivo: en comandos, carpetas y nombres siempre se marcan.
+String escapeUntrustedReason(String input) {
+  final runes = input.runes.toList(growable: false);
+  final out = StringBuffer();
+  var afterEmoji = false;
+  for (var i = 0; i < runes.length; i++) {
+    final rune = runes[i];
+    final joinsEmoji =
+        rune == 0x200d &&
+        afterEmoji &&
+        i + 1 < runes.length &&
+        _isPictograph(runes[i + 1]);
+    final stylesEmoji = rune == 0xfe0f && i > 0 && _isPictograph(runes[i - 1]);
+    if (joinsEmoji || stylesEmoji) {
+      out.writeCharCode(rune);
+      continue;
+    }
+    out.write(escapeUntrusted(String.fromCharCode(rune)));
+    final isSkinTone = rune >= 0x1f3fb && rune <= 0x1f3ff;
+    afterEmoji = _isPictograph(rune) || (isSkinTone && afterEmoji);
+  }
+  return out.toString();
+}
+
 String escapeUntrusted(String input) {
   final out = StringBuffer();
   for (final rune in input.runes) {
@@ -72,4 +123,19 @@ String escapeUntrusted(String input) {
     }
   }
   return out.toString();
+}
+
+final RegExp _letterPattern = RegExp(r'\p{L}', unicode: true);
+final RegExp _latinLetterPattern = RegExp(r'\p{Script=Latin}', unicode: true);
+
+/// Avisa si hay letras de alfabetos que no son latinos. Las tildes, la ñ y
+/// los emojis no cuentan.
+bool hasNonLatinLetters(String input) {
+  for (final rune in input.runes) {
+    final char = String.fromCharCode(rune);
+    if (_letterPattern.hasMatch(char) && !_latinLetterPattern.hasMatch(char)) {
+      return true;
+    }
+  }
+  return false;
 }

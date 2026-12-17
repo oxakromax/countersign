@@ -26,16 +26,13 @@ class PendingRequest {
 }
 
 class PairingResult {
-  const PairingResult({
-    required this.pairing,
-    required this.pcName,
-    required this.sas,
-  });
+  const PairingResult({required this.pending, required this.sas});
 
-  final StoredPairing pairing;
-  final String pcName;
+  final PendingPairing pending;
   final String sas;
 }
+
+enum PairingCheckOutcome { confirmed, pending, offline, gone, failed }
 
 class PairingException implements Exception {
   const PairingException(this.code);
@@ -76,6 +73,7 @@ enum SubmitOutcome {
   offline,
   uncertain,
   cancelledByPc,
+  pendingResponse,
   failed,
 }
 
@@ -105,9 +103,8 @@ Uint8List credentialAad(String mailbox, String credentialName) => lp([
 
 String buildApprovalSummary(PendingRequest pending) {
   final payload = pending.payload;
+  final pcName = escapeUntrusted(pending.pairing.pcName);
   final requester = escapeUntrusted(payload.requester);
-  final host = escapeUntrusted(payload.host);
-  final reason = escapeUntrusted(payload.reason);
   final command = payload.command.map(escapeUntrusted).join(' ');
   final action = payload.inputs.isEmpty
       ? 'Aprobar la solicitud'
@@ -117,10 +114,10 @@ String buildApprovalSummary(PendingRequest pending) {
               final title = input.label.isEmpty ? input.name : '${input.label} (${input.name})';
               return escapeUntrusted(title);
             }).join(', ')}';
-  return 'Para $requester en $host\n'
-      'Acción: $action\n'
-      'Motivo: $reason\n'
-      'Comando: ${command.isEmpty ? '(sin comando)' : command}';
+  // PC y comando primero; el motivo no se muestra en el diálogo de huella.
+  return '$pcName · dice ser $requester\n'
+      'Comando: ${command.isEmpty ? '(sin comando)' : command}\n'
+      'Acción: $action';
 }
 
 class _PendingCredentialSave {
@@ -171,6 +168,9 @@ class AppController extends ChangeNotifier {
     bool? allowLocalHttp,
     this.retryBaseDelay = const Duration(seconds: 2),
     this.retryMaxDelay = const Duration(seconds: 30),
+    this.pairingPollInterval = const Duration(seconds: 2),
+    this.pairingTimeout = const Duration(minutes: 5),
+    this.pairingRandom,
   }) : _clock = clock ?? DateTime.now,
        _allowLocalHttp = allowLocalHttp ?? kDebugMode;
 
@@ -184,6 +184,11 @@ class AppController extends ChangeNotifier {
   final bool _allowLocalHttp;
   final Duration retryBaseDelay;
   final Duration retryMaxDelay;
+  final Duration pairingPollInterval;
+  final Duration pairingTimeout;
+
+  /// Fuente del efímero de emparejamiento; solo se inyecta en pruebas golden.
+  final Uint8List Function(int length)? pairingRandom;
 
   final StreamController<PushTarget> _openTargetController =
       StreamController<PushTarget>.broadcast();
@@ -191,6 +196,7 @@ class AppController extends ChangeNotifier {
       <StreamSubscription<dynamic>>[];
 
   List<StoredPairing> _pairings = <StoredPairing>[];
+  List<PendingPairing> _pendingPairings = <PendingPairing>[];
   List<PendingRequest> _pending = <PendingRequest>[];
   AnsweredIds _answered = AnsweredIds();
 
@@ -214,6 +220,9 @@ class AppController extends ChangeNotifier {
   final Map<String, int> _requestFinalExpiry = <String, int>{};
   final Map<String, bool> _requestFinalApproving = <String, bool>{};
   final Set<String> _inFlightKeys = <String>{};
+  final Set<String> _activeResponses = <String>{};
+  final Map<String, Set<String>> _signedDecisions = <String, Set<String>>{};
+  int _pairingGeneration = 0;
 
   bool get isInitialized => _initialized;
   bool get isLoading => _loading;
@@ -225,12 +234,16 @@ class AppController extends ChangeNotifier {
   bool get debugAllowsLocalHttp => _allowLocalHttp;
   List<StoredPairing> get pairings =>
       List<StoredPairing>.unmodifiable(_pairings);
+  List<PendingPairing> get pendingPairings =>
+      List<PendingPairing>.unmodifiable(_pendingPairings);
   List<PendingRequest> get pending =>
       List<PendingRequest>.unmodifiable(_pending);
   Stream<PushTarget> get openTargets => _openTargetController.stream;
 
   bool get biometricUnavailable =>
-      _securityStatus?.biometric == BiometricAvailability.unavailable;
+      _securityStatus?.biometric == BiometricAvailability.unavailable ||
+      ((_pairings.isNotEmpty || _pendingPairings.isNotEmpty) &&
+          _securityStatus?.hasKey == false);
   bool get stateLoadFailed => _stateLoadProblem == StateLoadProblem.failed;
   bool get stateCorrupt => _stateLoadProblem == StateLoadProblem.corrupt;
   bool get storageBlocked => _stateLoadProblem != StateLoadProblem.none;
@@ -242,7 +255,8 @@ class AppController extends ChangeNotifier {
   /// venza, todavía no se puede afirmar que no se envió nada.
   bool isResponsePending(String mailbox, String id) =>
       _pendingUploads.containsKey('$mailbox/$id') ||
-      _inFlightKeys.contains('$mailbox/$id');
+      _inFlightKeys.contains('$mailbox/$id') ||
+      _activeResponses.contains('$mailbox/$id');
 
   RequestFinalState? finalStateFor(String mailbox, String id) =>
       _requestFinals['$mailbox/$id'];
@@ -325,6 +339,7 @@ class AppController extends ChangeNotifier {
       // Se regenerarán al emparejar de nuevo.
     }
     _pairings = <StoredPairing>[];
+    _pendingPairings = <PendingPairing>[];
     _pending = <PendingRequest>[];
     _answered = AnsweredIds();
     _requiresRepair = false;
@@ -345,6 +360,7 @@ class AppController extends ChangeNotifier {
     }
     if (raw == null) {
       _pairings = <StoredPairing>[];
+      _pendingPairings = <PendingPairing>[];
       _answered = AnsweredIds();
       _stateLoadProblem = StateLoadProblem.none;
       return true;
@@ -352,6 +368,7 @@ class AppController extends ChangeNotifier {
     try {
       final state = StoredState.decode(raw, nowSeconds: nowSeconds());
       _pairings = List<StoredPairing>.of(state.pairings);
+      _pendingPairings = List<PendingPairing>.of(state.pendingPairings);
       _answered = state.answered;
       _stateLoadProblem = StateLoadProblem.none;
       return true;
@@ -368,7 +385,11 @@ class AppController extends ChangeNotifier {
     if (storageBlocked) {
       throw const SecurityException('stateUnavailable');
     }
-    final state = StoredState(pairings: _pairings, answered: _answered);
+    final state = StoredState(
+      pairings: _pairings,
+      pendingPairings: _pendingPairings,
+      answered: _answered,
+    );
     await security.writeSecure(_stateKey, encodeStoredState(state));
   }
 
@@ -440,9 +461,9 @@ class AppController extends ChangeNotifier {
       );
     }
     _securityStatus = status;
-    if (_pairings.isNotEmpty &&
-        (status.biometric == BiometricAvailability.changed || !status.hasKey)) {
-      await _requireRepair();
+    if ((_pairings.isNotEmpty || _pendingPairings.isNotEmpty) &&
+        status.biometric == BiometricAvailability.changed) {
+      _flagRepair();
     } else {
       _notify();
     }
@@ -451,22 +472,59 @@ class AppController extends ChangeNotifier {
 
   Future<void> _refreshSecurity() => checkSecurityStatus();
 
-  Future<void> _requireRepair() async {
+  /// Marca que hay que volver a emparejar, sin borrar nada hasta que la
+  /// persona lo confirme en la pantalla de reparación.
+  void _flagRepair() {
+    if (_requiresRepair) {
+      _notify();
+      return;
+    }
     _requiresRepair = true;
+    _notify();
+  }
+
+  Future<void> confirmRepair() async {
+    if (!_requiresRepair || storageBlocked) {
+      return;
+    }
+    final previousPairings = _pairings;
+    final previousPendingPairings = _pendingPairings;
+    final previousPending = _pending;
+    final previousAnswered = AnsweredIds.fromJson(_answered.toJson());
     _pairings = <StoredPairing>[];
+    _pendingPairings = <PendingPairing>[];
     _pending = <PendingRequest>[];
     _answered = AnsweredIds();
     try {
       await _persist();
     } catch (_) {
-      // Se borra igualmente en memoria.
+      _pairings = previousPairings;
+      _pendingPairings = previousPendingPairings;
+      _pending = previousPending;
+      _answered = previousAnswered;
+      throw const CredentialException('secureStore');
     }
     try {
       await security.deletePhoneKey();
     } catch (_) {
-      // Las claves inválidas ya no sirven; se regenerarán al emparejar.
+      throw const CredentialException('keyDeleteFailed');
     }
+    _clearRuntimeState();
+    _requiresRepair = false;
     _notify();
+  }
+
+  void _clearRuntimeState() {
+    for (final pending in _pendingUploads.values) {
+      pending.timer?.cancel();
+    }
+    _pendingUploads.clear();
+    _inFlightKeys.clear();
+    _activeResponses.clear();
+    _signedDecisions.clear();
+    _requestFinals.clear();
+    _requestFinalExpiry.clear();
+    _requestFinalApproving.clear();
   }
 
   void _pruneExpiredLocal() {
@@ -532,7 +590,7 @@ class AppController extends ChangeNotifier {
           final envelopes = await worker.getRequests(
             baseUrl: pairing.baseUrl,
             mailbox: pairing.mailbox,
-            phoneToken: keys.phoneToken,
+            token: keys.phoneToken,
           );
           fetchedMailboxes.add(pairing.mailbox);
           for (final envelope in envelopes) {
@@ -609,6 +667,26 @@ class AppController extends ChangeNotifier {
     }
   }
 
+  void cancelPairingAttempt() {
+    _pairingGeneration++;
+  }
+
+  Future<void> _deletePairingMailbox(
+    Uri baseUrl,
+    String mailbox,
+    String pairToken,
+  ) async {
+    try {
+      await worker.deleteMailbox(
+        baseUrl: baseUrl,
+        mailbox: mailbox,
+        token: pairToken,
+      );
+    } catch (_) {
+      // Borrado remoto best effort; el buzón vence solo.
+    }
+  }
+
   Future<PairingResult> pairWithInvite(PairingInvite invite) async {
     if (storageBlocked) {
       throw const PairingException('stateUnavailable');
@@ -621,84 +699,288 @@ class AppController extends ChangeNotifier {
     } on ProtocolException {
       throw const PairingException('invalidQr');
     }
+    final generation = ++_pairingGeneration;
     final PhoneKey phoneKey;
     try {
-      phoneKey = await security.ensurePhoneKey();
+      phoneKey = await security.ensurePhoneKey(
+        createIfMissing: _pairings.isEmpty && _pendingPairings.isEmpty,
+      );
       if (!phoneKey.isHardwareBacked) {
         throw const SecurityException('noHardware');
       }
-    } on SecurityException {
-      throw const PairingException('hardware');
+    } on SecurityException catch (error) {
+      if (error.code == 'changed') {
+        _flagRepair();
+        throw const PairingException('changed');
+      }
+      throw PairingException(
+        error.code == 'noHardware' ? 'hardware' : 'unavailable',
+      );
     }
-    String phoneName = 'Celular Android';
+    String rawName = 'Celular Android';
     try {
-      final raw = await security.deviceName();
-      if (raw.trim().isNotEmpty) {
-        phoneName = raw;
+      final value = await security.deviceName();
+      if (value.trim().isNotEmpty) {
+        rawName = value;
       }
     } catch (_) {
       // Nombre genérico.
     }
+    final phoneName = adaptDeviceName(rawName);
     String pushToken = '';
     try {
       pushToken = (await push.getToken()) ?? '';
     } catch (_) {
       pushToken = '';
     }
-    final mac = await pairMac(
-      invite.keys.kMac,
-      invite.mailbox,
-      phoneKey.spki,
-      phoneName,
-    );
+    PairingOffer? offer;
+    Uint8List? explicitSeed;
     try {
-      await worker.putPairing(
-        baseUrl: invite.workerUrl,
+      try {
+        if (pairingRandom != null) {
+          explicitSeed = pairingRandom!(32);
+        }
+        offer = await createPairingOffer(
+          keys: invite.keys,
+          mailbox: invite.mailbox,
+          commit: invite.commit,
+          spki: phoneKey.spki,
+          phoneName: phoneName,
+          ephemeralSeed: explicitSeed,
+        );
+      } on ProtocolException {
+        throw const PairingException('invalidQr');
+      }
+      try {
+        await worker.putPairing(
+          baseUrl: invite.workerUrl,
+          mailbox: invite.mailbox,
+          pairToken: invite.keys.pairToken,
+          spki: b64Encode(phoneKey.spki),
+          ephPub: b64Encode(offer.ephPub),
+          name: phoneName,
+          mac: b64Encode(offer.mac),
+          pushToken: pushToken,
+        );
+      } on WorkerException catch (error) {
+        throw PairingException(switch (error.kind) {
+          WorkerErrorKind.offline => 'offline',
+          WorkerErrorKind.conflict => 'alreadyPaired',
+          WorkerErrorKind.gone => 'expired',
+          WorkerErrorKind.unauthorized => 'expired',
+          WorkerErrorKind.notFound => 'expired',
+          WorkerErrorKind.badResponse => 'unknown',
+          WorkerErrorKind.server => 'unknown',
+        });
+      }
+      zeroBytes(invite.keys.kPair);
+
+      final deadline = _clock().add(pairingTimeout);
+      PairReveal? reveal;
+      while (reveal == null) {
+        if (_pairingGeneration != generation) {
+          await _deletePairingMailbox(
+            invite.workerUrl,
+            invite.mailbox,
+            invite.keys.pairToken,
+          );
+          throw const PairingException('cancelled');
+        }
+        final now = _clock();
+        if (!now.isBefore(deadline)) {
+          throw const PairingException('expired');
+        }
+        try {
+          reveal = await worker.getPairingReveal(
+            baseUrl: invite.workerUrl,
+            mailbox: invite.mailbox,
+            pairToken: invite.keys.pairToken,
+          );
+        } on WorkerException catch (error) {
+          if (error.kind == WorkerErrorKind.unauthorized ||
+              error.kind == WorkerErrorKind.gone ||
+              error.kind == WorkerErrorKind.notFound) {
+            throw const PairingException('expired');
+          }
+          if (error.kind == WorkerErrorKind.badResponse) {
+            await _deletePairingMailbox(
+              invite.workerUrl,
+              invite.mailbox,
+              invite.keys.pairToken,
+            );
+            if (_pairings.isEmpty && _pendingPairings.isEmpty) {
+              try {
+                await security.deletePhoneKey();
+              } catch (_) {
+                // No hay emparejamientos que dependan de la llave.
+              }
+            }
+            throw const PairingException('invalidReveal');
+          }
+          final status = error.statusCode;
+          final transient =
+              error.kind == WorkerErrorKind.offline ||
+              (error.kind == WorkerErrorKind.server &&
+                  (status == null ||
+                      status == 429 ||
+                      (status >= 500 && status <= 599)));
+          if (transient) {
+            final remaining = deadline.difference(_clock());
+            if (remaining <= Duration.zero) {
+              throw const PairingException('expired');
+            }
+            final wait = pairingPollInterval < remaining
+                ? pairingPollInterval
+                : remaining;
+            await Future<void>.delayed(wait);
+            continue;
+          }
+          throw const PairingException('unknown');
+        }
+        if (reveal != null) {
+          break;
+        }
+        final remaining = deadline.difference(_clock());
+        if (remaining <= Duration.zero) {
+          throw const PairingException('expired');
+        }
+        final wait = pairingPollInterval < remaining
+            ? pairingPollInterval
+            : remaining;
+        await Future<void>.delayed(wait);
+      }
+      if (_pairingGeneration != generation) {
+        await _deletePairingMailbox(
+          invite.workerUrl,
+          invite.mailbox,
+          invite.keys.pairToken,
+        );
+        throw const PairingException('cancelled');
+      }
+
+      final PairedResult paired;
+      try {
+        paired = await finishPairing(
+          mailbox: invite.mailbox,
+          pairSecret: invite.pairSecret,
+          commit: invite.commit,
+          phoneEphPrivateSeed: offer.ephemeralSeed,
+          transcript: offer.transcript,
+          reveal: reveal,
+        );
+      } on ProtocolException {
+        await _deletePairingMailbox(
+          invite.workerUrl,
+          invite.mailbox,
+          invite.keys.pairToken,
+        );
+        if (_pairings.isEmpty && _pendingPairings.isEmpty) {
+          try {
+            await security.deletePhoneKey();
+          } catch (_) {
+            // No hay emparejamientos que dependan de la llave.
+          }
+        }
+        throw const PairingException('commitMismatch');
+      }
+
+      final pending = PendingPairing(
         mailbox: invite.mailbox,
-        phoneToken: invite.keys.phoneToken,
-        spki: b64Encode(phoneKey.spki),
-        name: phoneName,
-        mac: b64Encode(mac),
-        pushToken: pushToken,
+        workerUrl: invite.workerUrl.toString(),
+        pcName: paired.pcName,
+        pcSigPub: b64Encode(paired.pcSigPub),
+        root: b64Encode(paired.root),
+        pairToken: invite.keys.pairToken,
+      );
+      if (_pairings.any((pairing) => pairing.mailbox == pending.mailbox) ||
+          _pendingPairings.any(
+            (pairing) => pairing.mailbox == pending.mailbox,
+          )) {
+        await _deletePairingMailbox(
+          invite.workerUrl,
+          invite.mailbox,
+          invite.keys.pairToken,
+        );
+        throw const PairingException('alreadyPaired');
+      }
+      final previousPending = List<PendingPairing>.of(_pendingPairings);
+      _pendingPairings = <PendingPairing>[..._pendingPairings, pending];
+      try {
+        await _persist();
+      } catch (_) {
+        _pendingPairings = previousPending;
+        await _deletePairingMailbox(
+          invite.workerUrl,
+          invite.mailbox,
+          invite.keys.pairToken,
+        );
+        throw const PairingException('secureStore');
+      }
+      _notify();
+      return PairingResult(pending: pending, sas: paired.sas);
+    } finally {
+      zeroBytes(invite.pairSecret);
+      zeroBytes(invite.keys.kPair);
+      zeroBytes(offer?.ephemeralSeed);
+      zeroBytes(explicitSeed);
+    }
+  }
+
+  Future<PairingCheckOutcome> checkPendingPairing(
+    PendingPairing pending,
+  ) async {
+    if (storageBlocked) {
+      throw const PairingException('stateUnavailable');
+    }
+    final current = _pendingPairings
+        .where((item) => item.mailbox == pending.mailbox)
+        .toList();
+    if (current.isEmpty) {
+      return PairingCheckOutcome.gone;
+    }
+    final Keys keys;
+    try {
+      keys = await pending.deriveKeys();
+    } on ProtocolException {
+      throw const PairingException('unknown');
+    }
+    try {
+      await worker.getRequests(
+        baseUrl: pending.baseUrl,
+        mailbox: pending.mailbox,
+        token: keys.phoneToken,
       );
     } on WorkerException catch (error) {
-      throw PairingException(switch (error.kind) {
-        WorkerErrorKind.offline => 'offline',
-        WorkerErrorKind.conflict => 'alreadyPaired',
-        WorkerErrorKind.gone => 'expired',
-        WorkerErrorKind.unauthorized => 'unauthorized',
-        WorkerErrorKind.notFound => 'unknown',
-        WorkerErrorKind.badResponse => 'unknown',
-        WorkerErrorKind.server => 'unknown',
-      });
+      return switch (error.kind) {
+        WorkerErrorKind.unauthorized => PairingCheckOutcome.pending,
+        WorkerErrorKind.offline => PairingCheckOutcome.offline,
+        WorkerErrorKind.notFound ||
+        WorkerErrorKind.gone => PairingCheckOutcome.gone,
+        WorkerErrorKind.conflict ||
+        WorkerErrorKind.badResponse ||
+        WorkerErrorKind.server => PairingCheckOutcome.failed,
+      };
     }
-    final sas = await sasCode(invite.mailbox, invite.pcSigPub, phoneKey.spki);
-    final stored = StoredPairing(
-      mailbox: invite.mailbox,
-      workerUrl: invite.workerUrl.toString(),
-      pcName: invite.pcName,
-      pcSigPub: b64Encode(invite.pcSigPub),
-      pairSecret: b64Encode(invite.pairSecret),
-    );
-    final previous = List<StoredPairing>.of(_pairings);
+    final stored = pending.confirm();
+    final previousPairings = _pairings;
+    final previousPending = _pendingPairings;
     _pairings = <StoredPairing>[
       ..._pairings.where((pairing) => pairing.mailbox != stored.mailbox),
       stored,
     ];
-    _requiresRepair = false;
+    _pendingPairings = _pendingPairings
+        .where((pairing) => pairing.mailbox != pending.mailbox)
+        .toList();
     try {
       await _persist();
     } catch (_) {
-      _pairings = previous;
+      _pairings = previousPairings;
+      _pendingPairings = previousPending;
       throw const PairingException('secureStore');
     }
-    try {
-      _securityStatus = await security.status();
-    } catch (_) {
-      // Se volverá a comprobar al abrir la solicitud.
-    }
     _notify();
-    return PairingResult(pairing: stored, pcName: invite.pcName, sas: sas);
+    unawaited(refresh());
+    return PairingCheckOutcome.confirmed;
   }
 
   Future<void> updatePushTokens(String token) async {
@@ -711,7 +993,7 @@ class AppController extends ChangeNotifier {
         await worker.putPush(
           baseUrl: pairing.baseUrl,
           mailbox: pairing.mailbox,
-          phoneToken: keys.phoneToken,
+          token: keys.phoneToken,
           pushToken: token,
         );
       } catch (_) {
@@ -720,10 +1002,69 @@ class AppController extends ChangeNotifier {
     }
   }
 
-  Future<bool> unpair(StoredPairing pairing) async {
+  void _forgetMailboxRuntime(String mailbox) {
+    final prefix = '$mailbox/';
+    for (final key
+        in _pendingUploads.keys
+            .where((key) => key.startsWith(prefix))
+            .toList()) {
+      _pendingUploads.remove(key)?.timer?.cancel();
+    }
+    _inFlightKeys.removeWhere((key) => key.startsWith(prefix));
+    _activeResponses.removeWhere((key) => key.startsWith(prefix));
+    _signedDecisions.removeWhere((key, _) => key.startsWith(prefix));
+    _requestFinals.removeWhere((key, _) => key.startsWith(prefix));
+    _requestFinalExpiry.removeWhere((key, _) => key.startsWith(prefix));
+    _requestFinalApproving.removeWhere((key, _) => key.startsWith(prefix));
+  }
+
+  Future<bool> unpairPending(PendingPairing pending) async {
     if (storageBlocked) {
+      throw const CredentialException('stateUnavailable');
+    }
+    final previousPending = _pendingPairings;
+    final remaining = _pendingPairings
+        .where((item) => item.mailbox != pending.mailbox)
+        .toList();
+    _pendingPairings = remaining;
+    try {
+      await _persist();
+    } catch (_) {
+      _pendingPairings = previousPending;
+      throw const CredentialException('secureStore');
+    }
+    _forgetMailboxRuntime(pending.mailbox);
+    if (_pairings.isEmpty && _pendingPairings.isEmpty) {
+      try {
+        await security.deletePhoneKey();
+      } catch (_) {
+        // Las claves se regenerarán al emparejar de nuevo.
+      }
+    }
+    _notify();
+    try {
+      await worker.deleteMailbox(
+        baseUrl: pending.baseUrl,
+        mailbox: pending.mailbox,
+        token: pending.pairToken,
+      );
+      return true;
+    } on WorkerException {
+      return false;
+    } on ProtocolException {
+      return false;
+    } catch (_) {
       return false;
     }
+  }
+
+  Future<bool> unpair(StoredPairing pairing) async {
+    if (storageBlocked) {
+      throw const CredentialException('stateUnavailable');
+    }
+    final previousPairings = _pairings;
+    final previousPending = _pending;
+    final previousAnswered = AnsweredIds.fromJson(_answered.toJson());
     _pairings = _pairings
         .where((item) => item.mailbox != pairing.mailbox)
         .toList();
@@ -731,8 +1072,16 @@ class AppController extends ChangeNotifier {
         .where((pending) => pending.mailbox != pairing.mailbox)
         .toList();
     _answered.forgetMailbox(pairing.mailbox);
-    await _persistSafe();
-    if (_pairings.isEmpty) {
+    try {
+      await _persist();
+    } catch (_) {
+      _pairings = previousPairings;
+      _pending = previousPending;
+      _answered = previousAnswered;
+      throw const CredentialException('secureStore');
+    }
+    _forgetMailboxRuntime(pairing.mailbox);
+    if (_pairings.isEmpty && _pendingPairings.isEmpty) {
       try {
         await security.deletePhoneKey();
       } catch (_) {
@@ -745,7 +1094,7 @@ class AppController extends ChangeNotifier {
       await worker.deleteMailbox(
         baseUrl: pairing.baseUrl,
         mailbox: pairing.mailbox,
-        phoneToken: keys.phoneToken,
+        token: keys.phoneToken,
       );
       return true;
     } on WorkerException {
@@ -797,6 +1146,7 @@ class AppController extends ChangeNotifier {
       if (now >= expiry + _finalRetentionSeconds) {
         _requestFinals.remove(key);
         _requestFinalApproving.remove(key);
+        _signedDecisions.remove(key);
         return true;
       }
       return false;
@@ -806,11 +1156,67 @@ class AppController extends ChangeNotifier {
   void _setFinal(String key, RequestFinalState state, int expiresAt) {
     _requestFinals[key] = state;
     _requestFinalExpiry[key] = expiresAt;
+    if (state == RequestFinalState.approved) {
+      _requestFinalApproving[key] = true;
+    } else if (state == RequestFinalState.rejected) {
+      _requestFinalApproving[key] = false;
+    }
   }
 
   void _removePendingUpload(String key) {
     final pending = _pendingUploads.remove(key);
     pending?.timer?.cancel();
+  }
+
+  String _decisionForFinal(RequestFinalState state) {
+    return state == RequestFinalState.approved ? decisionApprove : decisionDeny;
+  }
+
+  void _recordSignedDecision(String key, RequestFinalState finalState) {
+    final set = _signedDecisions.putIfAbsent(key, () => <String>{});
+    set.add(_decisionForFinal(finalState));
+  }
+
+  bool _onlySignedDecision(String key, RequestFinalState finalState) {
+    final signed = _signedDecisions[key];
+    if (signed == null || signed.length != 1) {
+      return false;
+    }
+    return signed.single == _decisionForFinal(finalState);
+  }
+
+  Future<SubmitResult> _finishFirstSendUnconfirmed(
+    PendingRequest request,
+    RequestFinalState finalOnSent,
+    void Function()? applyOnSent,
+  ) async {
+    final key = request.key;
+    _markAnswered(request);
+    applyOnSent?.call();
+    _requestFinalApproving[key] = finalOnSent == RequestFinalState.approved;
+    _setFinal(key, RequestFinalState.unconfirmed, request.expiresAt);
+    await _persistSafe();
+    _notify();
+    return const SubmitResult(SubmitOutcome.uncertain);
+  }
+
+  Future<SubmitResult> _handleFirstSendAlreadyAnswered(
+    PendingRequest request,
+    RequestFinalState finalOnSent,
+    void Function()? applyOnSent,
+  ) async {
+    final key = request.key;
+    _markAnswered(request);
+    if (_onlySignedDecision(key, finalOnSent)) {
+      applyOnSent?.call();
+      _setFinal(key, finalOnSent, request.expiresAt);
+      await _persistSafe();
+      _notify();
+      return const SubmitResult(SubmitOutcome.sent);
+    }
+    await _persistSafe();
+    _notify();
+    return const SubmitResult(SubmitOutcome.alreadyAnswered);
   }
 
   bool _isUncertainWorkerError(WorkerException error) {
@@ -940,7 +1346,7 @@ class AppController extends ChangeNotifier {
       final result = await worker.putResponse(
         baseUrl: pending.request.pairing.baseUrl,
         mailbox: pending.request.mailbox,
-        phoneToken: keys.phoneToken,
+        token: keys.phoneToken,
         requestId: pending.request.id,
         response: pending.wire,
       );
@@ -951,13 +1357,24 @@ class AppController extends ChangeNotifier {
       }
       switch (result) {
         case ResponseUploadResult.sent:
-        case ResponseUploadResult.alreadyAnswered:
           _markAnswered(pending.request);
           pending.applyOnSent?.call();
           await _persistSafe();
           _removePendingUpload(key);
           _setFinal(key, pending.finalOnSent, pending.request.expiresAt);
           _notify();
+        case ResponseUploadResult.alreadyAnswered:
+          _removePendingUpload(key);
+          _requestFinalApproving.remove(key);
+          if (_onlySignedDecision(key, pending.finalOnSent)) {
+            _markAnswered(pending.request);
+            pending.applyOnSent?.call();
+            _setFinal(key, pending.finalOnSent, pending.request.expiresAt);
+            await _persistSafe();
+            _notify();
+          } else {
+            await _markAnsweredOnly(pending.request);
+          }
         case ResponseUploadResult.expired:
         case ResponseUploadResult.cancelledByPc:
           await _finishPendingUpload(key, RequestFinalState.unconfirmed);
@@ -973,12 +1390,19 @@ class AppController extends ChangeNotifier {
         return;
       }
       if (error.kind == WorkerErrorKind.conflict) {
-        _markAnswered(pending.request);
-        pending.applyOnSent?.call();
-        await _persistSafe();
-        _removePendingUpload(key);
-        _setFinal(key, pending.finalOnSent, pending.request.expiresAt);
-        _notify();
+        if (_onlySignedDecision(key, pending.finalOnSent)) {
+          _pendingUploads.remove(key);
+          _requestFinalApproving.remove(key);
+          _markAnswered(pending.request);
+          pending.applyOnSent?.call();
+          _setFinal(key, pending.finalOnSent, pending.request.expiresAt);
+          await _persistSafe();
+          _notify();
+        } else {
+          _pendingUploads.remove(key);
+          _requestFinalApproving.remove(key);
+          await _markAnsweredOnly(pending.request);
+        }
         return;
       }
       // 404, 410, 401 u otro 4xx definitivo tras un envío incierto.
@@ -990,6 +1414,12 @@ class AppController extends ChangeNotifier {
         _scheduleRetry(pending);
       }
     }
+  }
+
+  Future<void> _markAnsweredOnly(PendingRequest request) async {
+    _markAnswered(request);
+    await _persistSafe();
+    _notify();
   }
 
   void _markAnswered(PendingRequest pending) {
@@ -1023,7 +1453,7 @@ class AppController extends ChangeNotifier {
       final result = await worker.putResponse(
         baseUrl: request.pairing.baseUrl,
         mailbox: request.mailbox,
-        phoneToken: keys.phoneToken,
+        token: keys.phoneToken,
         requestId: request.id,
         response: wire,
       );
@@ -1036,20 +1466,18 @@ class AppController extends ChangeNotifier {
           _notify();
           return const SubmitResult(SubmitOutcome.sent);
         case ResponseUploadResult.alreadyAnswered:
-          _markAnswered(request);
-          await _persistSafe();
-          _notify();
-          return const SubmitResult(SubmitOutcome.alreadyAnswered);
+          return await _handleFirstSendAlreadyAnswered(
+            request,
+            finalOnSent,
+            applyOnSent,
+          );
         case ResponseUploadResult.expired:
-          _removePending(request);
-          _setFinal(key, RequestFinalState.expired, request.expiresAt);
-          _notify();
-          return const SubmitResult(SubmitOutcome.expired);
         case ResponseUploadResult.cancelledByPc:
-          _removePending(request);
-          _setFinal(key, RequestFinalState.cancelledByPc, request.expiresAt);
-          _notify();
-          return const SubmitResult(SubmitOutcome.cancelledByPc);
+          return await _finishFirstSendUnconfirmed(
+            request,
+            finalOnSent,
+            applyOnSent,
+          );
       }
     } on WorkerException catch (error) {
       if (_isUncertainWorkerError(error)) {
@@ -1063,21 +1491,20 @@ class AppController extends ChangeNotifier {
       }
       switch (error.kind) {
         case WorkerErrorKind.conflict:
-          _markAnswered(request);
-          await _persistSafe();
-          _notify();
-          return const SubmitResult(SubmitOutcome.alreadyAnswered);
+          return await _handleFirstSendAlreadyAnswered(
+            request,
+            finalOnSent,
+            applyOnSent,
+          );
         case WorkerErrorKind.gone:
-          _removePending(request);
-          _setFinal(key, RequestFinalState.expired, request.expiresAt);
-          _notify();
-          return const SubmitResult(SubmitOutcome.expired);
         case WorkerErrorKind.notFound:
-          _removePending(request);
-          _setFinal(key, RequestFinalState.cancelledByPc, request.expiresAt);
-          _notify();
-          return const SubmitResult(SubmitOutcome.cancelledByPc);
+          return await _finishFirstSendUnconfirmed(
+            request,
+            finalOnSent,
+            applyOnSent,
+          );
         default:
+          _signedDecisions.remove(key);
           return const SubmitResult(SubmitOutcome.failed);
       }
     } finally {
@@ -1088,6 +1515,11 @@ class AppController extends ChangeNotifier {
   // ------------------------------------------------------------------
   // Credenciales guardadas (por emparejamiento)
   // ------------------------------------------------------------------
+
+  /// La llave de credenciales solo se crea si todavía no hay ninguna guardada:
+  /// crearla con credenciales existentes las dejaría ilegibles para siempre.
+  bool get _canCreateCredentialKey =>
+      _pairings.every((pairing) => pairing.credentials.isEmpty);
 
   StoredPairing? pairingForMailbox(String mailbox) {
     for (final pairing in _pairings) {
@@ -1138,7 +1570,7 @@ class AppController extends ChangeNotifier {
   String _mappedSecurityError(SecurityException error) {
     return switch (error.code) {
       'cancelled' => 'cancelled',
-      'unavailable' || 'no_key' => 'unavailable',
+      'unavailable' => 'unavailable',
       'changed' => 'changed',
       'locked' => 'locked',
       'noHardware' => 'noHardware',
@@ -1191,6 +1623,7 @@ class AppController extends ChangeNotifier {
         value: bytes,
         aad: credentialAad(mailbox, name),
         prompt: 'Guardar credencial',
+        createIfMissing: _canCreateCredentialKey,
       );
       final record = StoredCredential(
         name: name,
@@ -1209,7 +1642,7 @@ class AppController extends ChangeNotifier {
       );
     } on SecurityException catch (error) {
       if (error.code == 'changed') {
-        await _requireRepair();
+        _flagRepair();
       }
       throw CredentialException(_mappedSecurityError(error));
     } finally {
@@ -1221,6 +1654,7 @@ class AppController extends ChangeNotifier {
     required String mailbox,
     required String name,
     required String value,
+    String? type,
   }) async {
     if (storageBlocked) {
       throw const CredentialException('stateUnavailable');
@@ -1228,8 +1662,20 @@ class AppController extends ChangeNotifier {
     if (!isValidCredentialName(name)) {
       throw const CredentialException('invalidName');
     }
-    if (!hasCredential(mailbox, name)) {
+    if (type != null && type != inputTypeSecret && type != inputTypeText) {
+      throw const CredentialException('invalidType');
+    }
+    final pairingBefore = pairingForMailbox(mailbox);
+    final existing = pairingBefore?.credentialByName(name);
+    if (pairingBefore == null || existing == null) {
       throw const CredentialException('missing');
+    }
+    final newType = type ?? existing.type;
+    if (newType == inputTypeText &&
+        existing.type != inputTypeText &&
+        value.isEmpty) {
+      // Pasar a visible exige un valor nuevo; no se expone el secreto guardado.
+      throw const CredentialException('newValueRequired');
     }
     final bytes = _validateCredentialValue(value);
     try {
@@ -1237,6 +1683,7 @@ class AppController extends ChangeNotifier {
         value: bytes,
         aad: credentialAad(mailbox, name),
         prompt: 'Reemplazar credencial',
+        createIfMissing: _canCreateCredentialKey,
       );
       await _storeCredentialUpdate(mailbox, (pairing) {
         final credentials = <StoredCredential>[];
@@ -1246,6 +1693,7 @@ class AppController extends ChangeNotifier {
               credential.copyWith(
                 cipher: cipher,
                 savedAt: nowSeconds(),
+                type: newType,
                 clearLastUsed: true,
                 pairs: const <CredentialPair>[],
               ),
@@ -1260,11 +1708,54 @@ class AppController extends ChangeNotifier {
       });
     } on SecurityException catch (error) {
       if (error.code == 'changed') {
-        await _requireRepair();
+        _flagRepair();
       }
       throw CredentialException(_mappedSecurityError(error));
     } finally {
       bytes.fillRange(0, bytes.length, 0);
+    }
+  }
+
+  Future<void> setCredentialType({
+    required String mailbox,
+    required String name,
+    required String type,
+  }) async {
+    if (storageBlocked) {
+      throw const CredentialException('stateUnavailable');
+    }
+    if (type != inputTypeSecret && type != inputTypeText) {
+      throw const CredentialException('invalidType');
+    }
+    final pairing = pairingForMailbox(mailbox);
+    final credential = pairing?.credentialByName(name);
+    if (pairing == null || credential == null) {
+      throw const CredentialException('missing');
+    }
+    if (credential.type == type) {
+      return;
+    }
+    if (type == inputTypeText) {
+      throw const CredentialException('newValueRequired');
+    }
+    try {
+      await _storeCredentialUpdate(mailbox, (current) {
+        final credentials = <StoredCredential>[];
+        for (final item in current.credentials) {
+          if (item.name == name) {
+            credentials.add(item.copyWith(type: type));
+          } else {
+            credentials.add(item);
+          }
+        }
+        return current.copyWith(
+          credentials: List<StoredCredential>.unmodifiable(credentials),
+        );
+      });
+    } on CredentialException {
+      rethrow;
+    } catch (_) {
+      throw const CredentialException('secureStore');
     }
   }
 
@@ -1312,7 +1803,7 @@ class AppController extends ChangeNotifier {
       });
     } on SecurityException catch (error) {
       if (error.code == 'changed') {
-        await _requireRepair();
+        _flagRepair();
       }
       throw CredentialException(_mappedSecurityError(error));
     }
@@ -1343,7 +1834,7 @@ class AppController extends ChangeNotifier {
 
   SubmitResult _securityFailureToSubmit(String? code) {
     return switch (code) {
-      'changed' || 'no_key' => const SubmitResult(SubmitOutcome.requiresRepair),
+      'changed' => const SubmitResult(SubmitOutcome.requiresRepair),
       'unavailable' => const SubmitResult(SubmitOutcome.biometricUnavailable),
       'cancelled' => const SubmitResult(SubmitOutcome.cancelled),
       'locked' => const SubmitResult(SubmitOutcome.locked),
@@ -1356,7 +1847,7 @@ class AppController extends ChangeNotifier {
   ) async {
     switch (error.code) {
       case 'changed':
-        await _requireRepair();
+        _flagRepair();
         return const SubmitResult(SubmitOutcome.requiresRepair);
       case 'unavailable':
         await checkSecurityStatus();
@@ -1449,6 +1940,7 @@ class AppController extends ChangeNotifier {
   }) async {
     var authorized = false;
     var finished = false;
+    var reserved = false;
     final decrypted = <Uint8List>[];
     final ownedCopies = <Uint8List>[];
     final inputs = request.payload.inputs;
@@ -1481,10 +1973,16 @@ class AppController extends ChangeNotifier {
       if (now >= request.expiresAt) {
         return const SubmitResult(SubmitOutcome.expired);
       }
-      if (_answered.isAnswered(request.mailbox, request.id, now) ||
-          _pendingUploads.containsKey(request.key)) {
+      if (_answered.isAnswered(request.mailbox, request.id, now)) {
         return const SubmitResult(SubmitOutcome.alreadyAnswered);
       }
+      if (isResponsePending(request.mailbox, request.id)) {
+        return const SubmitResult(SubmitOutcome.pendingResponse);
+      }
+      if (!_activeResponses.add(request.key)) {
+        return const SubmitResult(SubmitOutcome.pendingResponse);
+      }
+      reserved = true;
       if (_requiresRepair ||
           !_pairings.any((pairing) => pairing.mailbox == request.mailbox)) {
         return const SubmitResult(SubmitOutcome.requiresRepair);
@@ -1572,7 +2070,7 @@ class AppController extends ChangeNotifier {
       if (!auth.succeeded) {
         final mapped = _securityFailureToSubmit(auth.errorCode);
         if (mapped.outcome == SubmitOutcome.requiresRepair) {
-          await _requireRepair();
+          _flagRepair();
         } else if (mapped.outcome == SubmitOutcome.biometricUnavailable) {
           await checkSecurityStatus();
         }
@@ -1655,6 +2153,7 @@ class AppController extends ChangeNotifier {
                   value: bytes,
                   aad: credentialAad(request.mailbox, saveName),
                   prompt: 'Guardar credencial',
+                  createIfMissing: _canCreateCredentialKey,
                 );
                 pendingSaves.add(
                   _PendingCredentialSave(name: saveName, cipher: cipher),
@@ -1695,7 +2194,7 @@ class AppController extends ChangeNotifier {
           finished = true;
           final mapped = _securityFailureToSubmit(signOutcome.errorCode);
           if (mapped.outcome == SubmitOutcome.requiresRepair) {
-            await _requireRepair();
+            _flagRepair();
           } else if (mapped.outcome == SubmitOutcome.biometricUnavailable) {
             await checkSecurityStatus();
           }
@@ -1704,6 +2203,7 @@ class AppController extends ChangeNotifier {
         finished = true;
         final wire = completeApproval(prepared, signOutcome.signature!);
         final usageChoices = ownedChoices ?? const <_OwnedChoice>[];
+        _recordSignedDecision(request.key, RequestFinalState.approved);
         return await _upload(
           request,
           wire,
@@ -1734,6 +2234,9 @@ class AppController extends ChangeNotifier {
         }
       }
       _approvalInProgress = false;
+      if (reserved) {
+        _activeResponses.remove(request.key);
+      }
     }
   }
 
@@ -1756,32 +2259,46 @@ class AppController extends ChangeNotifier {
     if (now >= request.expiresAt) {
       return const SubmitResult(SubmitOutcome.expired);
     }
-    if (_answered.isAnswered(request.mailbox, request.id, now) ||
-        _pendingUploads.containsKey(request.key)) {
+    if (_answered.isAnswered(request.mailbox, request.id, now)) {
       return const SubmitResult(SubmitOutcome.alreadyAnswered);
     }
-    if (_requiresRepair ||
-        !_pairings.any((pairing) => pairing.mailbox == request.mailbox)) {
-      return const SubmitResult(SubmitOutcome.requiresRepair);
+    if (isResponsePending(request.mailbox, request.id)) {
+      return const SubmitResult(SubmitOutcome.pendingResponse);
     }
-    final Keys keys;
-    try {
-      keys = await request.pairing.deriveKeys();
-    } on ProtocolException {
-      return const SubmitResult(SubmitOutcome.failed);
+    if (!_activeResponses.add(request.key)) {
+      return const SubmitResult(SubmitOutcome.pendingResponse);
     }
-    final WireResponse wire;
     try {
-      wire = await buildDeny(
-        keys: keys,
-        mailbox: request.mailbox,
-        request: request.request,
-        decidedAt: now,
+      if (_requiresRepair ||
+          !_pairings.any((pairing) => pairing.mailbox == request.mailbox)) {
+        return const SubmitResult(SubmitOutcome.requiresRepair);
+      }
+      final Keys keys;
+      try {
+        keys = await request.pairing.deriveKeys();
+      } on ProtocolException {
+        return const SubmitResult(SubmitOutcome.failed);
+      }
+      final WireResponse wire;
+      try {
+        wire = await buildDeny(
+          keys: keys,
+          mailbox: request.mailbox,
+          request: request.request,
+          decidedAt: now,
+        );
+      } on ProtocolException {
+        return const SubmitResult(SubmitOutcome.failed);
+      }
+      _recordSignedDecision(request.key, RequestFinalState.rejected);
+      return await _upload(
+        request,
+        wire,
+        finalOnSent: RequestFinalState.rejected,
       );
-    } on ProtocolException {
-      return const SubmitResult(SubmitOutcome.failed);
+    } finally {
+      _activeResponses.remove(request.key);
     }
-    return _upload(request, wire, finalOnSent: RequestFinalState.rejected);
   }
 
   @override

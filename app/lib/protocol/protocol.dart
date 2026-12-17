@@ -21,7 +21,7 @@ final X25519 _x25519 = X25519();
 final Ed25519 _ed25519 = Ed25519();
 final Hkdf _hkdf = Hkdf(hmac: Hmac.sha256(), outputLength: 32);
 
-/// Claves derivadas de S y del buzón.
+/// Claves definitivas derivadas de R y del buzón.
 class Keys {
   const Keys({
     required this.kMeta,
@@ -32,6 +32,14 @@ class Keys {
   final Uint8List kMeta;
   final Uint8List kMac;
   final String phoneToken;
+}
+
+/// Claves válidas solo mientras dura el emparejamiento.
+class PairKeys {
+  const PairKeys({required this.kPair, required this.pairToken});
+
+  final Uint8List kPair;
+  final String pairToken;
 }
 
 Future<Uint8List> _sha256Bytes(List<int> data) async {
@@ -61,65 +69,409 @@ Future<Uint8List> _hkdfSha256({
   return Uint8List.fromList(bytes);
 }
 
-Future<Keys> deriveKeys(Uint8List pairSecret, String mailbox) async {
-  if (pairSecret.length != 32) {
+Future<PairKeys> derivePairKeys(Uint8List secret, String mailbox) async {
+  if (secret.length != 32) {
     throw const ProtocolException();
   }
   final salt = utf8Bytes(mailbox);
   Future<Uint8List> derive(String name) => _hkdfSha256(
-    ikm: pairSecret,
+    ikm: secret,
+    salt: salt,
+    info: utf8Bytes('$protocolPrefix$name'),
+  );
+  final kPair = await derive('pair-mac');
+  final token = await derive('pair-token');
+  try {
+    return PairKeys(kPair: kPair, pairToken: b64Encode(token));
+  } finally {
+    zeroBytes(token);
+  }
+}
+
+/// Deriva las claves definitivas a partir de R (la raíz guardada).
+Future<Keys> deriveKeys(Uint8List root, String mailbox) async {
+  if (root.length != 32) {
+    throw const ProtocolException();
+  }
+  final salt = utf8Bytes(mailbox);
+  Future<Uint8List> derive(String name) => _hkdfSha256(
+    ikm: root,
     salt: salt,
     info: utf8Bytes('$protocolPrefix$name'),
   );
   final meta = await derive('meta');
   final mac = await derive('mac');
   final token = await derive('phone-token');
-  return Keys(kMeta: meta, kMac: mac, phoneToken: b64Encode(token));
+  try {
+    return Keys(kMeta: meta, kMac: mac, phoneToken: b64Encode(token));
+  } finally {
+    zeroBytes(token);
+  }
 }
 
 Future<String> tokenHash(String token) async {
   return b64Encode(await _sha256Bytes(utf8Bytes(token)));
 }
 
-Uint8List _pairMessage(String mailbox, List<int> spki, String name) {
-  return lp([
-    utf8Bytes('${protocolPrefix}pair'),
-    utf8Bytes(mailbox),
-    spki,
-    utf8Bytes(name),
-  ]);
+final RegExp _printableRunePattern = RegExp(
+  r'^[\p{L}\p{M}\p{N}\p{P}\p{S} ]$',
+  unicode: true,
+);
+
+bool _isPrintableDeviceRune(int rune) {
+  if (rune == 0x20) {
+    return true;
+  }
+  if (rune <= 0x1f || (rune >= 0x7f && rune <= 0x9f)) {
+    return false;
+  }
+  return _printableRunePattern.hasMatch(String.fromCharCode(rune));
 }
 
-Future<Uint8List> pairMac(
-  List<int> kMac,
-  String mailbox,
-  List<int> spki,
-  String name,
-) {
-  return _hmacSha256(kMac, _pairMessage(mailbox, spki, name));
+/// Nombre de dispositivo válido: 1 a 64 caracteres imprimibles, sin controles,
+/// saltos de línea ni marcas de dirección.
+bool isValidDeviceName(String name) {
+  if (name.isEmpty || hasLoneSurrogate(name)) {
+    return false;
+  }
+  final runes = name.runes.toList(growable: false);
+  if (runes.length > 64) {
+    return false;
+  }
+  for (final rune in runes) {
+    if (!_isPrintableDeviceRune(rune)) {
+      return false;
+    }
+  }
+  return true;
 }
 
-Future<bool> verifyPairingMac(
-  List<int> kMac,
-  String mailbox,
-  List<int> spki,
-  String name,
-  List<int> mac,
-) async {
-  final expected = await pairMac(kMac, mailbox, spki, name);
-  return constantTimeEquals(expected, mac);
+/// Adapta el nombre del teléfono al contrato antes de enviarlo.
+String adaptDeviceName(String raw) {
+  if (hasLoneSurrogate(raw)) {
+    return 'Celular Android';
+  }
+  final out = StringBuffer();
+  var count = 0;
+  var lastWasSpace = true;
+  for (final rune in raw.runes) {
+    if (!_isPrintableDeviceRune(rune)) {
+      continue;
+    }
+    if (rune == 0x20) {
+      if (lastWasSpace) {
+        continue;
+      }
+      lastWasSpace = true;
+    } else {
+      lastWasSpace = false;
+    }
+    if (count >= 64) {
+      break;
+    }
+    out.writeCharCode(rune);
+    count++;
+  }
+  final adapted = out.toString().trim();
+  return adapted.isEmpty ? 'Celular Android' : adapted;
 }
 
-Future<String> sasCode(
-  String mailbox,
-  List<int> pcSigPub,
-  List<int> spki,
-) async {
-  final digest = await _sha256Bytes(
-    lp([utf8Bytes('${protocolPrefix}sas'), utf8Bytes(mailbox), pcSigPub, spki]),
+bool _hasP256Prefix(List<int> spki) {
+  const prefix = <int>[
+    0x30,
+    0x59,
+    0x30,
+    0x13,
+    0x06,
+    0x07,
+    0x2a,
+    0x86,
+    0x48,
+    0xce,
+    0x3d,
+    0x02,
+    0x01,
+    0x06,
+    0x08,
+    0x2a,
+    0x86,
+    0x48,
+    0xce,
+    0x3d,
+    0x03,
+    0x01,
+    0x07,
+    0x03,
+    0x42,
+    0x00,
+    0x04,
+  ];
+  if (spki.length != 91) {
+    return false;
+  }
+  for (var i = 0; i < prefix.length; i++) {
+    if (spki[i] != prefix[i]) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/// Compromiso del PC que viaja en el QR.
+Future<Uint8List> pairCommit({
+  required Uint8List pcSigPub,
+  required Uint8List ephPub,
+  required Uint8List nonce,
+  required String name,
+}) async {
+  if (pcSigPub.length != 32 ||
+      ephPub.length != 32 ||
+      nonce.length != 32 ||
+      !isValidDeviceName(name)) {
+    throw const ProtocolException();
+  }
+  return _sha256Bytes(
+    lp([
+      utf8Bytes('${protocolPrefix}pair-commit'),
+      pcSigPub,
+      ephPub,
+      nonce,
+      utf8Bytes(name),
+    ]),
   );
-  final value = ByteData.sublistView(digest).getUint32(0, Endian.big) % 1000000;
-  return value.toString().padLeft(6, '0');
+}
+
+/// Transcripción T del emparejamiento.
+Future<Uint8List> pairTranscript({
+  required String mailbox,
+  required List<int> commit,
+  required List<int> spki,
+  required List<int> phoneEphPub,
+  required String phoneName,
+}) async {
+  if (b64Decode(mailbox).length != 16 ||
+      commit.length != 32 ||
+      !_hasP256Prefix(spki) ||
+      phoneEphPub.length != 32 ||
+      !isValidDeviceName(phoneName)) {
+    throw const ProtocolException();
+  }
+  return _sha256Bytes(
+    lp([
+      utf8Bytes('${protocolPrefix}pair'),
+      utf8Bytes(mailbox),
+      commit,
+      spki,
+      phoneEphPub,
+      utf8Bytes(phoneName),
+    ]),
+  );
+}
+
+Future<Uint8List> pairOfferMac({
+  required List<int> kPair,
+  required List<int> transcript,
+}) {
+  if (kPair.length != 32 || transcript.length != 32) {
+    return Future<Uint8List>.error(const ProtocolException());
+  }
+  return _hmacSha256(kPair, transcript);
+}
+
+class PairingOffer {
+  const PairingOffer({
+    required this.ephemeralSeed,
+    required this.ephPub,
+    required this.transcript,
+    required this.mac,
+  });
+
+  final Uint8List ephemeralSeed;
+  final Uint8List ephPub;
+  final Uint8List transcript;
+  final Uint8List mac;
+}
+
+Future<PairingOffer> createPairingOffer({
+  required PairKeys keys,
+  required String mailbox,
+  required Uint8List commit,
+  required Uint8List spki,
+  required String phoneName,
+  Uint8List? ephemeralSeed,
+}) async {
+  if (keys.kPair.length != 32) {
+    throw const ProtocolException();
+  }
+  final generatedSeed = ephemeralSeed == null;
+  final seed = ephemeralSeed ?? randomBytes(32);
+  if (seed.length != 32) {
+    if (generatedSeed) {
+      zeroBytes(seed);
+    }
+    throw const ProtocolException();
+  }
+  try {
+    final keyPair = await _x25519.newKeyPairFromSeed(seed);
+    final publicKey = await keyPair.extractPublicKey();
+    final ephPub = Uint8List.fromList(publicKey.bytes);
+    if (ephPub.length != 32) {
+      throw const ProtocolException();
+    }
+    final transcript = await pairTranscript(
+      mailbox: mailbox,
+      commit: commit,
+      spki: spki,
+      phoneEphPub: ephPub,
+      phoneName: phoneName,
+    );
+    final mac = await pairOfferMac(kPair: keys.kPair, transcript: transcript);
+    return PairingOffer(
+      ephemeralSeed: generatedSeed ? seed : Uint8List.fromList(seed),
+      ephPub: ephPub,
+      transcript: transcript,
+      mac: mac,
+    );
+  } catch (error) {
+    if (generatedSeed) {
+      zeroBytes(seed);
+    }
+    if (error is ProtocolException) {
+      rethrow;
+    }
+    throw const ProtocolException();
+  }
+}
+
+class PairReveal {
+  const PairReveal({
+    required this.pcSigPub,
+    required this.pcEphPub,
+    required this.nonce,
+    required this.pcName,
+  });
+
+  final Uint8List pcSigPub;
+  final Uint8List pcEphPub;
+  final Uint8List nonce;
+  final String pcName;
+
+  factory PairReveal.fromJson(Map<String, dynamic> map) {
+    if (map.length != 4 ||
+        !map.containsKey('sigPub') ||
+        !map.containsKey('ephPub') ||
+        !map.containsKey('nonce') ||
+        !map.containsKey('name')) {
+      throw const ProtocolException();
+    }
+    final sigPubRaw = _requireString(map, 'sigPub');
+    final ephPubRaw = _requireString(map, 'ephPub');
+    final nonceRaw = _requireString(map, 'nonce');
+    final name = _requireString(map, 'name');
+    final sigPub = b64Decode(sigPubRaw);
+    final ephPub = b64Decode(ephPubRaw);
+    final nonce = b64Decode(nonceRaw);
+    if (sigPub.length != 32 ||
+        ephPub.length != 32 ||
+        nonce.length != 32 ||
+        !isValidDeviceName(name)) {
+      throw const ProtocolException();
+    }
+    return PairReveal(
+      pcSigPub: sigPub,
+      pcEphPub: ephPub,
+      nonce: nonce,
+      pcName: name,
+    );
+  }
+}
+
+class PairedResult {
+  const PairedResult({
+    required this.root,
+    required this.sas,
+    required this.pcSigPub,
+    required this.pcName,
+  });
+
+  final Uint8List root;
+  final String sas;
+  final Uint8List pcSigPub;
+  final String pcName;
+}
+
+/// Verifica la revelación contra el compromiso del QR y deriva R y el código.
+Future<PairedResult> finishPairing({
+  required String mailbox,
+  required Uint8List pairSecret,
+  required Uint8List commit,
+  required Uint8List phoneEphPrivateSeed,
+  required Uint8List transcript,
+  required PairReveal reveal,
+}) async {
+  if (b64Decode(mailbox).length != 16 ||
+      pairSecret.length != 32 ||
+      commit.length != 32 ||
+      phoneEphPrivateSeed.length != 32 ||
+      transcript.length != 32 ||
+      reveal.pcSigPub.length != 32 ||
+      reveal.pcEphPub.length != 32 ||
+      reveal.nonce.length != 32 ||
+      !isValidDeviceName(reveal.pcName)) {
+    throw const ProtocolException();
+  }
+  final expectedCommit = await pairCommit(
+    pcSigPub: reveal.pcSigPub,
+    ephPub: reveal.pcEphPub,
+    nonce: reveal.nonce,
+    name: reveal.pcName,
+  );
+  if (!constantTimeEquals(expectedCommit, commit)) {
+    throw const ProtocolException();
+  }
+  Uint8List? shared;
+  Uint8List? ikm;
+  try {
+    final keyPair = await _x25519.newKeyPairFromSeed(phoneEphPrivateSeed);
+    final sharedKey = await _x25519.sharedSecretKey(
+      keyPair: keyPair,
+      remotePublicKey: SimplePublicKey(
+        reveal.pcEphPub,
+        type: KeyPairType.x25519,
+      ),
+    );
+    shared = Uint8List.fromList(await sharedKey.extractBytes());
+    if (shared.length != 32 || shared.every((byte) => byte == 0)) {
+      throw const ProtocolException();
+    }
+    ikm = Uint8List(64)
+      ..setAll(0, pairSecret)
+      ..setAll(32, shared);
+    final root = await _hkdfSha256(
+      ikm: ikm,
+      salt: transcript,
+      info: utf8Bytes('${protocolPrefix}root'),
+    );
+    final digest = await _sha256Bytes(
+      lp([utf8Bytes('${protocolPrefix}sas'), transcript, reveal.nonce]),
+    );
+    final value =
+        ByteData.sublistView(digest).getUint32(0, Endian.big) % 1000000;
+    return PairedResult(
+      root: root,
+      sas: value.toString().padLeft(6, '0'),
+      pcSigPub: Uint8List.fromList(reveal.pcSigPub),
+      pcName: reveal.pcName,
+    );
+  } catch (error) {
+    if (error is ProtocolException) {
+      rethrow;
+    }
+    throw const ProtocolException();
+  } finally {
+    zeroBytes(shared);
+    zeroBytes(ikm);
+  }
 }
 
 /// Datos del QR de emparejamiento.
@@ -128,33 +480,29 @@ class PairingInvite {
     required this.workerUrl,
     required this.mailbox,
     required this.pairSecret,
-    required this.pcSigPub,
-    required this.pcName,
+    required this.commit,
     required this.keys,
   });
 
   final Uri workerUrl;
   final String mailbox;
   final Uint8List pairSecret;
-  final Uint8List pcSigPub;
-  final String pcName;
-  final Keys keys;
+  final Uint8List commit;
+  final PairKeys keys;
 }
 
 String buildPairingQrPayload({
   required String workerUrl,
   required String mailbox,
   required Uint8List pairSecret,
-  required Uint8List pcSigPub,
-  required String pcName,
+  required Uint8List commit,
 }) {
   final data = <String, dynamic>{
     'v': protocolVersion,
     'u': workerUrl,
     'm': mailbox,
     'k': b64Encode(pairSecret),
-    'p': b64Encode(pcSigPub),
-    'n': pcName,
+    'c': b64Encode(commit),
   };
   return 'vistobueno://pair?d=${b64Encode(utf8Bytes(jsonEncode(data)))}';
 }
@@ -183,37 +531,42 @@ Future<PairingInvite> parsePairingQr(
   final encoded = params['d']!.single;
   final decoded = decodeJsonStrict(b64Decode(encoded));
   final map = _asStringMap(decoded);
+  if (map.length != 5 ||
+      !map.containsKey('v') ||
+      !map.containsKey('u') ||
+      !map.containsKey('m') ||
+      !map.containsKey('k') ||
+      !map.containsKey('c')) {
+    throw const ProtocolException();
+  }
   final version = map['v'];
   final rawUrl = map['u'];
   final mailbox = map['m'];
   final secretRaw = map['k'];
-  final pubRaw = map['p'];
-  final name = map['n'];
+  final commitRaw = map['c'];
   if (version is! int ||
       version != protocolVersion ||
       rawUrl is! String ||
       mailbox is! String ||
       secretRaw is! String ||
-      pubRaw is! String ||
-      name is! String) {
+      commitRaw is! String) {
     throw const ProtocolException();
   }
   final mailboxBytes = b64Decode(mailbox);
   final pairSecret = b64Decode(secretRaw);
-  final pcSigPub = b64Decode(pubRaw);
+  final commit = b64Decode(commitRaw);
   if (mailboxBytes.length != 16 ||
       pairSecret.length != 32 ||
-      pcSigPub.length != 32) {
+      commit.length != 32) {
     throw const ProtocolException();
   }
   final workerUrl = validateWorkerUrl(rawUrl, allowLocalHttp: allowLocalHttp);
-  final keys = await deriveKeys(pairSecret, mailbox);
+  final keys = await derivePairKeys(pairSecret, mailbox);
   return PairingInvite(
     workerUrl: workerUrl,
     mailbox: mailbox,
     pairSecret: pairSecret,
-    pcSigPub: pcSigPub,
-    pcName: name,
+    commit: commit,
     keys: keys,
   );
 }

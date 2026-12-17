@@ -13,7 +13,7 @@ export function doFail(status: number, error: string, retryAfter?: number): DoRe
   return retryAfter === undefined ? { status, error } : { status, error, retryAfter };
 }
 
-export type AuthRole = "pc" | "phone" | "any";
+export type AuthRole = "pc" | "phone" | "pair" | "delete";
 
 export interface RequestEnvelope {
   id: string;

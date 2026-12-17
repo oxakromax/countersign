@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -58,6 +59,10 @@ void main() {
       'emparejar, obtener, responder, push y borrar usan las rutas y token',
       () async {
         final keys = await keysFuture;
+        final pairKeys = await derivePairKeys(
+          b64Decode(testPairSecret),
+          testMailbox,
+        );
         final calls = <http.Request>[];
         final client = HttpWorkerClient(
           allowLocalHttp: false,
@@ -66,6 +71,17 @@ void main() {
             final path = request.url.path;
             if (request.method == 'PUT' && path.endsWith('/pairing')) {
               return http.Response('', 204);
+            }
+            if (request.method == 'GET' && path.endsWith('/pairing/reveal')) {
+              return http.Response(
+                jsonEncode(<String, dynamic>{
+                  'sigPub': testPcPub,
+                  'ephPub': testPcEphPub,
+                  'nonce': b64Encode(Uint8List(32)),
+                  'name': 'PC de prueba',
+                }),
+                200,
+              );
             }
             if (request.method == 'GET' && path.endsWith('/requests')) {
               final envelope = await testEnvelope(
@@ -98,8 +114,9 @@ void main() {
         await client.putPairing(
           baseUrl: base,
           mailbox: testMailbox,
-          phoneToken: keys.phoneToken,
+          pairToken: pairKeys.pairToken,
           spki: testPhSpki,
+          ephPub: testPcEphPub,
           name: 'POCO',
           mac: 'mac-falso',
           pushToken: 'push-falso',
@@ -107,18 +124,31 @@ void main() {
         expect(calls.last.followRedirects, isFalse);
         expect(
           calls.last.headers['Authorization'],
-          'Bearer ${keys.phoneToken}',
+          'Bearer ${pairKeys.pairToken}',
         );
         final pairBody = jsonDecode(calls.last.body) as Map<String, dynamic>;
         expect(pairBody['spki'], testPhSpki);
+        expect(pairBody['ephPub'], testPcEphPub);
         expect(pairBody['name'], 'POCO');
         expect(pairBody['mac'], 'mac-falso');
         expect(pairBody['pushToken'], 'push-falso');
 
+        final reveal = await client.getPairingReveal(
+          baseUrl: base,
+          mailbox: testMailbox,
+          pairToken: pairKeys.pairToken,
+        );
+        expect(reveal, isNotNull);
+        expect(reveal!.pcName, 'PC de prueba');
+        expect(
+          calls.last.headers['Authorization'],
+          'Bearer ${pairKeys.pairToken}',
+        );
+
         final requests = await client.getRequests(
           baseUrl: base,
           mailbox: testMailbox,
-          phoneToken: keys.phoneToken,
+          token: keys.phoneToken,
         );
         expect(requests, hasLength(1));
         expect(requests.single.expiresAt, 1800000300);
@@ -131,7 +161,7 @@ void main() {
         final upload = await client.putResponse(
           baseUrl: base,
           mailbox: testMailbox,
-          phoneToken: keys.phoneToken,
+          token: keys.phoneToken,
           requestId: requests.single.id,
           response: wire,
         );
@@ -143,16 +173,43 @@ void main() {
         await client.putPush(
           baseUrl: base,
           mailbox: testMailbox,
-          phoneToken: keys.phoneToken,
+          token: keys.phoneToken,
           pushToken: 'tok',
         );
         await client.deleteMailbox(
           baseUrl: base,
           mailbox: testMailbox,
-          phoneToken: keys.phoneToken,
+          token: keys.phoneToken,
         );
       },
     );
+
+    test('corta la lectura al superar el límite sin cargar todo', () async {
+      var emitted = 0;
+      var cancelled = false;
+      final client = _BigBodyClient(
+        onEmit: () => emitted++,
+        onCancel: () => cancelled = true,
+      );
+      final worker = HttpWorkerClient(allowLocalHttp: false, client: client);
+      final keys = await keysFuture;
+      await expectLater(
+        worker.getRequests(
+          baseUrl: base,
+          mailbox: testMailbox,
+          token: keys.phoneToken,
+        ),
+        throwsA(
+          isA<WorkerException>().having(
+            (e) => e.kind,
+            'kind',
+            WorkerErrorKind.badResponse,
+          ),
+        ),
+      );
+      expect(emitted, lessThan(20));
+      expect(cancelled, isTrue);
+    });
 
     test('mapea 401, 409, 410, JSON inválido y sin conexión', () async {
       final keys = await keysFuture;
@@ -170,7 +227,7 @@ void main() {
         unauthorized.getRequests(
           baseUrl: base,
           mailbox: testMailbox,
-          phoneToken: keys.phoneToken,
+          token: keys.phoneToken,
         ),
         throwsA(
           isA<WorkerException>().having(
@@ -188,8 +245,9 @@ void main() {
         conflict.putPairing(
           baseUrl: base,
           mailbox: testMailbox,
-          phoneToken: keys.phoneToken,
+          pairToken: 'tok',
           spki: 'x',
+          ephPub: 'x',
           name: 'x',
           mac: 'x',
           pushToken: '',
@@ -208,7 +266,7 @@ void main() {
         await gone.putResponse(
           baseUrl: base,
           mailbox: testMailbox,
-          phoneToken: keys.phoneToken,
+          token: keys.phoneToken,
           requestId: 'x',
           response: const WireResponse(body: '', alg: algHS256, sig: ''),
         ),
@@ -219,7 +277,7 @@ void main() {
         await conflictResponse.putResponse(
           baseUrl: base,
           mailbox: testMailbox,
-          phoneToken: keys.phoneToken,
+          token: keys.phoneToken,
           requestId: 'x',
           response: const WireResponse(body: '', alg: algHS256, sig: ''),
         ),
@@ -231,7 +289,7 @@ void main() {
         malformed.getRequests(
           baseUrl: base,
           mailbox: testMailbox,
-          phoneToken: keys.phoneToken,
+          token: keys.phoneToken,
         ),
         throwsA(
           isA<WorkerException>().having(
@@ -242,14 +300,29 @@ void main() {
         ),
       );
 
-      final pending = await clientWith(http.Response('{"requests":[]}', 409));
+      final revealWaiting = await clientWith(http.Response('', 404));
       expect(
-        await pending.getRequests(
+        await revealWaiting.getPairingReveal(
           baseUrl: base,
           mailbox: testMailbox,
-          phoneToken: keys.phoneToken,
+          pairToken: 'tok',
         ),
-        isEmpty,
+        isNull,
+      );
+      final revealMalformed = await clientWith(http.Response('no-json', 200));
+      await expectLater(
+        revealMalformed.getPairingReveal(
+          baseUrl: base,
+          mailbox: testMailbox,
+          pairToken: 'tok',
+        ),
+        throwsA(
+          isA<WorkerException>().having(
+            (e) => e.kind,
+            'kind',
+            WorkerErrorKind.badResponse,
+          ),
+        ),
       );
 
       final offline = HttpWorkerClient(
@@ -260,7 +333,7 @@ void main() {
         offline.getRequests(
           baseUrl: base,
           mailbox: testMailbox,
-          phoneToken: keys.phoneToken,
+          token: keys.phoneToken,
         ),
         throwsA(
           isA<WorkerException>().having(
@@ -279,7 +352,7 @@ void main() {
         localBlocked.deleteMailbox(
           baseUrl: Uri.parse('http://127.0.0.1:8787'),
           mailbox: testMailbox,
-          phoneToken: keys.phoneToken,
+          token: keys.phoneToken,
         ),
         throwsA(isA<ProtocolException>()),
       );
@@ -290,7 +363,7 @@ void main() {
       await localAllowed.deleteMailbox(
         baseUrl: Uri.parse('http://127.0.0.1:8787/base/'),
         mailbox: testMailbox,
-        phoneToken: keys.phoneToken,
+        token: keys.phoneToken,
       );
     });
   });
@@ -386,4 +459,28 @@ void main() {
       );
     });
   });
+}
+
+class _BigBodyClient extends http.BaseClient {
+  _BigBodyClient({required this.onEmit, required this.onCancel});
+
+  final void Function() onEmit;
+  final void Function() onCancel;
+
+  Stream<List<int>> _body() async* {
+    try {
+      for (var i = 0; i < 200; i++) {
+        onEmit();
+        yield List<int>.filled(64 * 1024, 65);
+        await Future<void>.delayed(Duration.zero);
+      }
+    } finally {
+      onCancel();
+    }
+  }
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    return http.StreamedResponse(_body(), 200);
+  }
 }

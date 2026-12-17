@@ -1,6 +1,5 @@
 package dev.oxakromax.vistobueno
 
-import android.os.Build
 import android.os.Bundle
 import android.view.WindowManager
 import io.flutter.embedding.android.FlutterFragmentActivity
@@ -15,9 +14,7 @@ class MainActivity : FlutterFragmentActivity() {
             WindowManager.LayoutParams.FLAG_SECURE,
             WindowManager.LayoutParams.FLAG_SECURE,
         )
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            window.setHideOverlayWindows(true)
-        }
+        window.setHideOverlayWindows(true)
     }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {

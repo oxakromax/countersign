@@ -5,7 +5,7 @@ import { b64urlEncode, b64urlDecodeStrict } from "../src/crypto";
 import type { Mailbox } from "../src/mailbox";
 
 export const BASE_URL = "https://worker.test";
-export const ENROLL_TOKEN = "enroll-token-falso-de-pruebas";
+export const ENROLL_TOKEN = "enroll-token-falso-de-pruebas-1234";
 
 export { vectors };
 
@@ -48,29 +48,36 @@ export async function api(
 export interface TestMailbox {
   mailbox: string;
   pcToken: string;
+  pairToken: string;
   phoneToken: string;
   pcTokenHash: string;
+  pairTokenHash: string;
   phoneTokenHash: string;
   pcHeaders: Record<string, string>;
+  pairHeaders: Record<string, string>;
   phoneHeaders: Record<string, string>;
 }
 
 export async function createMailbox(options: {
   mailbox?: string;
   pcToken?: string;
+  pairToken?: string;
   phoneToken?: string;
   pcTokenHash?: string;
+  pairTokenHash?: string;
   phoneTokenHash?: string;
 } = {}): Promise<TestMailbox> {
   const mailbox = options.mailbox ?? newId();
   const pcToken = options.pcToken ?? newToken();
+  const pairToken = options.pairToken ?? newToken();
   const phoneToken = options.phoneToken ?? newToken();
   const pcTokenHash = options.pcTokenHash ?? (await hashTokenIndependent(pcToken));
+  const pairTokenHash = options.pairTokenHash ?? (await hashTokenIndependent(pairToken));
   const phoneTokenHash = options.phoneTokenHash ?? (await hashTokenIndependent(phoneToken));
   const response = await api("/v1/mailboxes", {
     method: "POST",
     headers: jsonHeaders(ENROLL_TOKEN),
-    body: JSON.stringify({ mailbox, pcTokenHash, phoneTokenHash }),
+    body: JSON.stringify({ mailbox, pcTokenHash, pairTokenHash }),
   });
   expect(response.status).toBe(201);
   const body = (await response.json()) as { pairingExpiresAt: number };
@@ -78,10 +85,13 @@ export async function createMailbox(options: {
   return {
     mailbox,
     pcToken,
+    pairToken,
     phoneToken,
     pcTokenHash,
+    pairTokenHash,
     phoneTokenHash,
     pcHeaders: bearer(pcToken),
+    pairHeaders: bearer(pairToken),
     phoneHeaders: bearer(phoneToken),
   };
 }
@@ -91,18 +101,42 @@ export async function pairMailbox(
   options: {
     pushToken?: string;
     spki?: string;
+    ephPub?: string;
     name?: string;
     mac?: string;
   } = {},
 ): Promise<void> {
   const response = await api(`/v1/mailboxes/${mailbox.mailbox}/pairing`, {
     method: "PUT",
-    headers: { ...jsonHeaders(mailbox.phoneToken), ...mailbox.phoneHeaders },
+    headers: jsonHeaders(mailbox.pairToken),
     body: JSON.stringify({
-      spki: options.spki ?? vectors.spki,
-      name: options.name ?? vectors.name,
-      mac: options.mac ?? vectors.pairMac,
+      spki: options.spki ?? vectors.pairing.offer.spki,
+      ephPub: options.ephPub ?? vectors.pairing.offer.ephPub,
+      name: options.name ?? vectors.pairing.offer.name,
+      mac: options.mac ?? vectors.pairing.offer.mac,
       pushToken: options.pushToken ?? "",
+    }),
+  });
+  expect(response.status).toBe(204);
+}
+
+export async function revealMailbox(
+  mailbox: TestMailbox,
+  options: {
+    sigPub?: string;
+    ephPub?: string;
+    nonce?: string;
+    name?: string;
+  } = {},
+): Promise<void> {
+  const response = await api(`/v1/mailboxes/${mailbox.mailbox}/pairing/reveal`, {
+    method: "PUT",
+    headers: jsonHeaders(mailbox.pcToken),
+    body: JSON.stringify({
+      sigPub: options.sigPub ?? vectors.pairing.reveal.sigPub,
+      ephPub: options.ephPub ?? vectors.pairing.reveal.ephPub,
+      nonce: options.nonce ?? vectors.pairing.reveal.nonce,
+      name: options.name ?? vectors.pairing.reveal.name,
     }),
   });
   expect(response.status).toBe(204);
@@ -111,7 +145,8 @@ export async function pairMailbox(
 export async function confirmMailbox(mailbox: TestMailbox): Promise<void> {
   const response = await api(`/v1/mailboxes/${mailbox.mailbox}/pairing/confirm`, {
     method: "POST",
-    headers: mailbox.pcHeaders,
+    headers: jsonHeaders(mailbox.pcToken),
+    body: JSON.stringify({ phoneTokenHash: mailbox.phoneTokenHash }),
   });
   expect(response.status).toBe(204);
 }
@@ -119,11 +154,13 @@ export async function confirmMailbox(mailbox: TestMailbox): Promise<void> {
 export async function createConfirmedMailbox(options: {
   mailbox?: string;
   pcToken?: string;
+  pairToken?: string;
   phoneToken?: string;
   pushToken?: string;
 } = {}): Promise<TestMailbox> {
   const mailbox = await createMailbox(options);
   await pairMailbox(mailbox, { pushToken: options.pushToken ?? "" });
+  await revealMailbox(mailbox);
   await confirmMailbox(mailbox);
   return mailbox;
 }
@@ -227,6 +264,21 @@ export async function setRequestExpiresAt(
 export async function setPairingExpiresAt(mailbox: string, expiresAt: number): Promise<void> {
   await withMailboxDo(mailbox, (_instance, state) => {
     state.storage.sql.exec("UPDATE meta SET pairing_expires_at = ? WHERE id = 1", expiresAt);
+  });
+}
+
+export async function setLastUsedAt(mailbox: string, lastUsedAt: number): Promise<void> {
+  await withMailboxDo(mailbox, (_instance, state) => {
+    state.storage.sql.exec("UPDATE meta SET last_used_at = ? WHERE id = 1", lastUsedAt);
+  });
+}
+
+export async function readLastUsedAt(mailbox: string): Promise<number | null> {
+  return withMailboxDo(mailbox, (_instance, state) => {
+    const rows = state.storage.sql
+      .exec<{ last_used_at: number }>("SELECT last_used_at FROM meta WHERE id = 1")
+      .toArray();
+    return rows[0]?.last_used_at ?? null;
   });
 }
 

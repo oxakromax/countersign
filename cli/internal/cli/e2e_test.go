@@ -10,7 +10,6 @@ import (
 	"crypto/ed25519"
 	"crypto/elliptic"
 	"crypto/rand"
-	"crypto/x509"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -32,7 +31,7 @@ type e2ePhone struct {
 	pcPub ed25519.PublicKey
 }
 
-func (e *e2ePhone) call(method, path string, body, out any) int {
+func (e *e2ePhone) callToken(method, path, token string, body, out any) int {
 	e.t.Helper()
 	var rd io.Reader
 	if body != nil {
@@ -43,7 +42,7 @@ func (e *e2ePhone) call(method, path string, body, out any) int {
 	if err != nil {
 		e.t.Fatal(err)
 	}
-	req.Header.Set("Authorization", "Bearer "+e.sim.Keys.PhoneToken)
+	req.Header.Set("Authorization", "Bearer "+token)
 	res, err := http.DefaultClient.Do(req)
 	if err != nil {
 		e.t.Fatal(err)
@@ -55,6 +54,11 @@ func (e *e2ePhone) call(method, path string, body, out any) int {
 		}
 	}
 	return res.StatusCode
+}
+
+func (e *e2ePhone) call(method, path string, body, out any) int {
+	e.t.Helper()
+	return e.callToken(method, path, e.sim.Keys.PhoneToken, body, out)
 }
 
 func (e *e2ePhone) pending() []protocol.Envelope {
@@ -99,9 +103,12 @@ func TestE2E(t *testing.T) {
 	t.Setenv("VB_ENROLL_TOKEN", os.Getenv("VB_E2E_ENROLL"))
 
 	uris := make(chan string, 1)
+	codeCh := make(chan string, 1)
+	term := &mockTerminal{interactive: true}
+	codeLineTerminal(term, codeCh)
 	deps := DefaultDeps()
 	deps.OnQR = func(u string) { uris <- u }
-	pair, pairOut, _ := startCLI(t, []string{"emparejar", "--url", url}, &mockTerminal{interactive: true, lines: []string{"si"}}, deps)
+	pair, pairOut, _ := startCLI(t, []string{"emparejar", "--url", url}, term, deps)
 	var p pairPayload
 	select {
 	case u := <-uris:
@@ -109,24 +116,61 @@ func TestE2E(t *testing.T) {
 	case r := <-pair:
 		t.Fatalf("emparejar terminó antes: %+v", r)
 	}
-	s, _ := protocol.UnB64(p.K)
-	keys, err := protocol.DeriveKeys(s, p.M)
+	secret, _ := protocol.UnB64(p.K)
+	commit, _ := protocol.UnB64(p.C)
+	key, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	sp, err := protocol.NewSimulatedPairing(p.M, secret, commit, key, "celular-falso")
 	if err != nil {
 		t.Fatal(err)
 	}
-	pub, _ := protocol.UnB64(p.P)
-	key, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	spki, _ := x509.MarshalPKIXPublicKey(&key.PublicKey)
-	ph := &e2ePhone{t: t, p: p, pcPub: pub, sim: protocol.SimulatedPhone{Key: key, Keys: keys, Mailbox: p.M}}
-	if st := ph.call("PUT", "/pairing", map[string]string{"spki": protocol.B64(spki), "name": "celular-falso",
-		"mac": protocol.B64(protocol.PairMAC(keys.Mac, p.M, spki, "celular-falso")), "pushToken": ""}, nil); st != 204 {
+	_, pairToken, err := protocol.DerivePairKeys(secret, p.M)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ph := &e2ePhone{t: t, p: p}
+	if st := ph.callToken("PUT", "/pairing", pairToken, map[string]string{
+		"spki": sp.Offer.SPKI, "ephPub": sp.Offer.EphPub, "name": sp.Offer.Name, "mac": sp.Offer.MAC, "pushToken": "",
+	}, nil); st != 204 {
 		t.Fatalf("emparejar celular: %d", st)
 	}
+	var reveal protocol.PairReveal
+	revealEnd := time.Now().Add(15 * time.Second)
+	for {
+		st := ph.callToken("GET", "/pairing/reveal", pairToken, nil, &reveal)
+		if st == 200 {
+			break
+		}
+		if st != 404 {
+			t.Fatalf("revelación: %d", st)
+		}
+		if time.Now().After(revealEnd) {
+			t.Fatal("la revelación no llegó al celular")
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	paired, err := sp.Finish(reveal)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keys, err := protocol.DeriveKeys(paired.Root, p.M)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pub, err := protocol.UnB64(reveal.SigPub)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ph.pcPub = ed25519.PublicKey(pub)
+	ph.sim = protocol.SimulatedPhone{Key: key, Keys: keys, Mailbox: p.M}
+	codeCh <- spacedCode(paired.SAS)
 	if r := awaitResult(t, pair, 20*time.Second); r.code != 0 {
 		t.Fatalf("emparejar: %+v", r)
 	}
-	if !strings.Contains(pairOut.String(), protocol.SAS(p.M, pub, spki)) {
-		t.Fatal("la CLI no mostró el código que calcula el celular")
+	if strings.Contains(pairOut.String(), paired.SAS) {
+		t.Fatal("el PC imprimió su código SAS")
+	}
+	if !strings.Contains(pairOut.String(), "celular-falso") {
+		t.Fatal("la CLI no mostró el nombre del celular")
 	}
 
 	start := func(args ...string) <-chan cliResult {

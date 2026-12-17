@@ -1,11 +1,11 @@
 package cli
 
 import (
+	"context"
 	"crypto/ecdsa"
-	"crypto/ed25519"
 	"crypto/elliptic"
 	"crypto/rand"
-	"crypto/x509"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"os"
@@ -46,25 +46,82 @@ func awaitQR(t *testing.T, ch <-chan string) string {
 	}
 }
 
-func makePhoneFromPayload(t *testing.T, p pairPayload) (protocol.SimulatedPhone, []byte) {
+func parsePairingURI(t *testing.T, uri string) pairPayload {
 	t.Helper()
-	pairSec, err := protocol.UnB64(p.K)
-	if err != nil {
-		t.Fatalf("secreto del QR: %v", err)
+	const prefix = "vistobueno://pair?d="
+	if !strings.HasPrefix(uri, prefix) {
+		t.Fatalf("URI inesperada: %q", uri)
 	}
-	keys, err := protocol.DeriveKeys(pairSec, p.M)
+	raw, err := protocol.UnB64(strings.TrimPrefix(uri, prefix))
 	if err != nil {
-		t.Fatalf("derivar claves: %v", err)
+		t.Fatalf("payload base64: %v", err)
+	}
+	var p pairPayload
+	if err := json.Unmarshal(raw, &p); err != nil {
+		t.Fatalf("payload JSON: %v", err)
+	}
+	return p
+}
+
+func newPhonePairing(t *testing.T, p pairPayload, name string) (*protocol.SimulatedPairing, string, *ecdsa.PrivateKey) {
+	t.Helper()
+	secret, err := protocol.UnB64(p.K)
+	if err != nil || len(secret) != 32 {
+		t.Fatalf("secreto del QR inválido")
+	}
+	commit, err := protocol.UnB64(p.C)
+	if err != nil || len(commit) != 32 {
+		t.Fatalf("compromiso del QR inválido")
 	}
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
-	spki, err := x509.MarshalPKIXPublicKey(&key.PublicKey)
+	sp, err := protocol.NewSimulatedPairing(p.M, secret, commit, key, name)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return protocol.SimulatedPhone{Key: key, Keys: keys, Mailbox: p.M}, spki
+	_, pairToken, err := protocol.DerivePairKeys(secret, p.M)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return sp, pairToken, key
+}
+
+func phoneOffer(t *testing.T, fake *fakeworker.Fake, sp *protocol.SimulatedPairing, pairToken, mailbox string) {
+	t.Helper()
+	status, err := fake.PutOfferRaw(pairToken, mailbox, sp.Offer)
+	if err != nil || status != http.StatusNoContent {
+		t.Fatalf("oferta del celular: HTTP %d %v", status, err)
+	}
+}
+
+func phoneFinish(t *testing.T, fake *fakeworker.Fake, sp *protocol.SimulatedPairing, pairToken, mailbox string) protocol.Paired {
+	t.Helper()
+	reveal, err := fake.WaitForReveal(pairToken, mailbox, 3*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	paired, err := sp.Finish(reveal)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return paired
+}
+
+func spacedCode(s string) string {
+	return strings.Join(strings.Split(s, ""), " ")
+}
+
+func codeLineTerminal(term *mockTerminal, codeCh chan string) {
+	term.lineFn = func(ctx context.Context, _ string) (string, error) {
+		select {
+		case code := <-codeCh:
+			return code, nil
+		case <-ctx.Done():
+			return "", ctx.Err()
+		}
+	}
 }
 
 func TestPairingSuccess(t *testing.T) {
@@ -81,34 +138,24 @@ func TestPairingSuccess(t *testing.T) {
 				deps.Getenv = func(string) string { return "" }
 				term.passwords = []string{testEnrollToken}
 			}
-			term.lines = []string{"si"}
-			out, errb := &syncBuffer{}, &syncBuffer{}
-			streams := Streams{In: strings.NewReader(""), Out: out, Err: errb, Terminal: term}
-			done := make(chan cliResult, 1)
-			go func() {
-				code := Run([]string{"emparejar", "--url", fake.URL()}, streams, deps)
-				done <- cliResult{code: code, out: out.String(), err: errb.String()}
-			}()
+			codeCh := make(chan string, 1)
+			codeLineTerminal(term, codeCh)
+			done, _, _ := startCLI(t, []string{"emparejar", "--url", fake.URL()}, term, deps)
 			uri := awaitQR(t, qrCh)
 			p := parsePairingURI(t, uri)
-			if p.V != 1 || p.U != fake.URL() || p.M == "" || p.K == "" || p.P == "" || p.N == "" {
+			if p.V != 1 || p.U != fake.URL() || p.M == "" || p.K == "" || p.C == "" {
 				t.Fatalf("payload QR inesperado: %+v", p)
 			}
-			pairSec, err := protocol.UnB64(p.K)
-			if err != nil || len(pairSec) != 32 {
-				t.Fatalf("secreto QR inválido")
+			rawPayload, _ := protocol.UnB64(strings.TrimPrefix(uri, "vistobueno://pair?d="))
+			var keysMap map[string]any
+			if err := json.Unmarshal(rawPayload, &keysMap); err != nil || len(keysMap) != 5 {
+				t.Fatalf("payload QR debe tener v,u,m,k,c: %v %v", keysMap, err)
 			}
-			pcPubBytes, err := protocol.UnB64(p.P)
-			if err != nil || len(pcPubBytes) != ed25519.PublicKeySize {
-				t.Fatalf("clave pública PC inválida")
-			}
-			if _, err := fake.WaitForMailbox(2 * time.Second); err != nil {
-				t.Fatal(err)
-			}
-			phone, spki := makePhoneFromPayload(t, p)
-			if err := fake.PairPhone(phone, p.M, "POCO falso"); err != nil {
-				t.Fatal(err)
-			}
+			secret, _ := protocol.UnB64(p.K)
+			sp, pairToken, _ := newPhonePairing(t, p, "POCO falso")
+			phoneOffer(t, fake, sp, pairToken, p.M)
+			phonePaired := phoneFinish(t, fake, sp, pairToken, p.M)
+			codeCh <- spacedCode(phonePaired.SAS)
 			res := awaitResult(t, done, 5*time.Second)
 			if res.code != ExitOK {
 				t.Fatalf("código %d, err=%q", res.code, res.err)
@@ -116,13 +163,9 @@ func TestPairingSuccess(t *testing.T) {
 			if !strings.Contains(res.out, "POCO falso") {
 				t.Fatalf("no mostró el nombre del celular: %q", res.out)
 			}
-			sas := protocol.SAS(p.M, ed25519.PublicKey(pcPubBytes), spki)
-			if !strings.Contains(res.out, sas) {
-				t.Fatalf("no mostró el código SAS %s: %q", sas, res.out)
-			}
-			if strings.Contains(res.out, protocol.B64(pairSec)) {
-				t.Fatal("el secreto del emparejamiento apareció en claro en la salida")
-			}
+			assertNoSecret(t, "stdout SAS", res.out, []byte(phonePaired.SAS))
+			assertNoSecret(t, "stderr SAS", res.err, []byte(phonePaired.SAS))
+			assertNoSecret(t, "salida secreto QR", res.out+res.err, []byte(protocol.B64(secret)))
 			if !fake.MailboxExists(p.M) {
 				t.Fatal("el buzón se borró tras emparejar con éxito")
 			}
@@ -130,8 +173,13 @@ func TestPairingSuccess(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if cfg.URL != fake.URL() || cfg.Mailbox != p.M || cfg.PhoneName != "POCO falso" || cfg.PCPub != p.P || cfg.PhoneSPKI != protocol.B64(spki) {
+			host, _ := os.Hostname()
+			if cfg.URL != fake.URL() || cfg.Mailbox != p.M || cfg.PhoneName != "POCO falso" ||
+				cfg.PhoneSPKI != sp.Offer.SPKI || cfg.PCName != adaptDeviceName(host) {
 				t.Fatalf("configuración inesperada: %+v", cfg)
+			}
+			if !protocol.ValidDeviceName(cfg.PCName) || !protocol.ValidDeviceName(cfg.PhoneName) {
+				t.Fatalf("nombre de dispositivo inválido en config: %+v", cfg)
 			}
 			cfgPath, err := config.Path()
 			if err != nil {
@@ -148,66 +196,99 @@ func TestPairingSuccess(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			if string(ident.Root) != string(phonePaired.Root) {
+				t.Fatal("la raíz guardada no coincide con la del celular")
+			}
 			rawCfg, _ := os.ReadFile(cfgPath)
-			for _, s := range []string{protocol.B64(ident.PairSec), protocol.B64(ident.PCSig.Seed()), ident.PCToken} {
+			for _, s := range []string{protocol.B64(ident.Root), protocol.B64(ident.PCSig.Seed()), ident.PCToken, protocol.B64(secret)} {
 				if strings.Contains(string(rawCfg), s) {
 					t.Fatal("secreto guardado en config.json")
 				}
 			}
-			if err := os.RemoveAll(filepath.Dir(cfgPath)); err != nil {
+			rootInKeyring, err := keyring.Get("vistobueno", "root")
+			if err != nil || rootInKeyring != protocol.B64(phonePaired.Root) {
+				t.Fatalf("Root no está en el llavero: %q %v", rootInKeyring, err)
+			}
+			if _, err := keyring.Get("vistobueno", "pair-secret"); !errors.Is(err, keyring.ErrNotFound) {
+				t.Fatalf("se guardó el secreto del QR en el llavero: %v", err)
+			}
+			users, err := keyring.ListUsers("vistobueno")
+			if err != nil {
 				t.Fatal(err)
 			}
-			if _, err := config.LoadConfig(); !errors.Is(err, config.ErrNotPaired) {
-				t.Fatalf("config tras borrar: %v", err)
+			for _, user := range users {
+				val, err := keyring.Get("vistobueno", user)
+				if err == nil && strings.Contains(val, protocol.B64(secret)) {
+					t.Fatalf("el secreto del QR quedó guardado en el llavero (%s)", user)
+				}
 			}
 		})
 	}
 }
 
-func TestPairingRejectedDeletesMailbox(t *testing.T) {
+func TestPairingWrongCodeThreeTimes(t *testing.T) {
 	fake, deps, term, qrCh := pairingSetup(t)
 	t.Setenv("VB_ENROLL_TOKEN", testEnrollToken)
-	term.lines = []string{"no"}
+	codeCh := make(chan string, 3)
+	codeLineTerminal(term, codeCh)
 	done, _, _ := startCLI(t, []string{"emparejar", "--url", fake.URL()}, term, deps)
 	uri := awaitQR(t, qrCh)
 	p := parsePairingURI(t, uri)
-	phone, _ := makePhoneFromPayload(t, p)
-	if err := fake.PairPhone(phone, p.M, "POCO falso"); err != nil {
-		t.Fatal(err)
+	sp, pairToken, _ := newPhonePairing(t, p, "POCO falso")
+	phoneOffer(t, fake, sp, pairToken, p.M)
+	phonePaired := phoneFinish(t, fake, sp, pairToken, p.M)
+	wrong := []string{"000000", "111111", "222222", "333333"}
+	sent := 0
+	for _, code := range wrong {
+		if code != phonePaired.SAS && sent < 3 {
+			codeCh <- code
+			sent++
+		}
 	}
 	res := awaitResult(t, done, 5*time.Second)
 	if res.code != ExitDenied {
-		t.Fatalf("código %d, quiero %d", res.code, ExitDenied)
+		t.Fatalf("código %d, quiero %d (err=%q)", res.code, ExitDenied, res.err)
+	}
+	assertNoSecret(t, "stdout SAS", res.out, []byte(phonePaired.SAS))
+	assertNoSecret(t, "stderr SAS", res.err, []byte(phonePaired.SAS))
+	if !strings.Contains(res.err, "incorrecto") {
+		t.Fatalf("no informó códigos incorrectos: %q", res.err)
 	}
 	if !fake.WaitForMailboxDeleted(p.M, 2*time.Second) {
-		t.Fatal("el buzón no se borró tras rechazar")
+		t.Fatal("el buzón no se borró tras tres códigos incorrectos")
 	}
 	if _, err := config.LoadConfig(); !errors.Is(err, config.ErrNotPaired) {
-		t.Fatalf("se guardó configuración tras rechazar: %v", err)
+		t.Fatalf("se guardó configuración tras códigos incorrectos: %v", err)
 	}
 }
 
-func TestPairingBadMACDeletesMailbox(t *testing.T) {
+func TestPairingOfferChangedByWorker(t *testing.T) {
 	fake, deps, term, qrCh := pairingSetup(t)
 	t.Setenv("VB_ENROLL_TOKEN", testEnrollToken)
-	term.lines = []string{"si"}
 	done, _, _ := startCLI(t, []string{"emparejar", "--url", fake.URL()}, term, deps)
 	uri := awaitQR(t, qrCh)
 	p := parsePairingURI(t, uri)
-	phone, spki := makePhoneFromPayload(t, p)
-	badMAC := protocol.B64(make([]byte, 32))
-	if err := fake.PutPairingRaw(phone.Keys.PhoneToken, p.M, protocol.B64(spki), "POCO falso", badMAC); err != nil {
-		t.Fatal(err)
-	}
+	sp, pairToken, _ := newPhonePairing(t, p, "POCO falso")
+	altered := sp.Offer
+	altered.MAC = protocol.B64(make([]byte, 32))
+	fake.SetHook(func(w http.ResponseWriter, r *http.Request) bool {
+		if r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/pairing") {
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(altered)
+			return true
+		}
+		return false
+	})
+	phoneOffer(t, fake, sp, pairToken, p.M)
 	res := awaitResult(t, done, 5*time.Second)
 	if res.code != ExitVerification {
-		t.Fatalf("código %d, quiero %d", res.code, ExitVerification)
+		t.Fatalf("código %d, quiero %d (err=%q)", res.code, ExitVerification, res.err)
 	}
 	if !fake.WaitForMailboxDeleted(p.M, 2*time.Second) {
-		t.Fatal("el buzón no se borró tras MAC inválido")
+		t.Fatal("el buzón no se borró tras oferta alterada")
 	}
 	if _, err := config.LoadConfig(); !errors.Is(err, config.ErrNotPaired) {
-		t.Fatalf("se guardó configuración con MAC inválido: %v", err)
+		t.Fatalf("se guardó configuración con oferta alterada: %v", err)
 	}
 }
 
@@ -295,38 +376,43 @@ func TestPairingAlreadyPaired(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(ident.PairSec) != string(fx.pairSec) || ident.PCToken != fx.pcToken {
+	if string(ident.Root) != string(fx.root) || ident.PCToken != fx.pcToken {
 		t.Fatal("las llaves anteriores fueron reemplazadas")
 	}
 }
 
-func TestPairingCtrlCDuringConfirmationDeletesMailbox(t *testing.T) {
+func TestPairingCtrlCDuringCodePromptDeletesMailbox(t *testing.T) {
 	fake, deps, term, qrCh := pairingSetup(t)
 	t.Setenv("VB_ENROLL_TOKEN", testEnrollToken)
-	term.lineStarted = make(chan struct{}, 1)
-	term.lineRelease = make(chan struct{})
+	lineStarted := make(chan struct{}, 1)
+	term.lineFn = func(ctx context.Context, _ string) (string, error) {
+		select {
+		case lineStarted <- struct{}{}:
+		default:
+		}
+		<-ctx.Done()
+		return "", ctx.Err()
+	}
 	done, _, _ := startCLI(t, []string{"emparejar", "--url", fake.URL()}, term, deps)
 	uri := awaitQR(t, qrCh)
 	p := parsePairingURI(t, uri)
-	phone, _ := makePhoneFromPayload(t, p)
-	if err := fake.PairPhone(phone, p.M, "POCO falso"); err != nil {
-		t.Fatal(err)
-	}
+	sp, pairToken, _ := newPhonePairing(t, p, "POCO falso")
+	phoneOffer(t, fake, sp, pairToken, p.M)
+	phoneFinish(t, fake, sp, pairToken, p.M)
 	select {
-	case <-term.lineStarted:
+	case <-lineStarted:
 	case <-time.After(3 * time.Second):
-		t.Fatal("no llegó a pedir la confirmación")
+		t.Fatal("no llegó a pedir el código")
 	}
 	if err := syscall.Kill(os.Getpid(), syscall.SIGINT); err != nil {
 		t.Fatal(err)
 	}
 	res := awaitResult(t, done, 3*time.Second)
-	close(term.lineRelease)
 	if res.code != 128+int(syscall.SIGINT) {
 		t.Fatalf("código %d, quiero %d (err=%q)", res.code, 128+int(syscall.SIGINT), res.err)
 	}
 	if !fake.WaitForMailboxDeleted(p.M, 2*time.Second) {
-		t.Fatal("el buzón no se borró tras Ctrl+C en la confirmación")
+		t.Fatal("el buzón no se borró tras Ctrl+C en el código")
 	}
 	if _, err := config.LoadConfig(); !errors.Is(err, config.ErrNotPaired) {
 		t.Fatalf("config tras Ctrl+C: %v", err)
@@ -347,7 +433,8 @@ func TestDefaultPollIntervalIsTwoSeconds(t *testing.T) {
 func TestPairingRespects429RetryAfter(t *testing.T) {
 	fake, deps, term, qrCh := pairingSetup(t)
 	t.Setenv("VB_ENROLL_TOKEN", testEnrollToken)
-	term.lines = []string{"si"}
+	codeCh := make(chan string, 1)
+	codeLineTerminal(term, codeCh)
 	var calls atomic.Int32
 	var firstNanos, secondNanos atomic.Int64
 	fake.SetHook(func(w http.ResponseWriter, r *http.Request) bool {
@@ -369,10 +456,10 @@ func TestPairingRespects429RetryAfter(t *testing.T) {
 	done, _, _ := startCLI(t, []string{"emparejar", "--url", fake.URL()}, term, deps)
 	uri := awaitQR(t, qrCh)
 	p := parsePairingURI(t, uri)
-	phone, _ := makePhoneFromPayload(t, p)
-	if err := fake.PairPhone(phone, p.M, "POCO falso"); err != nil {
-		t.Fatal(err)
-	}
+	sp, pairToken, _ := newPhonePairing(t, p, "POCO falso")
+	phoneOffer(t, fake, sp, pairToken, p.M)
+	phonePaired := phoneFinish(t, fake, sp, pairToken, p.M)
+	codeCh <- phonePaired.SAS
 	res := awaitResult(t, done, 5*time.Second)
 	if res.code != ExitOK {
 		t.Fatalf("código %d, err=%q", res.code, res.err)
@@ -407,5 +494,25 @@ func TestPairingInterruptedDeletesMailbox(t *testing.T) {
 	}
 	if _, err := config.LoadConfig(); !errors.Is(err, config.ErrNotPaired) {
 		t.Fatalf("config tras interrupción: %v", err)
+	}
+}
+
+func TestAdaptDeviceName(t *testing.T) {
+	cases := []struct{ in, want string }{
+		{"", "PC"},
+		{"   ", "PC"},
+		{"\x1b\n\t", "PC"},
+		{"pc\nde prueba\t", "pcde prueba"},
+		{strings.Repeat("ñ", 70), strings.Repeat("ñ", 64)},
+		{"  pc-oxa  ", "pc-oxa"},
+	}
+	for _, tc := range cases {
+		got := adaptDeviceName(tc.in)
+		if got != tc.want {
+			t.Errorf("adaptDeviceName(%q)=%q, quiero %q", tc.in, got, tc.want)
+		}
+		if !protocol.ValidDeviceName(got) {
+			t.Errorf("adaptDeviceName(%q) no es válido: %q", tc.in, got)
+		}
 	}
 }

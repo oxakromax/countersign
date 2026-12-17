@@ -39,6 +39,15 @@ var shells = map[string]bool{
 	"sh": true, "bash": true, "dash": true, "zsh": true, "fish": true, "ksh": true,
 }
 
+var jsRuntimes = map[string]bool{
+	"node": true, "nodejs": true, "bun": true, "deno": true,
+}
+
+var jsEntrypoints = map[string]bool{
+	"cli.js": true, "cli.mjs": true, "cli.cjs": true,
+	"index.js": true, "main.js": true,
+}
+
 func displayName(agent string) string {
 	if name, ok := displayNames[agent]; ok {
 		return name
@@ -97,15 +106,22 @@ func matchAgent(info procInfo) string {
 	if len(info.argv) > 0 {
 		candidates = append(candidates, base(info.argv[0]))
 	}
-	// Include script paths passed to interpreters (e.g. node /usr/bin/claude/cli.js).
 	isShell := shells[base(info.comm)]
+	jsRuntime := jsRuntimes[base(info.comm)] || (len(info.argv) > 0 && jsRuntimes[base(info.argv[0])])
 	for i := 1; !isShell && i < len(info.argv) && i < 4; i++ {
 		arg := strings.TrimSpace(info.argv[i])
 		if arg == "" || strings.HasPrefix(arg, "-") {
 			continue
 		}
-		for _, part := range strings.Split(arg, "/") {
-			candidates = append(candidates, strings.ToLower(part))
+		script := base(arg)
+		candidates = append(candidates, script)
+		// A JavaScript CLI is commonly run as `node .../claude-code/cli.js`.
+		// Only inspect the package directory for known entrypoints, never
+		// arbitrary user paths like /home/u/claude/malo.py.
+		if jsRuntime && jsEntrypoints[script] {
+			if dir := base(filepath.Dir(arg)); dir != "" && dir != "." && dir != "/" {
+				candidates = append(candidates, dir)
+			}
 		}
 	}
 	for _, c := range candidates {

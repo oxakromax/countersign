@@ -12,6 +12,7 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/oxakromax/vistobueno/cli/internal/envrules"
 	"github.com/oxakromax/vistobueno/cli/internal/redact"
 	"github.com/oxakromax/vistobueno/cli/internal/sigwatch"
 )
@@ -33,8 +34,8 @@ type Spec struct {
 	HasStdin    bool
 }
 
-func buildEnv(vars []EnvVar, unset []string) []string {
-	base := os.Environ()
+func buildEnv(vars []EnvVar, unset []string) ([]string, []string, bool) {
+	base, removed, pathChanged := envrules.SanitizeInherited(os.Environ())
 	filter := make(map[string]bool, len(vars)+len(unset))
 	for _, v := range vars {
 		filter[v.Name] = true
@@ -56,7 +57,7 @@ func buildEnv(vars []EnvVar, unset []string) []string {
 	for _, v := range vars {
 		out = append(out, v.Name+"="+v.Value)
 	}
-	return out
+	return out, removed, pathChanged
 }
 
 // Run executes the command and returns its exit code (128+signal if it dies
@@ -73,8 +74,13 @@ func Run(spec Spec, secrets [][]byte, stdout, stderr io.Writer, watcher *sigwatc
 	}
 	cmd := exec.Command(spec.Path, spec.Args...)
 	cmd.Dir = spec.Dir
-	if len(spec.Env) > 0 || len(spec.UnsetEnv) > 0 {
-		cmd.Env = buildEnv(spec.Env, spec.UnsetEnv)
+	env, removed, pathChanged := buildEnv(spec.Env, spec.UnsetEnv)
+	cmd.Env = env
+	if len(removed) > 0 {
+		fmt.Fprintf(stderr, "Aviso: se quitaron variables de entorno heredadas: %s.\n", strings.Join(removed, ", "))
+	}
+	if pathChanged {
+		fmt.Fprintln(stderr, "Aviso: se quitaron entradas vacías o relativas de PATH.")
 	}
 	if spec.HasStdin {
 		cmd.Stdin = bytes.NewReader(spec.StdinSecret)

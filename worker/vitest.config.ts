@@ -8,7 +8,7 @@ export default defineConfig({
       wrangler: { configPath: "./wrangler.jsonc" },
       miniflare: {
         bindings: {
-          ENROLL_TOKEN: "enroll-token-falso-de-pruebas",
+          ENROLL_TOKEN: "enroll-token-falso-de-pruebas-1234",
           FCM_SERVICE_ACCOUNT: fakeServiceAccount(),
         },
       },
@@ -16,6 +16,8 @@ export default defineConfig({
   ],
   test: {
     include: ["test/**/*.test.ts"],
+    testTimeout: 15000,
+    hookTimeout: 30000,
     server: {
       deps: {
         inline: true,

@@ -4,6 +4,8 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,12 +14,14 @@ import (
 	"os"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/mdp/qrterminal/v3"
 	"github.com/oxakromax/vistobueno/cli/internal/config"
 	"github.com/oxakromax/vistobueno/cli/internal/protocol"
 	"github.com/oxakromax/vistobueno/cli/internal/sigwatch"
 	"github.com/oxakromax/vistobueno/cli/internal/worker"
+	"golang.org/x/term"
 )
 
 type pairPayload struct {
@@ -25,18 +29,16 @@ type pairPayload struct {
 	U string `json:"u"`
 	M string `json:"m"`
 	K string `json:"k"`
-	P string `json:"p"`
-	N string `json:"n"`
+	C string `json:"c"`
 }
 
-func pairingURI(workerURL, mailbox string, pairSecret []byte, pcPub ed25519.PublicKey, name string) (string, error) {
+func pairingURI(workerURL, mailbox string, secret, commit []byte) (string, error) {
 	p := pairPayload{
 		V: 1,
 		U: workerURL,
 		M: mailbox,
-		K: protocol.B64(pairSecret),
-		P: protocol.B64(pcPub),
-		N: name,
+		K: protocol.B64(secret),
+		C: protocol.B64(commit),
 	}
 	raw, err := json.Marshal(p)
 	if err != nil {
@@ -80,19 +82,96 @@ func parsePairArgs(args []string) (url string, help bool, err error) {
 func (a *app) printPairHelp(w io.Writer) {
 	fmt.Fprint(w, `Uso: vb emparejar --url URL
 
-Crea un buzón en el Worker, muestra el QR y espera a que el celular se empareje.
+Crea un buzón en el Worker, muestra el QR y espera la oferta del celular.
 El token de inscripción se lee de la variable VB_ENROLL_TOKEN o se pide de forma
-oculta en la terminal. Requiere una terminal interactiva para confirmar el código
-de 6 dígitos. Si se rechaza, falla o se interrumpe, se borra el buzón.
+oculta en la terminal. Después de publicar la revelación, pide escribir el código
+de 6 dígitos que muestra el celular (nunca muestra el del PC). Tras 3 códigos
+equivocados borra el buzón. Si se rechaza, falla o se interrumpe, también borra
+el buzón y el QR de la pantalla.
 `)
 }
 
-func isConfirm(s string) bool {
-	switch strings.ToLower(strings.TrimSpace(s)) {
-	case "si", "sí", "s", "y", "yes":
-		return true
+func adaptDeviceName(name string) string {
+	var b strings.Builder
+	count := 0
+	for _, r := range name {
+		if !unicode.IsPrint(r) {
+			continue
+		}
+		if count >= 64 {
+			break
+		}
+		b.WriteRune(r)
+		count++
 	}
-	return false
+	out := strings.TrimSpace(b.String())
+	if out == "" || !protocol.ValidDeviceName(out) {
+		return "PC"
+	}
+	return out
+}
+
+func safeDeviceName(name string) string {
+	if protocol.ValidDeviceName(name) {
+		return name
+	}
+	return "(nombre inválido)"
+}
+
+func normalizeCode(s string) string {
+	return strings.Map(func(r rune) rune {
+		if unicode.IsSpace(r) {
+			return -1
+		}
+		return r
+	}, s)
+}
+
+func codeMatches(input, sas string) bool {
+	inHash := sha256.Sum256([]byte(normalizeCode(input)))
+	sasHash := sha256.Sum256([]byte(sas))
+	return subtle.ConstantTimeCompare(inHash[:], sasHash[:]) == 1
+}
+
+func outputIsTerminal(w io.Writer) bool {
+	f, ok := w.(*os.File)
+	if !ok {
+		return false
+	}
+	return term.IsTerminal(int(f.Fd()))
+}
+
+type qrDisplay struct {
+	out      io.Writer
+	terminal bool
+	active   bool
+	onQR     func(string)
+}
+
+func (d *qrDisplay) Show(uri string) {
+	if d.terminal {
+		fmt.Fprint(d.out, "\x1b[?1049h\x1b[2J\x1b[H")
+		d.active = true
+	}
+	fmt.Fprintln(d.out, "Escanea este código QR con la app vistobueno:")
+	qrterminal.GenerateWithConfig(uri, qrterminal.Config{
+		Level:     qrterminal.L,
+		Writer:    d.out,
+		BlackChar: qrterminal.BLACK,
+		WhiteChar: qrterminal.WHITE,
+		QuietZone: 2,
+	})
+	fmt.Fprintln(d.out)
+	if d.onQR != nil {
+		d.onQR(uri)
+	}
+}
+
+func (d *qrDisplay) Clear() {
+	if d.active {
+		fmt.Fprint(d.out, "\x1b[?1049l")
+		d.active = false
+	}
 }
 
 func (a *app) runPair(args []string) int {
@@ -150,17 +229,6 @@ func (a *app) runPair(args []string) int {
 	defer client.CloseIdleConnections()
 
 	mailbox := protocol.NewID()
-	pairSecret, err := randomBytes(32)
-	if err != nil {
-		return a.fail(ExitUnpaired, "No se pudo generar el secreto de emparejamiento.")
-	}
-	defer clear(pairSecret)
-	keys, err := protocol.DeriveKeys(pairSecret, mailbox)
-	if err != nil {
-		return a.fail(ExitUnpaired, "No se pudieron derivar las claves de emparejamiento.")
-	}
-	defer clear(keys.Meta)
-	defer clear(keys.Mac)
 	pcPub, pcPriv, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
 		return a.fail(ExitUnpaired, "No se pudo generar la clave del PC.")
@@ -172,9 +240,17 @@ func (a *app) runPair(args []string) int {
 	}
 	pcToken := protocol.B64(pcTokenBytes)
 	clear(pcTokenBytes)
-	pcName, err := hostname()
+	rawHost, _ := a.deps.Hostname()
+	pcName := adaptDeviceName(rawHost)
+
+	pcPair, err := protocol.NewPCPairing(mailbox, pcPub, pcName)
 	if err != nil {
-		pcName = "PC"
+		return a.fail(ExitUnpaired, "No se pudo preparar el emparejamiento.")
+	}
+	defer clear(pcPair.Secret())
+	_, pairToken, err := protocol.DerivePairKeys(pcPair.Secret(), mailbox)
+	if err != nil {
+		return a.fail(ExitUnpaired, "No se pudieron derivar las claves de emparejamiento.")
 	}
 
 	mailboxCreated := false
@@ -190,11 +266,10 @@ func (a *app) runPair(args []string) int {
 		}
 	}
 	defer cleanup()
-	pairingExpiresAt, err := client.CreateMailbox(ctx, token, mailbox, protocol.TokenHash(pcToken), protocol.TokenHash(keys.PhoneToken))
+	pairingExpiresAt, err := client.CreateMailbox(ctx, token, mailbox, protocol.TokenHash(pcToken), protocol.TokenHash(pairToken))
 	if err != nil {
 		var apiErr *worker.APIError
 		if !errors.As(err, &apiErr) || watcher.Pending() != nil {
-			// La petición pudo haber llegado al Worker; intentamos borrar el buzón.
 			mailboxCreated = true
 		}
 		if sig := watcher.Pending(); sig != nil {
@@ -217,31 +292,29 @@ func (a *app) runPair(args []string) int {
 			deadline = serverDeadline
 		}
 	}
-	uri, err := pairingURI(normalizedURL, mailbox, pairSecret, pcPub, pcName)
+	uri, err := pairingURI(normalizedURL, mailbox, pcPair.Secret(), pcPair.Commit())
 	if err != nil {
 		return a.fail(ExitUnpaired, "No se pudo construir el código QR.")
 	}
-	fmt.Fprintln(a.streams.Out, "Escanea este código QR con la app vistobueno:")
-	qrterminal.GenerateWithConfig(uri, qrterminal.Config{
-		Level:     qrterminal.L,
-		Writer:    a.streams.Out,
-		BlackChar: qrterminal.BLACK,
-		WhiteChar: qrterminal.WHITE,
-		QuietZone: 2,
-	})
-	fmt.Fprintln(a.streams.Out)
-	if a.deps.OnQR != nil {
-		a.deps.OnQR(uri)
+	display := &qrDisplay{out: a.streams.Out, terminal: outputIsTerminal(a.streams.Out), onQR: a.deps.OnQR}
+	display.Show(uri)
+	defer display.Clear()
+	fail := func(code int, format string, args ...any) int {
+		display.Clear()
+		return a.fail(code, format, args...)
 	}
 
+	var paired protocol.Paired
+	phoneName := ""
+	phoneSPKI := ""
 	for {
 		if sig := watcher.Pending(); sig != nil {
 			return sigwatch.ExitCodeForSignal(sig)
 		}
 		if !a.deps.Now().Before(deadline) {
-			return a.fail(ExitExpired, "El emparejamiento venció.")
+			return fail(ExitExpired, "El emparejamiento venció.")
 		}
-		p, pending, err := client.GetPairing(ctx, pcToken, mailbox)
+		offer, pending, err := client.GetPairing(ctx, pcToken, mailbox)
 		if err != nil {
 			if sig := watcher.Pending(); sig != nil {
 				return sigwatch.ExitCodeForSignal(sig)
@@ -249,10 +322,10 @@ func (a *app) runPair(args []string) int {
 			var apiErr *worker.APIError
 			if errors.As(err, &apiErr) {
 				if apiErr.Status == http.StatusGone {
-					return a.fail(ExitExpired, "El emparejamiento venció.")
+					return fail(ExitExpired, "El emparejamiento venció.")
 				}
 				if apiErr.Status == http.StatusUnauthorized {
-					return a.fail(ExitNetwork, "El Worker rechazó el token del buzón.")
+					return fail(ExitNetwork, "El Worker rechazó el token del buzón.")
 				}
 				if apiErr.Status == http.StatusTooManyRequests {
 					wait := apiErr.RetryAfter
@@ -261,7 +334,7 @@ func (a *app) runPair(args []string) int {
 					}
 					remaining := deadline.Sub(a.deps.Now())
 					if remaining <= 0 {
-						return a.fail(ExitExpired, "El emparejamiento venció.")
+						return fail(ExitExpired, "El emparejamiento venció.")
 					}
 					if wait > remaining {
 						wait = remaining
@@ -270,79 +343,123 @@ func (a *app) runPair(args []string) int {
 						if sig := watcher.Pending(); sig != nil {
 							return sigwatch.ExitCodeForSignal(sig)
 						}
-						return a.fail(ExitNetwork, "No se pudo esperar el emparejamiento.")
+						return fail(ExitNetwork, "No se pudo esperar el emparejamiento.")
 					}
 					continue
 				}
-				return a.fail(ExitNetwork, "El Worker respondió con un error al consultar el emparejamiento.")
+				return fail(ExitNetwork, "El Worker respondió con un error al consultar el emparejamiento.")
 			}
 			if errors.Is(err, worker.ErrBadPayload) {
-				return a.fail(ExitVerification, "El emparejamiento recibido no se pudo verificar.")
+				return fail(ExitVerification, "El emparejamiento recibido no se pudo verificar.")
 			}
-			return a.fail(ExitNetwork, "No se pudo consultar el emparejamiento en el Worker.")
+			return fail(ExitNetwork, "No se pudo consultar el emparejamiento en el Worker.")
 		}
 		if pending {
 			if err := a.sleep(ctx, a.deps.PollInterval); err != nil {
 				if sig := watcher.Pending(); sig != nil {
 					return sigwatch.ExitCodeForSignal(sig)
 				}
-				return a.fail(ExitNetwork, "No se pudo esperar el emparejamiento.")
+				return fail(ExitNetwork, "No se pudo esperar el emparejamiento.")
 			}
 			continue
 		}
-		spki, err1 := protocol.UnB64(p.SPKI)
-		mac, err2 := protocol.UnB64(p.MAC)
-		if err1 != nil || err2 != nil || protocol.VerifyPairing(keys.Mac, mailbox, spki, p.Name, mac) != nil {
-			return a.fail(ExitVerification, "El emparejamiento no pasó la verificación; no se guardó nada.")
+		p, err := pcPair.Accept(*offer)
+		if err != nil {
+			return fail(ExitVerification, "La oferta de emparejamiento no pasó la verificación; se borró el buzón.")
 		}
-		code := protocol.SAS(mailbox, pcPub, spki)
-		fmt.Fprintf(a.streams.Out, "Celular: %s\nCódigo de verificación: %s\n", p.Name, code)
-		line, err := a.streams.Terminal.ReadLine(ctx, "Si coincide con tu celular, escribe 'si' para confirmar: ")
-		if sig := watcher.Pending(); sig != nil {
-			return sigwatch.ExitCodeForSignal(sig)
-		}
-		if err != nil || !isConfirm(line) {
-			return a.fail(ExitDenied, "Emparejamiento rechazado; se borró el buzón.")
-		}
-		if err := client.ConfirmPairing(ctx, pcToken, mailbox); err != nil {
-			if sig := watcher.Pending(); sig != nil {
-				return sigwatch.ExitCodeForSignal(sig)
-			}
-			return a.fail(ExitNetwork, "No se pudo confirmar el emparejamiento en el Worker.")
-		}
-		if sig := watcher.Pending(); sig != nil {
-			return sigwatch.ExitCodeForSignal(sig)
-		}
-		cfg := config.Config{
-			Version:   1,
-			URL:       normalizedURL,
-			Mailbox:   mailbox,
-			PCPub:     protocol.B64(pcPub),
-			PCName:    pcName,
-			PhoneName: p.Name,
-			PhoneSPKI: protocol.B64(spki),
-		}
-		if err := config.SaveSecrets(pairSecret, pcPriv.Seed(), pcToken); err != nil {
-			return a.fail(mapConfigErr(err), "No se pudieron guardar los secretos en el llavero.")
-		}
-		if err := config.SaveConfig(cfg); err != nil {
-			_ = config.DeleteSecrets()
-			return a.fail(ExitUnpaired, "No se pudo guardar la configuración local.")
-		}
-		mailboxCreated = false
-		fmt.Fprintf(a.streams.Out, "Emparejado con %s.\n", p.Name)
-		return ExitOK
+		paired = p
+		phoneName = offer.Name
+		phoneSPKI = offer.SPKI
+		clear(pcPair.Secret())
+		break
 	}
-}
 
-func hostname() (string, error) {
-	h, err := os.Hostname()
+	reveal, err := pcPair.Reveal()
 	if err != nil {
-		return "", err
+		return fail(ExitVerification, "No se pudo publicar la revelación del emparejamiento.")
 	}
-	h = strings.TrimSpace(h)
-	if h == "" {
-		return "", errors.New("nombre de host vacío")
+	if err := client.RevealPairing(ctx, pcToken, mailbox, reveal); err != nil {
+		if sig := watcher.Pending(); sig != nil {
+			return sigwatch.ExitCodeForSignal(sig)
+		}
+		var apiErr *worker.APIError
+		if errors.As(err, &apiErr) {
+			if apiErr.Status == http.StatusGone {
+				return fail(ExitExpired, "El emparejamiento venció.")
+			}
+			if apiErr.Status == http.StatusUnauthorized {
+				return fail(ExitNetwork, "El Worker rechazó el token del buzón.")
+			}
+		}
+		return fail(ExitNetwork, "No se pudo publicar la revelación en el Worker.")
 	}
-	return h, nil
+	display.Clear()
+
+	keys, err := protocol.DeriveKeys(paired.Root, mailbox)
+	if err != nil {
+		return fail(ExitVerification, "No se pudieron derivar las claves de emparejamiento.")
+	}
+	defer clear(keys.Meta)
+	defer clear(keys.Mac)
+	phoneTokenHash := protocol.TokenHash(keys.PhoneToken)
+	defer clear(paired.Root)
+
+	fmt.Fprintf(a.streams.Out, "Celular: %s\n", safeDeviceName(phoneName))
+	matched := false
+	for attempt := 1; attempt <= 3; attempt++ {
+		prompt := fmt.Sprintf("Escribe el código de 6 dígitos que muestra tu celular (intento %d de 3): ", attempt)
+		line, err := a.streams.Terminal.ReadLine(ctx, prompt)
+		if sig := watcher.Pending(); sig != nil {
+			return sigwatch.ExitCodeForSignal(sig)
+		}
+		if err != nil {
+			return fail(ExitDenied, "Emparejamiento cancelado; se borró el buzón.")
+		}
+		if codeMatches(line, paired.SAS) {
+			matched = true
+			break
+		}
+		if attempt < 3 {
+			fmt.Fprintln(a.streams.Err, "Código incorrecto.")
+		}
+	}
+	if !matched {
+		return fail(ExitDenied, "Código incorrecto tres veces; se borró el buzón.")
+	}
+	if err := client.ConfirmPairing(ctx, pcToken, mailbox, phoneTokenHash); err != nil {
+		if sig := watcher.Pending(); sig != nil {
+			return sigwatch.ExitCodeForSignal(sig)
+		}
+		var apiErr *worker.APIError
+		if errors.As(err, &apiErr) && apiErr.Status == http.StatusGone {
+			return fail(ExitExpired, "El emparejamiento venció.")
+		}
+		return fail(ExitNetwork, "No se pudo confirmar el emparejamiento en el Worker.")
+	}
+	if sig := watcher.Pending(); sig != nil {
+		return sigwatch.ExitCodeForSignal(sig)
+	}
+	spkiBytes, err := protocol.UnB64(phoneSPKI)
+	if err != nil {
+		return fail(ExitVerification, "La clave pública del celular no es válida.")
+	}
+	cfg := config.Config{
+		Version:   1,
+		URL:       normalizedURL,
+		Mailbox:   mailbox,
+		PCPub:     protocol.B64(pcPub),
+		PCName:    pcName,
+		PhoneName: phoneName,
+		PhoneSPKI: protocol.B64(spkiBytes),
+	}
+	if err := config.SaveSecrets(paired.Root, pcPriv.Seed(), pcToken); err != nil {
+		return fail(mapConfigErr(err), "No se pudieron guardar los secretos en el llavero.")
+	}
+	if err := config.SaveConfig(cfg); err != nil {
+		_ = config.DeleteSecrets()
+		return fail(ExitUnpaired, "No se pudo guardar la configuración local.")
+	}
+	mailboxCreated = false
+	fmt.Fprintf(a.streams.Out, "Emparejado con %s.\n", safeDeviceName(phoneName))
+	return ExitOK
 }

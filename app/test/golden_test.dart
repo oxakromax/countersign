@@ -75,6 +75,8 @@ class GoldenHarness {
 
 Future<GoldenHarness> makeHarness({
   List<StoredPairing>? pairings,
+  List<PendingPairing>? pendingPairings,
+  AnsweredIds? answered,
   bool preload = true,
   int nowSeconds = baseNow,
   List<RequestEnvelope>? envelopes,
@@ -93,7 +95,8 @@ Future<GoldenHarness> makeHarness({
     security.storage['vb_state_v1'] = encodeStoredState(
       StoredState(
         pairings: pairings ?? <StoredPairing>[testStoredPairing()],
-        answered: AnsweredIds(),
+        pendingPairings: pendingPairings,
+        answered: answered ?? AnsweredIds(),
       ),
     );
   }
@@ -109,6 +112,8 @@ Future<GoldenHarness> makeHarness({
     allowLocalHttp: true,
     retryBaseDelay: retryBaseDelay,
     retryMaxDelay: retryMaxDelay,
+    pairingRandom: (length) =>
+        Uint8List.fromList(List<int>.generate(length, (i) => 0xd0 + i)),
   );
   await controller.initialize();
   return GoldenHarness(
@@ -197,14 +202,12 @@ Future<void> scrollAndTap(WidgetTester tester, Finder finder) async {
   await unfocus(tester);
 }
 
-String makeQr({String pcName = 'oxa-pc'}) {
-  return buildPairingQrPayload(
-    workerUrl: testWorkerUrl,
-    mailbox: testMailbox,
-    pairSecret: b64Decode(testPairSecret),
-    pcSigPub: b64Decode(testPcPub),
-    pcName: pcName,
-  );
+String makeQr({
+  String workerUrl = testWorkerUrl,
+  String mailbox = testMailbox,
+  String commit = testPairingCommit,
+}) {
+  return testPairingQr(workerUrl: workerUrl, mailbox: mailbox, commit: commit);
 }
 
 Future<AppController> pumpScenario(
@@ -477,6 +480,39 @@ Future<AppController> pumpScenario(
         textScale: textScale,
       );
       return h.controller;
+    case 'solicitud_ocho_datos':
+      final payload = await testPayload(
+        requester: 'Claude',
+        host: 'oxa-pc',
+        reason: 'Completar los ocho datos',
+        command: const ['/usr/bin/tool', 'a\u202Eb'],
+        cwd: '/home/oxa/demo',
+        inputs: [
+          for (var i = 0; i < 8; i++)
+            testInput(
+              name: 'CAMPO_$i',
+              label: 'Campo ${'ñ' * 74}',
+              type: inputTypeSecret,
+              saved: '',
+            ),
+        ],
+        createdAt: baseNow,
+        expiresAt: baseNow + 272,
+      );
+      final h = await makeHarness(
+        pairings: [testStoredPairing(pcName: 'oxa-pc')],
+        envelopes: [await makeEnvelope(payload: payload)],
+      );
+      await pumpScreen(
+        tester,
+        RequestScreen(
+          controller: h.controller,
+          request: h.controller.pending.single,
+        ),
+        brightness: brightness,
+        textScale: textScale,
+      );
+      return h.controller;
     case 'credenciales':
       final h = await makeHarness(
         pairings: [
@@ -523,6 +559,7 @@ Future<AppController> pumpScenario(
       return h.controller;
     case 'emparejar':
       final h = await makeHarness(preload: false);
+      h.worker.reveal = testReveal();
       await pumpScreen(
         tester,
         PairScreen(
@@ -668,27 +705,23 @@ Future<AppController> pumpScenario(
         createdAt: baseNow,
         expiresAt: baseNow + 272,
       );
+      final pending = await testPendingRequest(
+        payload: payload,
+        pairing: testStoredPairing(pcName: 'oxa-pc'),
+        nowSeconds: baseNow,
+      );
+      final answered = AnsweredIds()
+        ..remember(testMailbox, payload.id, baseNow + 272);
       final h = await makeHarness(
         pairings: [testStoredPairing(pcName: 'oxa-pc')],
-        envelopes: [await makeEnvelope(payload: payload)],
+        answered: answered,
       );
-      useVectorSigner(h.security);
-      h.worker.uploadResult = ResponseUploadResult.alreadyAnswered;
       await pumpScreen(
         tester,
-        RequestScreen(
-          controller: h.controller,
-          request: h.controller.pending.single,
-        ),
+        RequestScreen(controller: h.controller, request: pending),
         brightness: brightness,
         textScale: textScale,
       );
-      await tester.enterText(
-        find.byKey(const ValueKey('input-field-NPM_TOKEN')),
-        'valor-falso',
-      );
-      await unfocus(tester);
-      await scrollAndTap(tester, find.byKey(const ValueKey('approve-button')));
       return h.controller;
     case 'estado_huella_no_disponible':
       final payload = await testPayload(
@@ -790,8 +823,6 @@ Future<AppController> pumpScenario(
         pairings: [testStoredPairing(pcName: 'oxa-pc')],
         envelopes: [await makeEnvelope(payload: payload)],
       );
-      useVectorSigner(h.security);
-      h.worker.uploadResult = ResponseUploadResult.cancelledByPc;
       await pumpScreen(
         tester,
         RequestScreen(
@@ -801,12 +832,80 @@ Future<AppController> pumpScenario(
         brightness: brightness,
         textScale: textScale,
       );
-      await tester.enterText(
-        find.byKey(const ValueKey('input-field-NPM_TOKEN')),
-        'valor-falso',
+      h.worker.envelopesByMailbox[testMailbox] = [];
+      await h.controller.refresh();
+      await tester.pumpAndSettle();
+      return h.controller;
+    case 'pc_sin_confirmar':
+      final pending = PendingPairing(
+        mailbox: 'ECESExQVFhcYGRobHB0eHw',
+        workerUrl: testWorkerUrl,
+        pcName: 'oxa-pc nuevo',
+        pcSigPub: testPcPub,
+        root: testRoot,
+        pairToken: '7jEbHd_Lz-kfFYiILCb6yeIBYzapG67EwqYJLAkiqJc',
       );
-      await unfocus(tester);
-      await scrollAndTap(tester, find.byKey(const ValueKey('approve-button')));
+      final h = await makeHarness(
+        pairings: [testStoredPairing(pcName: 'oxa-pc')],
+        pendingPairings: [pending],
+      );
+      await pumpScreen(
+        tester,
+        MainShell(controller: h.controller),
+        brightness: brightness,
+        textScale: textScale,
+      );
+      await tester.tap(find.byKey(const ValueKey('nav-pc')));
+      await tester.pumpAndSettle();
+      return h.controller;
+    case 'solicitud_host_distinto':
+      final payload = await testPayload(
+        requester: 'Claude',
+        host: 'otro-pc',
+        reason: 'Publicar la versión 1.2.0',
+        command: const ['/usr/bin/npm', 'publish'],
+        inputs: [testInput(saved: 'npm-publicar')],
+        createdAt: baseNow,
+        expiresAt: baseNow + 272,
+      );
+      final h = await makeHarness(
+        pairings: [testStoredPairing(pcName: 'oxa-pc')],
+        envelopes: [await makeEnvelope(payload: payload)],
+      );
+      await pumpScreen(
+        tester,
+        RequestScreen(
+          controller: h.controller,
+          request: h.controller.pending.single,
+        ),
+        brightness: brightness,
+        textScale: textScale,
+      );
+      return h.controller;
+    case 'solicitud_letras_no_latinas':
+      final payload = await testPayload(
+        requester: 'claude',
+        host: 'oxa-pc',
+        reason: 'Publicar la versión ñ 😀',
+        command: const ['/usr/bin/npm', 'publish', 'привет'],
+        cwd: '/home/oxa/Documentos/Github/demo',
+        inputs: const [],
+        createdAt: baseNow,
+        expiresAt: baseNow + 272,
+      );
+      final h = await makeHarness(
+        pairings: [testStoredPairing(pcName: 'oxa-pc')],
+        envelopes: [await makeEnvelope(payload: payload)],
+      );
+      await pumpScreen(
+        tester,
+        RequestScreen(
+          controller: h.controller,
+          request: h.controller.pending.single,
+        ),
+        brightness: brightness,
+        textScale: textScale,
+      );
       return h.controller;
     case 'estado_error_lectura':
       final h = await makeHarness(failRead: true);
@@ -842,7 +941,7 @@ Future<AppController> pumpScenario(
         ],
       );
       h.security.biometric = BiometricAvailability.changed;
-      await h.controller.refresh();
+      await h.controller.checkSecurityStatus();
       await pumpScreen(
         tester,
         MainShell(controller: h.controller),
@@ -864,6 +963,7 @@ void main() {
     'solicitud_un_secreto',
     'solicitud_tres_campos',
     'solicitud_advertencia',
+    'solicitud_ocho_datos',
     'solicitud_aprobacion_simple',
     'solicitud_comando_largo',
     'credenciales',
@@ -877,6 +977,9 @@ void main() {
     'estado_huella_no_disponible',
     'estado_huellas_cambiadas',
     'estado_cancelada_pc',
+    'pc_sin_confirmar',
+    'solicitud_host_distinto',
+    'solicitud_letras_no_latinas',
     'estado_sin_confirmar_aprobacion',
     'estado_sin_confirmar_datos',
     'estado_sin_confirmar_rechazo',
