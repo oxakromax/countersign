@@ -2,10 +2,11 @@ package dev.oxakromax.vistobueno
 
 import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyPermanentlyInvalidatedException
 import android.security.keystore.KeyProperties
 import android.util.Base64
 import java.security.KeyStore
-import java.security.UnrecoverableKeyException
+import javax.crypto.AEADBadTagException
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -71,11 +72,9 @@ class SecureStore(context: Context) {
         }
         // Leer nunca crea una llave: si hay datos cifrados y falta la llave,
         // es un error permanente distinto de un fallo pasajero.
-        val secretKey = try {
-            existingKeyOrNull()
-        } catch (_: UnrecoverableKeyException) {
-            throw SecureStorePermanentException("secure store key unusable")
-        } ?: throw SecureStorePermanentException("secure store key missing")
+        // Cualquier otro fallo de Keystore puede ser pasajero y se deja pasar.
+        val secretKey = existingKeyOrNull()
+            ?: throw SecureStorePermanentException("secure store key missing")
         return try {
             val cipher = Cipher.getInstance(TRANSFORMATION)
             cipher.init(
@@ -86,8 +85,10 @@ class SecureStore(context: Context) {
             cipher.updateAAD(key.toByteArray(Charsets.UTF_8))
             val clear = cipher.doFinal(cipherText)
             String(clear, Charsets.UTF_8)
-        } catch (_: Exception) {
+        } catch (_: AEADBadTagException) {
             throw SecureStorePermanentException("secure store undecryptable")
+        } catch (_: KeyPermanentlyInvalidatedException) {
+            throw SecureStorePermanentException("secure store key invalidated")
         }
     }
 
@@ -106,7 +107,9 @@ class SecureStore(context: Context) {
     }
 
     fun delete(key: String) {
-        prefs.edit().remove(prefKey(key)).apply()
+        if (!prefs.edit().remove(prefKey(key)).commit()) {
+            throw IllegalStateException("secure store delete failed")
+        }
     }
 
     private fun prefKey(key: String): String = key

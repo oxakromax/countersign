@@ -441,6 +441,9 @@ class AppController extends ChangeNotifier {
     if (storageBlocked) {
       throw const SecurityException('stateUnavailable');
     }
+    // Vencida la solicitud, ya no hace falta recordar su respuesta.
+    final now = nowSeconds();
+    _pendingResponses.removeWhere((_, response) => now >= response.expiresAt);
     final state = StoredState(
       pairings: _pairings,
       pendingPairings: _pendingPairings,
@@ -768,19 +771,22 @@ class AppController extends ChangeNotifier {
           if (_pendingUploads.containsKey(old.key) ||
               _inFlightKeys.contains(old.key) ||
               _signedDecisions.containsKey(old.key)) {
-            // Una vez firmada la respuesta, manda el resultado del envío.
+            // Una vez firmada la respuesta, manda el resultado del envío. Si
+            // la firma no llega a salir, la próxima consulta lo resuelve.
+            merged[old.key] = old;
             continue;
           }
+          // Se marca antes de esperar nada: así una aprobación en curso ve la
+          // cancelación y no alcanza a firmar.
+          _requestFinals[old.key] = RequestFinalState.cancelledByPc;
+          _requestFinalExpiry[old.key] = old.expiresAt;
           if (_activeResponses.contains(old.key)) {
-            // Se cerró el diálogo de huella: no se firma ni se envía nada.
             try {
               await security.cancelApproval();
             } catch (_) {
               // El diálogo ya no estaba abierto.
             }
           }
-          _requestFinals[old.key] = RequestFinalState.cancelledByPc;
-          _requestFinalExpiry[old.key] = old.expiresAt;
           continue;
         }
         // El buzón no respondió: se conservan las solicitudes ya vistas.
@@ -817,6 +823,12 @@ class AppController extends ChangeNotifier {
     if (_pairingGeneration != generation) {
       throw const PairingException('cancelled');
     }
+  }
+
+  void _removePendingPairing(PendingPairing pending) {
+    _pendingPairings = _pendingPairings
+        .where((item) => !identical(item, pending))
+        .toList();
   }
 
   Future<void> _deletePairingMailbox(
@@ -887,6 +899,7 @@ class AppController extends ChangeNotifier {
     _ensurePairingGeneration(generation);
     PairingOffer? offer;
     Uint8List? explicitSeed;
+    var offered = false;
     try {
       try {
         if (pairingRandom != null) {
@@ -928,6 +941,7 @@ class AppController extends ChangeNotifier {
           WorkerErrorKind.server => 'unknown',
         });
       }
+      offered = true;
       _ensurePairingGeneration(generation);
       zeroBytes(invite.keys.kPair);
 
@@ -1053,13 +1067,12 @@ class AppController extends ChangeNotifier {
         throw const PairingException('alreadyPaired');
       }
       _ensurePairingGeneration(generation);
-      final previousPending = List<PendingPairing>.of(_pendingPairings);
       _pendingPairings = <PendingPairing>[..._pendingPairings, pending];
       try {
         await _persist();
       } catch (_) {
+        _removePendingPairing(pending);
         _ensurePairingGeneration(generation);
-        _pendingPairings = previousPending;
         await _deletePairingMailbox(
           invite.workerUrl,
           invite.mailbox,
@@ -1067,9 +1080,24 @@ class AppController extends ChangeNotifier {
         );
         throw const PairingException('secureStore');
       }
-      _ensurePairingGeneration(generation);
+      if (_pairingGeneration != generation) {
+        // Se canceló mientras se guardaba: no puede quedar nada del intento.
+        _removePendingPairing(pending);
+        await _persistResolution();
+        throw const PairingException('cancelled');
+      }
       _notify();
       return PairingResult(pending: pending, sas: paired.sas);
+    } on PairingException catch (error) {
+      if (error.code == 'cancelled' && offered) {
+        // Avisa al PC; solo se toca el buzón que creó este intento.
+        await _deletePairingMailbox(
+          invite.workerUrl,
+          invite.mailbox,
+          invite.keys.pairToken,
+        );
+      }
+      rethrow;
     } finally {
       zeroBytes(invite.pairSecret);
       zeroBytes(invite.keys.kPair);
@@ -2178,6 +2206,7 @@ class AppController extends ChangeNotifier {
   }) async {
     var authorized = false;
     var finished = false;
+    var signedUnsent = false;
     var reserved = false;
     final decrypted = <Uint8List>[];
     final ownedCopies = <Uint8List>[];
@@ -2460,6 +2489,7 @@ class AppController extends ChangeNotifier {
           return const SubmitResult(SubmitOutcome.cancelledByPc);
         }
         _recordSignedDecision(request.key, RequestFinalState.approved);
+        signedUnsent = true;
         final signOutcome = await security.completeApproval(
           data: prepared.signingMessage,
         );
@@ -2493,6 +2523,7 @@ class AppController extends ChangeNotifier {
             'No se pudo guardar la respuesta en este teléfono. No se envió nada.',
           );
         }
+        signedUnsent = false;
         return await _upload(
           request,
           wire,
@@ -2514,6 +2545,10 @@ class AppController extends ChangeNotifier {
         } catch (_) {
           // No hay firma pendiente.
         }
+      }
+      if (signedUnsent) {
+        // La firma no llegó a salir del teléfono: no cuenta como respuesta.
+        _signedDecisions.remove(request.key);
       }
       _approvalInProgress = false;
       if (reserved) {
@@ -2590,6 +2625,7 @@ class AppController extends ChangeNotifier {
         RequestFinalState.rejected,
       );
       if (!persisted) {
+        _signedDecisions.remove(request.key);
         return const SubmitResult(
           SubmitOutcome.failed,
           'No se pudo guardar la respuesta en este teléfono. No se envió nada.',

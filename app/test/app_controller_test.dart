@@ -2898,6 +2898,111 @@ void main() {
     expect(prompt2.description, contains('clau[U+202E]de'));
   });
 
+  test(
+    'si falla la firma o el guardado, nada salió y se puede rechazar',
+    () async {
+      for (final failSign in <bool>[true, false]) {
+        final h = await preparePending(
+          payload: await testPayload(
+            inputs: const [],
+            createdAt: baseNow,
+            expiresAt: baseNow + 300,
+          ),
+        );
+        final pending = h.controller.pending.single;
+        if (failSign) {
+          h.security.onComplete = (_) async =>
+              const SignOutcome.failure('error');
+        } else {
+          useVectorSigner(h.security);
+          h.security.failWrite = true;
+        }
+        final approved = await h.controller.approve(request: pending);
+        expect(approved.outcome, isNot(SubmitOutcome.sent));
+        expect(h.worker.responseCalls, isEmpty);
+        h.security.failWrite = false;
+        final denied = await h.controller.deny(request: pending);
+        expect(denied.outcome, SubmitOutcome.sent, reason: 'firma: $failSign');
+      }
+    },
+  );
+
+  test('si el PC cancela, no se firma mientras se cierra el diálogo', () async {
+    final h = await preparePending(
+      payload: await testPayload(
+        inputs: const [],
+        createdAt: baseNow,
+        expiresAt: baseNow + 300,
+      ),
+    );
+    final pending = h.controller.pending.single;
+    useVectorSigner(h.security);
+    final auth = Completer<AuthOutcome>();
+    final closing = Completer<void>();
+    h.security.onAuthorize = (_) => auth.future;
+    h.security.onCancel = () => closing.future;
+    final approving = h.controller.approve(request: pending);
+    await waitUntil(() => h.security.authorizeCalls == 1);
+    h.worker.envelopesByMailbox[testMailbox] = [];
+    final refreshing = h.controller.refresh();
+    await waitUntil(() => h.security.cancelCalls == 1);
+    // La huella se aceptó justo antes de que el diálogo terminara de cerrarse.
+    auth.complete(const AuthOutcome.success());
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    expect(h.security.completeCalls, 0);
+    expect(h.worker.responseCalls, isEmpty);
+    closing.complete();
+    await refreshing;
+    expect((await approving).outcome, SubmitOutcome.cancelledByPc);
+  });
+
+  test('cancelar el emparejamiento mientras se guarda no deja nada', () async {
+    final h = await makeHarness(preload: false);
+    h.worker.reveal = testReveal();
+    final writing = Completer<void>();
+    h.security.onWrite = () => writing.future;
+    final attempt = h.controller.pairWithInvite(await testInvite());
+    final failed = expectLater(
+      attempt,
+      throwsA(
+        isA<PairingException>().having((e) => e.code, 'code', 'cancelled'),
+      ),
+    );
+    await waitUntil(() => h.security.writeCalls == 1);
+    h.controller.cancelPairingAttempt();
+    writing.complete();
+    await failed;
+    expect(h.controller.pendingPairings, isEmpty);
+    final stored = StoredState.decode(
+      h.security.storage['vb_state_v1']!,
+      nowSeconds: baseNow,
+    );
+    expect(stored.pendingPairings, isEmpty);
+    expect(h.worker.deletedMailboxes, [testMailbox]);
+  });
+
+  test('una respuesta sin confirmar ya vencida sale del almacén', () async {
+    final h = await preparePending();
+    h.worker.uploadError = const WorkerException(WorkerErrorKind.notFound);
+    await h.controller.deny(request: h.controller.pending.single);
+    StoredState stored() => StoredState.decode(
+      h.security.storage['vb_state_v1']!,
+      nowSeconds: baseNow,
+    );
+    expect(stored().pendingResponses, hasLength(1));
+    h.clock.advance(const Duration(seconds: 301));
+    h.worker.uploadError = null;
+    final now = baseNow + 301;
+    h.worker.envelopesByMailbox[testMailbox] = [
+      await envelopeFor(
+        payload: await testPayload(createdAt: now, expiresAt: now + 300),
+      ),
+    ];
+    await h.controller.refresh();
+    await h.controller.deny(request: h.controller.pending.single);
+    expect(stored().pendingResponses, isEmpty);
+  });
+
   test('emparejamiento sin confirmar vence a los 5 minutos en 401, pero un 200 confirma', () async {
     final h = await makeHarness(preload: false);
     h.worker.reveal = testReveal();

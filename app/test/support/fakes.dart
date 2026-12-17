@@ -208,6 +208,8 @@ class FakeSecurityService implements SecurityService {
   bool failRead = false;
   String readErrorCode = 'secureStore';
   bool failWrite = false;
+  Future<void> Function()? onWrite;
+  Future<void> Function()? onCancel;
   bool failDeleteKey = false;
   int writeCalls = 0;
   String securityLevel = 'strongbox';
@@ -326,6 +328,7 @@ class FakeSecurityService implements SecurityService {
   Future<void> cancelApproval() async {
     cancelCalls++;
     callOrder.add('cancel');
+    await onCancel?.call();
   }
 
   @override
@@ -398,6 +401,7 @@ class FakeSecurityService implements SecurityService {
     if (failWrite) {
       throw const SecurityException('secureStore');
     }
+    await onWrite?.call();
     storage[key] = value;
   }
 
