@@ -1,0 +1,422 @@
+import { constantTimeEqual, hashToken, randomToken, sha256Bytes } from "./crypto";
+import { MAX_BODY_BYTES, MAX_WAIT_SECONDS } from "./limits";
+import { EnrollLimiter, Mailbox, type Env } from "./mailbox";
+import { getSharedNotifier } from "./notifier";
+import type { DoResult, RequestEnvelope } from "./types";
+import {
+  bodyWithinLimit,
+  isValidId,
+  isValidMailbox,
+  readJsonBody,
+  validateCreateMailboxBody,
+  validateCreateRequestBody,
+  validatePairingBody,
+  validatePushBody,
+  validateResponseBody,
+} from "./validation";
+
+export { EnrollLimiter, Mailbox };
+export type { Env };
+
+const BASE_HEADERS: Record<string, string> = {
+  "cache-control": "no-store",
+  "x-content-type-options": "nosniff",
+};
+
+function buildHeaders(extra?: Record<string, string>): Headers {
+  const headers = new Headers();
+  for (const [key, value] of Object.entries(BASE_HEADERS)) headers.set(key, value);
+  if (extra !== undefined) {
+    for (const [key, value] of Object.entries(extra)) headers.set(key, value);
+  }
+  return headers;
+}
+
+function jsonResponse(status: number, body: unknown, extra?: Record<string, string>): Response {
+  const headers = buildHeaders(extra);
+  headers.set("content-type", "application/json; charset=utf-8");
+  return new Response(JSON.stringify(body), { status, headers });
+}
+
+function emptyResponse(status: number, extra?: Record<string, string>): Response {
+  return new Response(null, { status, headers: buildHeaders(extra) });
+}
+
+function errorResponse(status: number, error: string, extra?: Record<string, string>): Response {
+  return jsonResponse(status, { error }, extra);
+}
+
+function unauthorizedResponse(): Response {
+  return errorResponse(401, "unauthorized");
+}
+
+function badRequestResponse(): Response {
+  return errorResponse(400, "bad_request");
+}
+
+function extractBearer(request: Request): string | null {
+  const raw = request.headers.get("authorization");
+  if (raw === null) return null;
+  const match = /^Bearer[ \t]+(\S+)$/i.exec(raw.trim());
+  if (match === null) return null;
+  const token = match[1] ?? "";
+  if (token.length === 0 || token.length > 4096) return null;
+  return token;
+}
+
+async function matchesEnrollToken(token: string, expected: string): Promise<boolean> {
+  const [a, b] = await Promise.all([sha256Bytes(token), sha256Bytes(expected)]);
+  return constantTimeEqual(a, b);
+}
+
+type Route =
+  | { name: "createMailbox" }
+  | { name: "getPairing"; mailbox: string }
+  | { name: "putPairing"; mailbox: string }
+  | { name: "confirmPairing"; mailbox: string }
+  | { name: "putPush"; mailbox: string }
+  | { name: "deleteMailbox"; mailbox: string }
+  | { name: "createRequest"; mailbox: string }
+  | { name: "listRequests"; mailbox: string }
+  | { name: "putResponse"; mailbox: string; id: string }
+  | { name: "getResponse"; mailbox: string; id: string }
+  | { name: "deleteRequest"; mailbox: string; id: string };
+
+type RouteMatch =
+  | { ok: true; route: Route }
+  | { ok: false; status: 400 | 404 | 405; allow?: string };
+
+function decodeSegment(segment: string): string | null {
+  try {
+    return decodeURIComponent(segment);
+  } catch {
+    return null;
+  }
+}
+
+function methodNotAllowed(allow: string): RouteMatch {
+  return { ok: false, status: 405, allow };
+}
+
+function matchRoute(method: string, pathname: string): RouteMatch {
+  if (!pathname.startsWith("/")) return { ok: false, status: 404 };
+  const rawSegments = pathname.slice(1).split("/");
+  const segments: string[] = [];
+  for (const raw of rawSegments) {
+    const decoded = decodeSegment(raw);
+    if (decoded === null) return { ok: false, status: 400 };
+    segments.push(decoded);
+  }
+  if (segments.length < 2 || segments[0] !== "v1" || segments[1] !== "mailboxes") {
+    return { ok: false, status: 404 };
+  }
+  if (segments.length === 2) {
+    if (method !== "POST") return methodNotAllowed("POST");
+    return { ok: true, route: { name: "createMailbox" } };
+  }
+  const mailbox: string = segments[2] ?? "";
+  if (!isValidMailbox(mailbox)) return { ok: false, status: 400 };
+
+  if (segments.length === 3) {
+    if (method !== "DELETE") return methodNotAllowed("DELETE");
+    return { ok: true, route: { name: "deleteMailbox", mailbox } };
+  }
+
+  if (segments.length === 4) {
+    const resource = segments[3];
+    if (resource === "pairing") {
+      if (method === "GET") return { ok: true, route: { name: "getPairing", mailbox } };
+      if (method === "PUT") return { ok: true, route: { name: "putPairing", mailbox } };
+      return methodNotAllowed("GET, PUT");
+    }
+    if (resource === "push") {
+      if (method !== "PUT") return methodNotAllowed("PUT");
+      return { ok: true, route: { name: "putPush", mailbox } };
+    }
+    if (resource === "requests") {
+      if (method === "POST") return { ok: true, route: { name: "createRequest", mailbox } };
+      if (method === "GET") return { ok: true, route: { name: "listRequests", mailbox } };
+      return methodNotAllowed("GET, POST");
+    }
+    return { ok: false, status: 404 };
+  }
+
+  if (segments.length === 5) {
+    const resource = segments[3];
+    const fourth = segments[4];
+    if (resource === "pairing" && fourth === "confirm") {
+      if (method !== "POST") return methodNotAllowed("POST");
+      return { ok: true, route: { name: "confirmPairing", mailbox } };
+    }
+    if (resource === "requests") {
+      if (!isValidId(fourth)) return { ok: false, status: 400 };
+      if (method !== "DELETE") return methodNotAllowed("DELETE");
+      return { ok: true, route: { name: "deleteRequest", mailbox, id: fourth } };
+    }
+    return { ok: false, status: 404 };
+  }
+
+  if (segments.length === 6) {
+    if (segments[3] === "requests" && segments[5] === "response") {
+      const id = segments[4];
+      if (!isValidId(id)) return { ok: false, status: 400 };
+      if (method === "GET") return { ok: true, route: { name: "getResponse", mailbox, id } };
+      if (method === "PUT") return { ok: true, route: { name: "putResponse", mailbox, id } };
+      return methodNotAllowed("GET, PUT");
+    }
+    return { ok: false, status: 404 };
+  }
+
+  return { ok: false, status: 404 };
+}
+
+function mailboxStub(env: Env, mailbox: string) {
+  const id = env.MAILBOX.idFromName(mailbox);
+  return env.MAILBOX.get(id);
+}
+
+function mapDoResult(result: DoResult<unknown>): Response {
+  if (result.status === 204) return emptyResponse(204);
+  if (result.error !== undefined) {
+    const extra: Record<string, string> = {};
+    if (result.retryAfter !== undefined) extra["retry-after"] = String(result.retryAfter);
+    return errorResponse(result.status, result.error, extra);
+  }
+  if (result.data === undefined) return emptyResponse(result.status);
+  return jsonResponse(result.status, result.data);
+}
+
+function parseWait(url: URL): { ok: true; wait: number } | { ok: false } {
+  const values = url.searchParams.getAll("wait");
+  if (values.length === 0) return { ok: true, wait: 0 };
+  if (values.length > 1) return { ok: false };
+  const raw = values[0];
+  if (raw === undefined || !/^(0|[1-9][0-9]*)$/.test(raw)) return { ok: false };
+  const wait = Number(raw);
+  if (!Number.isSafeInteger(wait) || wait < 0 || wait > MAX_WAIT_SECONDS) return { ok: false };
+  return { ok: true, wait };
+}
+
+async function handleCreateMailbox(request: Request, env: Env): Promise<Response> {
+  if (env.ENROLL_TOKEN === undefined || env.ENROLL_TOKEN.length === 0) {
+    return errorResponse(503, "service_unavailable");
+  }
+  const token = extractBearer(request);
+  if (token === null) return unauthorizedResponse();
+  if (!(await matchesEnrollToken(token, env.ENROLL_TOKEN))) {
+    return unauthorizedResponse();
+  }
+
+  const limiter = env.ENROLL_LIMITER.get(env.ENROLL_LIMITER.idFromName("enroll"));
+  const limitResult = await limiter.consume();
+  if (!limitResult.allowed) {
+    const extra: Record<string, string> = {};
+    if (limitResult.retryAfter !== undefined) extra["retry-after"] = String(limitResult.retryAfter);
+    return errorResponse(429, "rate_limited", extra);
+  }
+
+  const bodyResult = await readJsonBody(request);
+  if (!bodyResult.ok) return errorResponse(bodyResult.status, bodyResult.error);
+  const input = validateCreateMailboxBody(bodyResult.value);
+  if (input === null) return badRequestResponse();
+  const stub = mailboxStub(env, input.mailbox);
+  const result = await stub.create({
+    mailbox: input.mailbox,
+    pcTokenHash: input.pcTokenHash,
+    phoneTokenHash: input.phoneTokenHash,
+  });
+  return mapDoResult(result);
+}
+
+async function sendPush(
+  env: Env,
+  stub: ReturnType<typeof mailboxStub>,
+  mailbox: string,
+  id: string,
+  expiresAt: number,
+  pushToken: string,
+): Promise<boolean> {
+  if (pushToken.length === 0) return false;
+  if (env.FCM_SERVICE_ACCOUNT === undefined || env.FCM_SERVICE_ACCOUNT.length === 0) return false;
+  try {
+    const notifier = getSharedNotifier(env.FCM_SERVICE_ACCOUNT);
+    const result = await notifier.send({ token: pushToken, mailbox, id, expiresAt });
+    if (result.unregistered) {
+      try {
+        await stub.clearPushToken({ token: pushToken });
+      } catch {
+        // Removing a dead token is best effort; the request is already stored.
+      }
+    }
+    return result.pushed;
+  } catch {
+    return false;
+  }
+}
+
+async function handleRoute(request: Request, env: Env, route: Route): Promise<Response> {
+  if (route.name === "createMailbox") {
+    return handleCreateMailbox(request, env);
+  }
+
+  const token = extractBearer(request);
+  if (token === null) return unauthorizedResponse();
+  const tokenHash = await hashToken(token);
+
+  switch (route.name) {
+    case "getPairing": {
+      const stub = mailboxStub(env, route.mailbox);
+      const result = await stub.getPairing({ tokenHash, role: "pc" });
+      return mapDoResult(result);
+    }
+    case "putPairing": {
+      const bodyResult = await readJsonBody(request);
+      if (!bodyResult.ok) return errorResponse(bodyResult.status, bodyResult.error);
+      const input = await validatePairingBody(bodyResult.value);
+      if (input === null) return badRequestResponse();
+      const stub = mailboxStub(env, route.mailbox);
+      const result = await stub.putPairing({ tokenHash, role: "phone", ...input });
+      return mapDoResult(result);
+    }
+    case "confirmPairing": {
+      const stub = mailboxStub(env, route.mailbox);
+      const result = await stub.confirmPairing({ tokenHash, role: "pc" });
+      return mapDoResult(result);
+    }
+    case "putPush": {
+      const bodyResult = await readJsonBody(request);
+      if (!bodyResult.ok) return errorResponse(bodyResult.status, bodyResult.error);
+      const input = validatePushBody(bodyResult.value);
+      if (input === null) return badRequestResponse();
+      const stub = mailboxStub(env, route.mailbox);
+      const result = await stub.putPush({ tokenHash, role: "phone", pushToken: input.pushToken });
+      return mapDoResult(result);
+    }
+    case "deleteMailbox": {
+      const stub = mailboxStub(env, route.mailbox);
+      const result = await stub.deleteMailbox({ tokenHash, role: "any" });
+      return mapDoResult(result);
+    }
+    case "createRequest": {
+      const bodyResult = await readJsonBody(request);
+      if (!bodyResult.ok) return errorResponse(bodyResult.status, bodyResult.error);
+      const input = validateCreateRequestBody(bodyResult.value);
+      if (input === null) return badRequestResponse();
+      const stub = mailboxStub(env, route.mailbox);
+      const payload: RequestEnvelope & { tokenHash: string; role: "pc" } = {
+        tokenHash,
+        role: "pc",
+        id: input.id,
+        expiresAt: input.expiresAt,
+        nonce: input.nonce,
+        box: input.box,
+      };
+      const result = await stub.createRequest(payload);
+      if (result.status !== 201 || result.data === undefined) {
+        return mapDoResult(result);
+      }
+      const pushed = await sendPush(
+        env,
+        stub,
+        route.mailbox,
+        input.id,
+        result.data.expiresAt,
+        result.data.pushToken,
+      );
+      return jsonResponse(201, { pushed });
+    }
+    case "listRequests": {
+      const stub = mailboxStub(env, route.mailbox);
+      const result = await stub.listRequests({ tokenHash, role: "phone" });
+      return mapDoResult(result);
+    }
+    case "putResponse": {
+      const bodyResult = await readJsonBody(request);
+      if (!bodyResult.ok) return errorResponse(bodyResult.status, bodyResult.error);
+      const input = validateResponseBody(bodyResult.value);
+      if (input === null) return badRequestResponse();
+      const stub = mailboxStub(env, route.mailbox);
+      const result = await stub.putResponse({
+        tokenHash,
+        role: "phone",
+        id: route.id,
+        body: input.body,
+        alg: input.alg,
+        sig: input.sig,
+      });
+      return mapDoResult(result);
+    }
+    case "getResponse": {
+      const waitResult = parseWait(new URL(request.url));
+      if (!waitResult.ok) return badRequestResponse();
+      const stub = mailboxStub(env, route.mailbox);
+      const waitId = randomToken(16);
+      if (request.signal.aborted) return emptyResponse(204);
+      const onAbort = (): void => {
+        void stub.cancelWait({ waitId }).catch(() => {});
+      };
+      request.signal.addEventListener("abort", onAbort);
+      try {
+        const result = await stub.getResponse({
+          tokenHash,
+          role: "pc",
+          id: route.id,
+          wait: waitResult.wait,
+          waitId,
+        });
+        return mapDoResult(result);
+      } finally {
+        request.signal.removeEventListener("abort", onAbort);
+      }
+    }
+    case "deleteRequest": {
+      const stub = mailboxStub(env, route.mailbox);
+      const result = await stub.deleteRequest({ tokenHash, role: "pc", id: route.id });
+      return mapDoResult(result);
+    }
+  }
+}
+
+const BODY_ROUTES = new Set<Route["name"]>([
+  "createMailbox",
+  "putPairing",
+  "putPush",
+  "createRequest",
+  "putResponse",
+]);
+
+export async function handleFetch(request: Request, env: Env): Promise<Response> {
+  try {
+    const declaredLength = request.headers.get("content-length");
+    if (
+      declaredLength !== null &&
+      /^\d+$/.test(declaredLength) &&
+      Number(declaredLength) > MAX_BODY_BYTES
+    ) {
+      return errorResponse(413, "payload_too_large");
+    }
+    const url = new URL(request.url);
+    const match = matchRoute(request.method, url.pathname);
+    if (!match.ok) {
+      if (match.status === 405) {
+        return errorResponse(405, "method_not_allowed", { allow: match.allow ?? "" });
+      }
+      if (match.status === 400) return badRequestResponse();
+      return errorResponse(404, "not_found");
+    }
+    if (!BODY_ROUTES.has(match.route.name)) {
+      if (!(await bodyWithinLimit(request))) {
+        return errorResponse(413, "payload_too_large");
+      }
+    }
+    return await handleRoute(request, env, match.route);
+  } catch {
+    return errorResponse(500, "internal_error");
+  }
+}
+
+export default {
+  async fetch(request: Request, env: Env, _ctx: ExecutionContext): Promise<Response> {
+    return handleFetch(request, env);
+  },
+};
