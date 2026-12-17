@@ -12,7 +12,14 @@ import 'common.dart';
 import 'state_views.dart';
 import 'theme.dart';
 
-enum _RequestState { active, approved, rejected, expired, alreadyAnswered }
+enum _RequestState {
+  active,
+  approved,
+  rejected,
+  expired,
+  alreadyAnswered,
+  cancelledByPc,
+}
 
 enum _InputMode { none, saved, typed }
 
@@ -52,10 +59,14 @@ class _RequestScreenState extends State<RequestScreen>
   final GlobalKey _scrollViewportKey = GlobalKey();
   final GlobalKey _commandKey = GlobalKey();
   final List<_InputEntry> _entries = <_InputEntry>[];
-  final List<Uint8List> _activeTypedBuffers = <Uint8List>[];
 
+  static const Duration _awayLimit = Duration(seconds: 60);
   Timer? _ticker;
   Timer? _offlineTimer;
+  Timer? _awayTimer;
+  bool _isAway = false;
+  bool _awayFieldsCleared = false;
+  int? _awayStartedAt;
   late _RequestState _state;
   bool _busy = false;
   bool _expiredFlag = false;
@@ -95,24 +106,48 @@ class _RequestScreenState extends State<RequestScreen>
     }
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) {
-        unawaited(controller.checkSecurityStatus());
         _scheduleCommandCheck();
       }
     });
   }
 
+  bool _credentialAllowedForInput(
+    RequestInput input,
+    StoredCredential credential,
+  ) {
+    if (input.type == inputTypeText) {
+      return credential.type == inputTypeText;
+    }
+    return true;
+  }
+
+  StoredCredential? _requestedCredential(
+    RequestInput input,
+    List<StoredCredential> credentials, {
+    required bool onlyAllowed,
+  }) {
+    if (input.saved.isEmpty) {
+      return null;
+    }
+    for (final credential in credentials) {
+      if (credential.name == input.saved) {
+        if (onlyAllowed && !_credentialAllowedForInput(input, credential)) {
+          return null;
+        }
+        return credential;
+      }
+    }
+    return null;
+  }
+
   void _initEntries() {
     final credentials = controller.credentialsFor(request.mailbox);
     for (final input in payload.inputs) {
-      StoredCredential? requested;
-      if (input.saved.isNotEmpty) {
-        for (final credential in credentials) {
-          if (credential.name == input.saved) {
-            requested = credential;
-            break;
-          }
-        }
-      }
+      final requested = _requestedCredential(
+        input,
+        credentials,
+        onlyAllowed: true,
+      );
       final pairKnown =
           requested != null && requested.hasPair(request.program, input.name);
       _entries.add(
@@ -134,10 +169,11 @@ class _RequestScreenState extends State<RequestScreen>
   void dispose() {
     _ticker?.cancel();
     _offlineTimer?.cancel();
+    _awayTimer?.cancel();
     _scrollController.removeListener(_checkCommandSeen);
     _scrollController.dispose();
     WidgetsBinding.instance.removeObserver(this);
-    _clearAllFields();
+    _clearInputFields();
     for (final entry in _entries) {
       entry.controller.dispose();
     }
@@ -146,28 +182,71 @@ class _RequestScreenState extends State<RequestScreen>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.inactive ||
-        state == AppLifecycleState.hidden ||
-        state == AppLifecycleState.paused ||
-        state == AppLifecycleState.detached) {
-      _clearAllFields();
-    } else if (state == AppLifecycleState.resumed && mounted) {
-      unawaited(controller.checkSecurityStatus());
-      setState(() {});
+    switch (state) {
+      case AppLifecycleState.inactive:
+        // Perder el foco (por ejemplo, el diálogo de huella) no borra nada.
+        break;
+      case AppLifecycleState.hidden:
+      case AppLifecycleState.paused:
+        _markAway();
+      case AppLifecycleState.detached:
+        _cancelAway();
+        _clearInputFields();
+      case AppLifecycleState.resumed:
+        _returnFromAway();
+        if (mounted) {
+          setState(() {});
+        }
     }
   }
 
-  void _clearAllFields() {
+  void _markAway() {
+    if (_isAway) {
+      return;
+    }
+    _isAway = true;
+    _awayFieldsCleared = false;
+    _awayStartedAt = controller.nowSeconds();
+    _awayTimer?.cancel();
+    _awayTimer = Timer(_awayLimit, () {
+      _awayTimer = null;
+      if (!mounted || !_isAway || _awayFieldsCleared) {
+        return;
+      }
+      _awayFieldsCleared = true;
+      _clearInputFields();
+      setState(() {});
+    });
+  }
+
+  void _cancelAway() {
+    _awayTimer?.cancel();
+    _awayTimer = null;
+    _isAway = false;
+    _awayFieldsCleared = false;
+    _awayStartedAt = null;
+  }
+
+  void _returnFromAway() {
+    final started = _awayStartedAt;
+    final shouldClear =
+        _isAway &&
+        !_awayFieldsCleared &&
+        started != null &&
+        controller.nowSeconds() - started >= _awayLimit.inSeconds;
+    _cancelAway();
+    if (shouldClear) {
+      _clearInputFields();
+    }
+  }
+
+  void _clearInputFields() {
     for (final entry in _entries) {
       if (entry.controller.text.isNotEmpty) {
         entry.controller.clear();
       }
       entry.revealed = false;
     }
-    for (final bytes in _activeTypedBuffers) {
-      bytes.fillRange(0, bytes.length, 0);
-    }
-    _activeTypedBuffers.clear();
   }
 
   void _startOfflineRetry() {
@@ -190,27 +269,60 @@ class _RequestScreenState extends State<RequestScreen>
     });
   }
 
+  bool _applyControllerFinalState() {
+    if (_state != _RequestState.active) {
+      return false;
+    }
+    final finalState = controller.finalStateFor(request.mailbox, request.id);
+    if (finalState == null) {
+      return false;
+    }
+    switch (finalState) {
+      case RequestFinalState.approved:
+        _state = _RequestState.approved;
+        _doneLabel = 'Aprobada';
+      case RequestFinalState.rejected:
+        _state = _RequestState.rejected;
+        _doneLabel = 'Rechazada';
+      case RequestFinalState.expired:
+        _state = _RequestState.expired;
+        _expiredFlag = true;
+      case RequestFinalState.cancelledByPc:
+        _state = _RequestState.cancelledByPc;
+    }
+    _clearInputFields();
+    _ticker?.cancel();
+    _ticker = null;
+    return true;
+  }
+
   void _tick() {
     if (!mounted) {
       return;
     }
     final now = controller.nowSeconds();
-    var changed = false;
+    if (_isAway &&
+        !_awayFieldsCleared &&
+        _awayStartedAt != null &&
+        now - _awayStartedAt! >= _awayLimit.inSeconds) {
+      _awayFieldsCleared = true;
+      _clearInputFields();
+    }
     if (_state == _RequestState.active) {
-      if (!_expiredFlag && now >= request.expiresAt) {
+      if (_applyControllerFinalState()) {
+        // Estado final resuelto.
+      } else if (!_expiredFlag && now >= request.expiresAt) {
         _expiredFlag = true;
         _state = _RequestState.expired;
-        _clearAllFields();
-        changed = true;
+        _clearInputFields();
       } else if (!_answeredFlag &&
           controller.isAnswered(request.mailbox, request.id)) {
         _answeredFlag = true;
         _state = _RequestState.alreadyAnswered;
-        _clearAllFields();
-        changed = true;
+        _clearInputFields();
       }
     }
-    if (changed) {
+    if (_state != _RequestState.active && _ticker != null) {
       _ticker?.cancel();
       _ticker = null;
     }
@@ -296,14 +408,23 @@ class _RequestScreenState extends State<RequestScreen>
     ];
   }
 
-  String? _actionHint({required bool offline, required bool commandReady}) {
+  String? _actionHint({
+    required bool offline,
+    required bool commandReady,
+    required bool uncertain,
+  }) {
+    if (uncertain) {
+      return 'No sabemos si llegó tu respuesta. Reintentando.';
+    }
     if (offline) {
       return 'Podrás responder cuando vuelva la conexión.';
     }
     final missing = _missingFieldTitles();
     String? fieldsHint;
     if (missing.isNotEmpty) {
-      if (missing.length == 1) {
+      if (missing.length == 1 && _entries.length == 1) {
+        fieldsHint = 'Falta un dato: ${missing.single}';
+      } else if (missing.length == 1) {
         fieldsHint = 'Falta 1 de ${_entries.length} datos: ${missing.single}';
       } else {
         fieldsHint =
@@ -318,7 +439,7 @@ class _RequestScreenState extends State<RequestScreen>
   }
 
   Future<void> _approve() async {
-    if (_busy || _state != _RequestState.active) {
+    if (_busy || _state != _RequestState.active || _isRetrying) {
       return;
     }
     final offline = _offline || controller.offline;
@@ -332,7 +453,7 @@ class _RequestScreenState extends State<RequestScreen>
       setState(() {
         _state = _RequestState.expired;
         _expiredFlag = true;
-        _clearAllFields();
+        _clearInputFields();
       });
       return;
     }
@@ -342,7 +463,7 @@ class _RequestScreenState extends State<RequestScreen>
       setState(() {
         _state = _RequestState.alreadyAnswered;
         _answeredFlag = true;
-        _clearAllFields();
+        _clearInputFields();
       });
       return;
     }
@@ -357,9 +478,6 @@ class _RequestScreenState extends State<RequestScreen>
       } else if (entry.mode == _InputMode.typed) {
         final bytes = Uint8List.fromList(utf8.encode(entry.controller.text));
         buffers.add(bytes);
-        _activeTypedBuffers.add(bytes);
-        entry.controller.clear();
-        entry.revealed = false;
         choices.add(ApprovalInputChoice.typed(bytes, save: entry.save));
       } else {
         return;
@@ -382,7 +500,6 @@ class _RequestScreenState extends State<RequestScreen>
     } finally {
       for (final bytes in buffers) {
         bytes.fillRange(0, bytes.length, 0);
-        _activeTypedBuffers.remove(bytes);
       }
       if (mounted) {
         setState(() {
@@ -393,7 +510,7 @@ class _RequestScreenState extends State<RequestScreen>
   }
 
   Future<void> _deny() async {
-    if (_busy || _state != _RequestState.active) {
+    if (_busy || _state != _RequestState.active || _isRetrying) {
       return;
     }
     final offline = _offline || controller.offline;
@@ -407,7 +524,7 @@ class _RequestScreenState extends State<RequestScreen>
       setState(() {
         _state = _RequestState.expired;
         _expiredFlag = true;
-        _clearAllFields();
+        _clearInputFields();
       });
       return;
     }
@@ -417,11 +534,10 @@ class _RequestScreenState extends State<RequestScreen>
       setState(() {
         _state = _RequestState.alreadyAnswered;
         _answeredFlag = true;
-        _clearAllFields();
+        _clearInputFields();
       });
       return;
     }
-    _clearAllFields();
     setState(() {
       _busy = true;
       _message = null;
@@ -442,24 +558,33 @@ class _RequestScreenState extends State<RequestScreen>
     }
   }
 
+  bool get _isRetrying => controller.isRetrying(request.mailbox, request.id);
+
+  void _finishTerminal(_RequestState state, {String? doneLabel}) {
+    _ticker?.cancel();
+    _ticker = null;
+    _clearInputFields();
+    setState(() {
+      _state = state;
+      _doneLabel = doneLabel;
+      _message = null;
+    });
+  }
+
   void _handleResult(SubmitResult result, {required bool approving}) {
     if (!mounted) {
       return;
     }
     switch (result.outcome) {
       case SubmitOutcome.sent:
-        _ticker?.cancel();
-        _ticker = null;
-        _clearAllFields();
-        setState(() {
-          _state = approving ? _RequestState.approved : _RequestState.rejected;
-          _doneLabel = approving ? 'Aprobada' : 'Rechazada';
-          _message = null;
-        });
+        _finishTerminal(
+          approving ? _RequestState.approved : _RequestState.rejected,
+          doneLabel: approving ? 'Aprobada' : 'Rechazada',
+        );
       case SubmitOutcome.alreadyAnswered:
         _ticker?.cancel();
         _ticker = null;
-        _clearAllFields();
+        _clearInputFields();
         setState(() {
           _state = _RequestState.alreadyAnswered;
           _answeredFlag = true;
@@ -467,13 +592,16 @@ class _RequestScreenState extends State<RequestScreen>
           _message = null;
         });
       case SubmitOutcome.expired:
-        _ticker?.cancel();
-        _ticker = null;
-        _clearAllFields();
+        _finishTerminal(_RequestState.expired);
+      case SubmitOutcome.cancelledByPc:
+        _finishTerminal(_RequestState.cancelledByPc);
+      case SubmitOutcome.uncertain:
+        // La respuesta ya se firmó y quedó en reintento; los campos escritos
+        // dejan de estar en pantalla, pero no se pide otra huella.
+        _clearInputFields();
         setState(() {
-          _state = _RequestState.expired;
-          _expiredFlag = true;
           _message = null;
+          _messageIsError = false;
         });
       case SubmitOutcome.cancelled:
         setState(() {
@@ -496,7 +624,7 @@ class _RequestScreenState extends State<RequestScreen>
       case SubmitOutcome.requiresRepair:
         _ticker?.cancel();
         _ticker = null;
-        _clearAllFields();
+        _clearInputFields();
         setState(() {
           _message = null;
         });
@@ -521,6 +649,9 @@ class _RequestScreenState extends State<RequestScreen>
   }
 
   void _selectOption(_InputEntry entry, String? credentialName) {
+    if (_busy || _isRetrying) {
+      return;
+    }
     setState(() {
       if (credentialName != null) {
         entry.mode = _InputMode.saved;
@@ -593,14 +724,20 @@ class _RequestScreenState extends State<RequestScreen>
         }
         final now = controller.nowSeconds();
         if (_state == _RequestState.active) {
-          if (now >= request.expiresAt) {
+          if (_applyControllerFinalState()) {
+            // Estado final resuelto por el controlador (reenvío o cancelación).
+          } else if (now >= request.expiresAt) {
             _state = _RequestState.expired;
             _expiredFlag = true;
-            _clearAllFields();
+            _clearInputFields();
+            _ticker?.cancel();
+            _ticker = null;
           } else if (controller.isAnswered(request.mailbox, request.id)) {
             _state = _RequestState.alreadyAnswered;
             _answeredFlag = true;
-            _clearAllFields();
+            _clearInputFields();
+            _ticker?.cancel();
+            _ticker = null;
           }
         }
         if (_state != _RequestState.active) {
@@ -608,13 +745,18 @@ class _RequestScreenState extends State<RequestScreen>
         }
         final remaining = request.expiresAt - now;
         final offline = _offline || controller.offline;
+        final uncertain = _isRetrying;
         final unavailable = controller.biometricUnavailable;
         final commandReady = payload.command.isEmpty || _commandSeen;
         final fieldsReady = _entries.every(_entryComplete);
-        final canDeny = !_busy && !offline;
+        final canDeny = !_busy && !uncertain && !offline;
         final canApprove =
             canDeny && !unavailable && commandReady && fieldsReady;
-        final hint = _actionHint(offline: offline, commandReady: commandReady);
+        final hint = _actionHint(
+          offline: offline,
+          commandReady: commandReady,
+          uncertain: uncertain,
+        );
         final invisibleLabels = _invisibleArgumentLabels();
         final largeText = MediaQuery.textScalerOf(context).scale(14) > 18;
         final countdown = Semantics(
@@ -802,6 +944,15 @@ class _RequestScreenState extends State<RequestScreen>
           ],
           onBack: () => Navigator.of(context).maybePop(),
         );
+      case _RequestState.cancelledByPc:
+        body = TerminalStateView(
+          icon: Icons.cancel_outlined,
+          title: 'El PC canceló la solicitud',
+          paragraphs: const [
+            'La solicitud ya no existe en el PC. No se envió nada.',
+          ],
+          onBack: () => Navigator.of(context).maybePop(),
+        );
       case _RequestState.active:
         body = const SizedBox.shrink();
     }
@@ -986,19 +1137,22 @@ class _RequestScreenState extends State<RequestScreen>
     final colors = VbColors.of(context);
     final input = entry.input;
     final credentials = controller.credentialsFor(request.mailbox);
-    StoredCredential? requested;
-    if (input.saved.isNotEmpty) {
-      for (final credential in credentials) {
-        if (credential.name == input.saved) {
-          requested = credential;
-          break;
-        }
-      }
-    }
+    final rawRequested = _requestedCredential(
+      input,
+      credentials,
+      onlyAllowed: false,
+    );
+    final requested = _requestedCredential(
+      input,
+      credentials,
+      onlyAllowed: true,
+    );
+    final hiddenForType = rawRequested != null && requested == null;
     StoredCredential? selected;
     if (entry.selectedCredential != null) {
       for (final credential in credentials) {
-        if (credential.name == entry.selectedCredential) {
+        if (credential.name == entry.selectedCredential &&
+            _credentialAllowedForInput(input, credential)) {
           selected = credential;
           break;
         }
@@ -1018,11 +1172,19 @@ class _RequestScreenState extends State<RequestScreen>
     final others = credentials
         .where(
           (credential) =>
-              requested == null || credential.name != requested.name,
+              _credentialAllowedForInput(input, credential) &&
+              (requested == null || credential.name != requested.name),
         )
         .toList(growable: false);
     final showOptions = requested != null || others.isNotEmpty;
     final programName = programDisplayName(program);
+    final existingNamed =
+        input.saved.isNotEmpty &&
+        credentials.any((credential) => credential.name == input.saved);
+    final saveLabel = existingNamed
+        ? 'Reemplazar ${escapeUntrusted(input.saved)} guardada'
+        : 'Guardar como ${escapeUntrusted(input.saved)}';
+    final locked = _busy || _isRetrying || _offline || controller.offline;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -1046,6 +1208,15 @@ class _RequestScreenState extends State<RequestScreen>
           ],
         ),
         const SizedBox(height: VbSpace.s6),
+        if (hiddenForType) ...[
+          Text(
+            '${escapeUntrusted(input.saved)} es una credencial secreta y no se '
+            'ofrece en un campo visible.',
+            key: ValueKey('credential-type-note-${input.name}'),
+            style: VbType.secondary.copyWith(color: colors.secondary),
+          ),
+          const SizedBox(height: VbSpace.s10),
+        ],
         if (warningCredential != null) ...[
           WarningNotice(
             key: ValueKey('new-pair-warning-${input.name}'),
@@ -1053,8 +1224,8 @@ class _RequestScreenState extends State<RequestScreen>
             title: 'Primera vez con este programa',
             message: program.isEmpty
                 ? '${escapeUntrusted(warningCredential.name)} nunca se ha usado '
-                      'en una solicitud sin comando. Ese comando recibirá el valor '
-                      'completo.'
+                      'en una solicitud sin comando. Quien lo pide recibirá el '
+                      'valor completo.'
                 : '${escapeUntrusted(warningCredential.name)} nunca se ha usado '
                       'con ${escapeUntrusted(program)}. Ese programa recibirá el '
                       'valor completo.',
@@ -1077,7 +1248,7 @@ class _RequestScreenState extends State<RequestScreen>
                             requested.lastUsedProgram!.isNotEmpty
                         ? 'Antes: ${escapeUntrusted(requested.lastUsedProgram!)}'
                         : 'Guardada en este celular'),
-              onTap: () => _selectOption(entry, requested!.name),
+              onTap: () => _selectOption(entry, requested.name),
             ),
           for (final credential in others)
             _OptionRow(
@@ -1105,6 +1276,7 @@ class _RequestScreenState extends State<RequestScreen>
           TextField(
             key: ValueKey('input-field-${input.name}'),
             controller: entry.controller,
+            enabled: !locked,
             obscureText: input.type == inputTypeSecret && !entry.revealed,
             enableSuggestions: false,
             autocorrect: false,
@@ -1132,6 +1304,9 @@ class _RequestScreenState extends State<RequestScreen>
                       child: Listener(
                         key: ValueKey('reveal-${input.name}'),
                         onPointerDown: (_) {
+                          if (locked) {
+                            return;
+                          }
                           setState(() {
                             entry.revealed = true;
                           });
@@ -1166,8 +1341,13 @@ class _RequestScreenState extends State<RequestScreen>
             const SizedBox(height: VbSpace.s4),
             _SaveToggle(
               key: ValueKey('save-${input.name}'),
+              label: saveLabel,
               value: entry.save,
+              enabled: !locked,
               onChanged: (value) {
+                if (locked) {
+                  return;
+                }
                 setState(() {
                   entry.save = value;
                 });
@@ -1384,9 +1564,17 @@ class _OptionRow extends StatelessWidget {
 }
 
 class _SaveToggle extends StatelessWidget {
-  const _SaveToggle({super.key, required this.value, required this.onChanged});
+  const _SaveToggle({
+    super.key,
+    required this.label,
+    required this.value,
+    required this.enabled,
+    required this.onChanged,
+  });
 
+  final String label;
   final bool value;
+  final bool enabled;
   final ValueChanged<bool> onChanged;
 
   @override
@@ -1394,21 +1582,21 @@ class _SaveToggle extends StatelessWidget {
     final colors = VbColors.of(context);
     return Semantics(
       toggled: value,
-      label: 'Guardar en este celular',
+      label: label,
       child: InkWell(
         borderRadius: BorderRadius.circular(VbSpace.radiusField),
-        onTap: () => onChanged(!value),
+        onTap: enabled ? () => onChanged(!value) : null,
         child: ConstrainedBox(
           constraints: const BoxConstraints(minHeight: VbSpace.iconTarget),
           child: Row(
             children: [
               Expanded(
                 child: Text(
-                  'Guardar en este celular',
+                  label,
                   style: VbType.body.copyWith(color: colors.text),
                 ),
               ),
-              Switch(value: value, onChanged: onChanged),
+              Switch(value: value, onChanged: enabled ? onChanged : null),
             ],
           ),
         ),

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
-import '../protocol/protocol.dart' show isValidCredentialName;
+import '../protocol/protocol.dart'
+    show inputTypeSecret, inputTypeText, isValidCredentialName;
 import '../state/app_controller.dart';
 import '../state/stored_state.dart';
 import 'common.dart';
@@ -359,6 +360,11 @@ String _credentialErrorMessage(String code) {
     'missing' => 'La credencial ya no existe.',
     'missingPairing' => 'El PC ya no está emparejado.',
     'secureStore' => 'No se pudo guardar en el almacén seguro.',
+    'stateUnavailable' =>
+      'No se pudieron leer los datos guardados. Reintenta antes de guardar.',
+    'invalidType' => 'El tipo de credencial no es válido.',
+    'noHardware' =>
+      'Este teléfono no puede guardar credenciales con protección de hardware.',
     _ => 'No se pudo completar la operación.',
   };
 }
@@ -383,6 +389,7 @@ class _CredentialValueDialogState extends State<_CredentialValueDialog> {
   final TextEditingController _valueController = TextEditingController();
   late String _selectedMailbox;
   bool _busy = false;
+  bool _visible = false;
   String? _error;
 
   bool get _replace => widget.existing != null;
@@ -439,6 +446,7 @@ class _CredentialValueDialogState extends State<_CredentialValueDialog> {
           mailbox: _selectedMailbox,
           name: name,
           value: value,
+          type: _visible ? inputTypeText : inputTypeSecret,
         );
       }
       if (!mounted) {
@@ -530,6 +538,49 @@ class _CredentialValueDialogState extends State<_CredentialValueDialog> {
               helperText: 'No se mostrará después de guardarlo.',
             ),
           ),
+          if (!_replace) ...[
+            const SizedBox(height: VbSpace.s4),
+            Semantics(
+              toggled: _visible,
+              label: 'Dato visible, como un correo',
+              child: InkWell(
+                key: const ValueKey('credential-visible-toggle'),
+                borderRadius: BorderRadius.circular(VbSpace.radiusField),
+                onTap: _busy
+                    ? null
+                    : () {
+                        setState(() {
+                          _visible = !_visible;
+                        });
+                      },
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(
+                    minHeight: VbSpace.iconTarget,
+                  ),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          'Dato visible, como un correo',
+                          style: VbType.body.copyWith(color: colors.text),
+                        ),
+                      ),
+                      Switch(
+                        value: _visible,
+                        onChanged: _busy
+                            ? null
+                            : (value) {
+                                setState(() {
+                                  _visible = value;
+                                });
+                              },
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ],
           if (_error != null) ...[
             const SizedBox(height: VbSpace.s10),
             Semantics(

@@ -10,6 +10,7 @@ import '../protocol/protocol.dart';
 enum WorkerErrorKind {
   offline,
   unauthorized,
+  notFound,
   conflict,
   gone,
   badResponse,
@@ -27,7 +28,7 @@ class WorkerException implements Exception {
   String toString() => 'WorkerException(${kind.name}, $statusCode, $code)';
 }
 
-enum ResponseUploadResult { sent, alreadyAnswered, expired }
+enum ResponseUploadResult { sent, alreadyAnswered, expired, cancelledByPc }
 
 abstract class WorkerClient {
   Future<void> putPairing({
@@ -148,6 +149,12 @@ class HttpWorkerClient implements WorkerClient {
       case 401:
         throw WorkerException(
           WorkerErrorKind.unauthorized,
+          statusCode: response.statusCode,
+          code: code,
+        );
+      case 404:
+        throw WorkerException(
+          WorkerErrorKind.notFound,
           statusCode: response.statusCode,
           code: code,
         );
@@ -281,6 +288,8 @@ class HttpWorkerClient implements WorkerClient {
         return ResponseUploadResult.alreadyAnswered;
       case 410:
         return ResponseUploadResult.expired;
+      case 404:
+        return ResponseUploadResult.cancelledByPc;
       default:
         _throwForStatus(httpResponse);
     }

@@ -29,6 +29,7 @@ class StoredCredential {
     required this.name,
     required this.cipher,
     required this.savedAt,
+    this.type = inputTypeSecret,
     this.lastUsedAt,
     this.lastUsedProgram,
     this.pairs = const <CredentialPair>[],
@@ -37,6 +38,7 @@ class StoredCredential {
   final String name;
   final String cipher;
   final int savedAt;
+  final String type;
   final int? lastUsedAt;
   final String? lastUsedProgram;
   final List<CredentialPair> pairs;
@@ -49,6 +51,7 @@ class StoredCredential {
     String? name,
     String? cipher,
     int? savedAt,
+    String? type,
     int? lastUsedAt,
     bool clearLastUsed = false,
     String? lastUsedProgram,
@@ -58,6 +61,7 @@ class StoredCredential {
       name: name ?? this.name,
       cipher: cipher ?? this.cipher,
       savedAt: savedAt ?? this.savedAt,
+      type: type ?? this.type,
       lastUsedAt: clearLastUsed ? null : (lastUsedAt ?? this.lastUsedAt),
       lastUsedProgram: clearLastUsed
           ? null
@@ -70,6 +74,7 @@ class StoredCredential {
     'name': name,
     'cipher': cipher,
     'savedAt': savedAt,
+    'type': type,
     'lastUsedAt': lastUsedAt,
     'lastUsedProgram': lastUsedProgram,
     'pairs': pairs.map((pair) => pair.toJson()).toList(),
@@ -79,6 +84,8 @@ class StoredCredential {
     final name = map['name'];
     final cipher = map['cipher'];
     final savedAt = map['savedAt'];
+    final rawType = map['type'];
+    final type = rawType ?? inputTypeSecret;
     final lastUsedAt = map['lastUsedAt'];
     final lastUsedProgram = map['lastUsedProgram'];
     final rawPairs = map['pairs'];
@@ -87,6 +94,7 @@ class StoredCredential {
         cipher is! String ||
         cipher.isEmpty ||
         savedAt is! int ||
+        (type != inputTypeSecret && type != inputTypeText) ||
         (lastUsedAt != null && lastUsedAt is! int) ||
         (lastUsedProgram != null && lastUsedProgram is! String) ||
         rawPairs is! List) {
@@ -114,6 +122,7 @@ class StoredCredential {
       name: name,
       cipher: cipher,
       savedAt: savedAt,
+      type: type as String,
       lastUsedAt: lastUsedAt as int?,
       lastUsedProgram: lastUsedProgram as String?,
       pairs: List<CredentialPair>.unmodifiable(pairs),
@@ -236,6 +245,10 @@ Future<Keys> deriveKeysFromSecret(Uint8List pairSecret, String mailbox) {
   return deriveKeys(pairSecret, mailbox);
 }
 
+class StoredStateCorruptException implements Exception {
+  const StoredStateCorruptException();
+}
+
 class StoredState {
   StoredState({required this.pairings, required this.answered});
 
@@ -251,61 +264,60 @@ class StoredState {
   static StoredState empty() =>
       StoredState(pairings: <StoredPairing>[], answered: AnsweredIds());
 
-  static StoredState decode(String? raw, {required int nowSeconds}) {
-    if (raw == null || raw.isEmpty) {
-      return empty();
+  static StoredState decode(String raw, {required int nowSeconds}) {
+    if (raw.isEmpty) {
+      throw const StoredStateCorruptException();
     }
     try {
       final decoded = jsonDecode(raw);
       if (decoded is! Map) {
-        throw const ProtocolException();
+        throw const StoredStateCorruptException();
       }
       final map = <String, dynamic>{};
       for (final entry in decoded.entries) {
         if (entry.key is! String) {
-          throw const ProtocolException();
+          throw const StoredStateCorruptException();
         }
         map[entry.key as String] = entry.value;
       }
       if (map['v'] != 1) {
-        throw const ProtocolException();
+        throw const StoredStateCorruptException();
       }
       final rawPairings = map['pairings'];
       final rawAnswered = map['answered'];
       if (rawPairings is! List || rawAnswered is! Map) {
-        throw const ProtocolException();
+        throw const StoredStateCorruptException();
       }
       final pairings = <StoredPairing>[];
       final seen = <String>{};
       for (final item in rawPairings) {
         if (item is! Map) {
-          throw const ProtocolException();
+          throw const StoredStateCorruptException();
         }
         final itemMap = <String, dynamic>{};
         for (final entry in item.entries) {
           if (entry.key is! String) {
-            throw const ProtocolException();
+            throw const StoredStateCorruptException();
           }
           itemMap[entry.key as String] = entry.value;
         }
         final pairing = StoredPairing.fromJson(itemMap);
         if (!seen.add(pairing.mailbox)) {
-          throw const ProtocolException();
+          throw const StoredStateCorruptException();
         }
         pairings.add(pairing);
       }
       final answeredMap = <String, dynamic>{};
       for (final entry in rawAnswered.entries) {
         if (entry.key is! String) {
-          throw const ProtocolException();
+          throw const StoredStateCorruptException();
         }
         answeredMap[entry.key as String] = entry.value;
       }
       final answered = AnsweredIds.fromJson(answeredMap)..prune(nowSeconds);
       return StoredState(pairings: pairings, answered: answered);
     } catch (_) {
-      // Estado corrupto o indescifrable: se falla cerrado y se empieza vacío.
-      return empty();
+      throw const StoredStateCorruptException();
     }
   }
 }

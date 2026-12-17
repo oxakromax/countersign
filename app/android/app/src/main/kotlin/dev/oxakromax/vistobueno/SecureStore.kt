@@ -59,6 +59,7 @@ class SecureStore(context: Context) {
             getOrCreateKey(),
             GCMParameterSpec(128, iv),
         )
+        cipher.updateAAD(key.toByteArray(Charsets.UTF_8))
         val clear = cipher.doFinal(cipherText)
         return String(clear, Charsets.UTF_8)
     }
@@ -66,6 +67,7 @@ class SecureStore(context: Context) {
     fun write(key: String, value: String) {
         val cipher = Cipher.getInstance(TRANSFORMATION)
         cipher.init(Cipher.ENCRYPT_MODE, getOrCreateKey())
+        cipher.updateAAD(key.toByteArray(Charsets.UTF_8))
         val iv = cipher.iv
         val cipherText = cipher.doFinal(value.toByteArray(Charsets.UTF_8))
         val encoded = Base64.encodeToString(iv, Base64.NO_WRAP) +
@@ -80,7 +82,7 @@ class SecureStore(context: Context) {
         prefs.edit().remove(prefKey(key)).apply()
     }
 
-    private fun prefKey(key: String): String = "v_${key.hashCode().toUInt().toString(16)}"
+    private fun prefKey(key: String): String = key
 
     companion object {
         private const val PREFS_NAME = "vistobueno_secure"

@@ -4,7 +4,22 @@ bool needsVisibleEscape(int rune) {
   if (rune <= 0x1f || (rune >= 0x7f && rune <= 0x9f)) {
     return true;
   }
-  if (rune == 0x00ad || rune == 0x034f || rune == 0x061c || rune == 0x180e) {
+  if (rune == 0x00ad || rune == 0x034f || rune == 0x061c) {
+    return true;
+  }
+  if (rune == 0x17b4 || rune == 0x17b5) {
+    return true;
+  }
+  if (rune == 0x115f || rune == 0x1160) {
+    return true;
+  }
+  if (rune == 0x2800 || rune == 0x3164 || rune == 0xffa0) {
+    return true;
+  }
+  if (rune >= 0x180b && rune <= 0x180f) {
+    return true;
+  }
+  if (rune >= 0x1d173 && rune <= 0x1d17a) {
     return true;
   }
   if (rune == 0x200e || rune == 0x200f) {
@@ -13,10 +28,10 @@ bool needsVisibleEscape(int rune) {
   if (rune >= 0x200b && rune <= 0x200f) {
     return true;
   }
-  if (rune >= 0x202a && rune <= 0x202e) {
+  if (rune == 0x2028 || rune == 0x2029) {
     return true;
   }
-  if (rune == 0x2028 || rune == 0x2029) {
+  if (rune >= 0x202a && rune <= 0x202e) {
     return true;
   }
   if (rune >= 0x2060 && rune <= 0x206f) {
@@ -31,7 +46,16 @@ bool needsVisibleEscape(int rune) {
   if (rune >= 0xfff9 && rune <= 0xfffb) {
     return true;
   }
-  if (rune >= 0xe0000 && rune <= 0xe007f) {
+  if (rune >= 0xe0000 && rune <= 0xe0fff) {
+    return true;
+  }
+  // Espacios que no son el espacio ASCII U+0020.
+  if (rune == 0x00a0 ||
+      rune == 0x1680 ||
+      (rune >= 0x2000 && rune <= 0x200a) ||
+      rune == 0x202f ||
+      rune == 0x205f ||
+      rune == 0x3000) {
     return true;
   }
   return false;

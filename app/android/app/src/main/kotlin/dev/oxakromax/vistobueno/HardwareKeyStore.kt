@@ -20,12 +20,14 @@ import java.security.KeyPairGenerator
 import java.security.KeyStore
 import java.security.PrivateKey
 import java.security.Signature
+import java.security.UnrecoverableKeyException
 import java.security.spec.ECGenParameterSpec
 import java.util.concurrent.Executor
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
+import javax.crypto.SecretKeyFactory
 import javax.crypto.spec.GCMParameterSpec
 
 class HardwareKeyException(val code: String) : Exception(code)
@@ -44,43 +46,93 @@ class HardwareKeyStore(private val activity: FragmentActivity) {
     @Volatile
     private var activeSignature: Signature? = null
 
+    @Volatile
+    private var approvalInProgress: Boolean = false
+
     private fun keyStore(): KeyStore =
         KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
 
-    fun status(): Map<String, Any> {
-        val store = keyStore()
-        val hasKey = store.containsAlias(ALIAS)
-        var changed = false
-        if (hasKey) {
-            val key = try {
-                store.getKey(ALIAS, null) as? PrivateKey
-            } catch (_: Exception) {
-                null
-            }
-            if (key == null) {
-                changed = true
-            } else {
-                val level = try {
-                    securityLevel(key)
-                } catch (_: Exception) {
-                    KeyProperties.SECURITY_LEVEL_SOFTWARE
-                }
-                if (!isHardwareLevel(level)) {
-                    changed = true
-                } else if (isInvalidated(key)) {
-                    changed = true
-                }
-            }
-        }
-        if (changed) {
-            return mapOf("biometric" to "changed", "hasKey" to hasKey)
-        }
-        val available = BiometricManager.from(activity)
+    private fun biometricAvailable(): Boolean {
+        return BiometricManager.from(activity)
             .canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_STRONG) ==
             BiometricManager.BIOMETRIC_SUCCESS
+    }
+
+    private fun unavailableStatus(): Map<String, Any> = mapOf(
+        "biometric" to "unavailable",
+        "hasKey" to true,
+    )
+
+    private fun changedStatus(hasKey: Boolean): Map<String, Any> = mapOf(
+        "biometric" to "changed",
+        "hasKey" to hasKey,
+    )
+
+    fun status(): Map<String, Any> {
+        // Nunca se toca la llave mientras hay una aprobación en curso.
+        if (approvalInProgress || activeSignature != null) {
+            return mapOf("biometric" to "available", "hasKey" to true)
+        }
+        val store = try {
+            keyStore()
+        } catch (_: Exception) {
+            return unavailableStatus()
+        }
+        val hasKey = try {
+            store.containsAlias(ALIAS)
+        } catch (_: Exception) {
+            return unavailableStatus()
+        }
+        if (!hasKey) {
+            return mapOf(
+                "biometric" to if (biometricAvailable()) "available" else "unavailable",
+                "hasKey" to false,
+            )
+        }
+        val key = try {
+            store.getKey(ALIAS, null)
+        } catch (_: KeyPermanentlyInvalidatedException) {
+            return changedStatus(true)
+        } catch (_: UnrecoverableKeyException) {
+            return changedStatus(true)
+        } catch (_: Exception) {
+            return unavailableStatus()
+        }
+        if (key == null) {
+            // El alias desapareció después de una consulta que funcionó.
+            return changedStatus(true)
+        }
+        if (key !is PrivateKey) {
+            return unavailableStatus()
+        }
+        val level = try {
+            securityLevel(key)
+        } catch (_: KeyPermanentlyInvalidatedException) {
+            return changedStatus(true)
+        } catch (_: UnrecoverableKeyException) {
+            return changedStatus(true)
+        } catch (_: Exception) {
+            return unavailableStatus()
+        }
+        if (!isHardwareLevel(level)) {
+            return unavailableStatus()
+        }
+        val invalidated = try {
+            Signature.getInstance(SIGNATURE_ALGORITHM).initSign(key)
+            false
+        } catch (_: KeyPermanentlyInvalidatedException) {
+            true
+        } catch (_: UnrecoverableKeyException) {
+            true
+        } catch (_: Exception) {
+            return unavailableStatus()
+        }
+        if (invalidated) {
+            return changedStatus(true)
+        }
         return mapOf(
-            "biometric" to if (available) "available" else "unavailable",
-            "hasKey" to hasKey,
+            "biometric" to if (biometricAvailable()) "available" else "unavailable",
+            "hasKey" to true,
         )
     }
 
@@ -160,24 +212,61 @@ class HardwareKeyStore(private val activity: FragmentActivity) {
      */
     fun beginApproval(summary: String, result: MethodChannel.Result) {
         val once = OnceResult(result)
+        if (approvalInProgress) {
+            once.finish(failure("unavailable"))
+            return
+        }
         activeSignature = null
-        val store = keyStore()
-        val privateKey = try {
-            store.getKey(ALIAS, null) as? PrivateKey
+        val store = try {
+            keyStore()
         } catch (_: Exception) {
-            null
-        } ?: run {
+            once.finish(failure("unavailable"))
+            return
+        }
+        val hasKey = try {
+            store.containsAlias(ALIAS)
+        } catch (_: Exception) {
+            once.finish(failure("unavailable"))
+            return
+        }
+        if (!hasKey) {
             once.finish(failure("no_key"))
+            return
+        }
+        val privateKey = try {
+            store.getKey(ALIAS, null)
+        } catch (_: KeyPermanentlyInvalidatedException) {
+            once.finish(failure("changed"))
+            return
+        } catch (_: UnrecoverableKeyException) {
+            once.finish(failure("changed"))
+            return
+        } catch (_: Exception) {
+            once.finish(failure("unavailable"))
+            return
+        }
+        if (privateKey == null) {
+            once.finish(failure("no_key"))
+            return
+        }
+        if (privateKey !is PrivateKey) {
+            once.finish(failure("changed"))
             return
         }
         val level = try {
             securityLevel(privateKey)
-        } catch (_: Exception) {
+        } catch (_: KeyPermanentlyInvalidatedException) {
             once.finish(failure("changed"))
+            return
+        } catch (_: UnrecoverableKeyException) {
+            once.finish(failure("changed"))
+            return
+        } catch (_: Exception) {
+            once.finish(failure("unavailable"))
             return
         }
         if (!isHardwareLevel(level)) {
-            once.finish(failure("changed"))
+            once.finish(failure("unavailable"))
             return
         }
         val signature = try {
@@ -187,10 +276,14 @@ class HardwareKeyStore(private val activity: FragmentActivity) {
         } catch (_: KeyPermanentlyInvalidatedException) {
             once.finish(failure("changed"))
             return
+        } catch (_: UnrecoverableKeyException) {
+            once.finish(failure("changed"))
+            return
         } catch (_: Exception) {
-            once.finish(failure("error"))
+            once.finish(failure("unavailable"))
             return
         }
+        approvalInProgress = true
 
         val callback = object : BiometricPrompt.AuthenticationCallback() {
             override fun onAuthenticationSucceeded(
@@ -198,6 +291,7 @@ class HardwareKeyStore(private val activity: FragmentActivity) {
             ) {
                 val authorized = authResult.cryptoObject?.signature
                 if (authorized == null) {
+                    approvalInProgress = false
                     once.finish(failure("error"))
                     return
                 }
@@ -207,6 +301,7 @@ class HardwareKeyStore(private val activity: FragmentActivity) {
 
             override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
                 activeSignature = null
+                approvalInProgress = false
                 once.finish(failure(mapError(errorCode)))
             }
 
@@ -230,11 +325,13 @@ class HardwareKeyStore(private val activity: FragmentActivity) {
                     prompt.authenticate(info, BiometricPrompt.CryptoObject(signature))
                 } catch (_: Exception) {
                     activeSignature = null
+                    approvalInProgress = false
                     once.finish(failure("error"))
                 }
             }
         } catch (_: Exception) {
             activeSignature = null
+            approvalInProgress = false
             once.finish(failure("error"))
         }
     }
@@ -243,6 +340,7 @@ class HardwareKeyStore(private val activity: FragmentActivity) {
         val once = OnceResult(result)
         val signature = activeSignature
         activeSignature = null
+        approvalInProgress = false
         if (signature == null) {
             once.finish(failure("no_auth"))
             return
@@ -269,6 +367,7 @@ class HardwareKeyStore(private val activity: FragmentActivity) {
 
     fun cancelApproval() {
         activeSignature = null
+        approvalInProgress = false
     }
 
     fun encryptCredential(
@@ -279,7 +378,7 @@ class HardwareKeyStore(private val activity: FragmentActivity) {
     ) {
         val once = OnceResult(result)
         runWithCredentialAuth(prompt, once, {
-            encryptWithCredentialKey(value, aad)
+            encryptWithCredentialKey(value, aad, createIfMissing = true)
         }, { cipherText ->
             once.success(cipherText)
         })
@@ -310,7 +409,7 @@ class HardwareKeyStore(private val activity: FragmentActivity) {
         runWithCredentialAuth(prompt, once, {
             val clear = decryptWithCredentialKey(ciphertext, oldAad)
             try {
-                encryptWithCredentialKey(clear, newAad)
+                encryptWithCredentialKey(clear, newAad, createIfMissing = false)
             } finally {
                 clear.fill(0)
             }
@@ -330,7 +429,13 @@ class HardwareKeyStore(private val activity: FragmentActivity) {
             return
         } catch (_: UserNotAuthenticatedException) {
             // La clave de credenciales no tiene una huella reciente: segunda huella.
+        } catch (error: HardwareKeyException) {
+            once.error(error.code)
+            return
         } catch (_: KeyPermanentlyInvalidatedException) {
+            once.error("changed")
+            return
+        } catch (_: UnrecoverableKeyException) {
             once.error("changed")
             return
         } catch (_: Exception) {
@@ -340,7 +445,11 @@ class HardwareKeyStore(private val activity: FragmentActivity) {
         promptCredentialAuth(prompt, once) {
             try {
                 onSuccess(operation())
+            } catch (error: HardwareKeyException) {
+                once.error(error.code)
             } catch (_: KeyPermanentlyInvalidatedException) {
+                once.error("changed")
+            } catch (_: UnrecoverableKeyException) {
                 once.error("changed")
             } catch (_: UserNotAuthenticatedException) {
                 once.error("unavailable")
@@ -385,9 +494,13 @@ class HardwareKeyStore(private val activity: FragmentActivity) {
         }
     }
 
-    private fun encryptWithCredentialKey(value: ByteArray, aad: ByteArray): String {
+    private fun encryptWithCredentialKey(
+        value: ByteArray,
+        aad: ByteArray,
+        createIfMissing: Boolean,
+    ): String {
         val cipher = Cipher.getInstance(AES_TRANSFORMATION)
-        cipher.init(Cipher.ENCRYPT_MODE, credentialKey())
+        cipher.init(Cipher.ENCRYPT_MODE, credentialKey(createIfMissing))
         cipher.updateAAD(aad)
         val iv = cipher.iv
         val cipherText = cipher.doFinal(value)
@@ -409,18 +522,46 @@ class HardwareKeyStore(private val activity: FragmentActivity) {
         val cipher = Cipher.getInstance(AES_TRANSFORMATION)
         cipher.init(
             Cipher.DECRYPT_MODE,
-            credentialKey(),
+            credentialKey(createIfMissing = false),
             GCMParameterSpec(128, iv),
         )
         cipher.updateAAD(aad)
         return cipher.doFinal(encrypted)
     }
 
-    private fun credentialKey(): SecretKey {
-        val store = keyStore()
-        val existing = store.getKey(CREDENTIAL_ALIAS, null)
+    private fun credentialKey(createIfMissing: Boolean): SecretKey {
+        val store = try {
+            keyStore()
+        } catch (_: Exception) {
+            throw HardwareKeyException("unavailable")
+        }
+        val existing = try {
+            store.getKey(CREDENTIAL_ALIAS, null)
+        } catch (_: KeyPermanentlyInvalidatedException) {
+            throw HardwareKeyException("changed")
+        } catch (_: UnrecoverableKeyException) {
+            throw HardwareKeyException("changed")
+        } catch (_: Exception) {
+            throw HardwareKeyException("unavailable")
+        }
         if (existing is SecretKey) {
+            val level = try {
+                secretKeySecurityLevel(existing)
+            } catch (_: KeyPermanentlyInvalidatedException) {
+                throw HardwareKeyException("changed")
+            } catch (_: UnrecoverableKeyException) {
+                throw HardwareKeyException("changed")
+            } catch (_: Exception) {
+                throw HardwareKeyException("unavailable")
+            }
+            if (!isHardwareLevel(level)) {
+                deleteCredentialKey()
+                throw HardwareKeyException(if (createIfMissing) "noHardware" else "changed")
+            }
             return existing
+        }
+        if (!createIfMissing) {
+            throw HardwareKeyException("changed")
         }
         val generator = KeyGenerator.getInstance(
             KeyProperties.KEY_ALGORITHM_AES,
@@ -446,7 +587,34 @@ class HardwareKeyStore(private val activity: FragmentActivity) {
             builder.setUserAuthenticationValidityDurationSeconds(10)
         }
         generator.init(builder.build())
-        return generator.generateKey()
+        val generated = generator.generateKey()
+        val level = try {
+            secretKeySecurityLevel(generated)
+        } catch (_: Exception) {
+            KeyProperties.SECURITY_LEVEL_SOFTWARE
+        }
+        if (!isHardwareLevel(level)) {
+            deleteCredentialKey()
+            throw HardwareKeyException("noHardware")
+        }
+        return generated
+    }
+
+    private fun secretKeySecurityLevel(key: SecretKey): Int {
+        val factory = SecretKeyFactory.getInstance(
+            key.algorithm,
+            ANDROID_KEYSTORE,
+        )
+        val keyInfo = factory.getKeySpec(key, KeyInfo::class.java) as KeyInfo
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            return keyInfo.securityLevel
+        }
+        @Suppress("DEPRECATION")
+        return if (keyInfo.isInsideSecureHardware) {
+            KeyProperties.SECURITY_LEVEL_TRUSTED_ENVIRONMENT
+        } else {
+            KeyProperties.SECURITY_LEVEL_SOFTWARE
+        }
     }
 
     private fun deleteCredentialKey() {

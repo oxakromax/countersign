@@ -12,6 +12,7 @@ import 'package:vistobueno/state/stored_state.dart';
 import 'package:vistobueno/ui/pair_screen.dart';
 import 'package:vistobueno/ui/request_screen.dart';
 import 'package:vistobueno/ui/shell.dart';
+import 'package:vistobueno/ui/state_load_views.dart';
 import 'package:vistobueno/ui/theme.dart';
 
 import 'support/fakes.dart';
@@ -77,12 +78,16 @@ Future<GoldenHarness> makeHarness({
   bool preload = true,
   int nowSeconds = baseNow,
   List<RequestEnvelope>? envelopes,
+  bool failRead = false,
+  String? rawState,
 }) async {
-  final security = FakeSecurityService();
+  final security = FakeSecurityService()..failRead = failRead;
   final worker = FakeWorkerClient();
   final push = FakePushService();
   final clock = FakeClock(clockFrom(nowSeconds));
-  if (preload) {
+  if (rawState != null) {
+    security.storage['vb_state_v1'] = rawState;
+  } else if (preload) {
     security.storage['vb_state_v1'] = encodeStoredState(
       StoredState(
         pairings: pairings ?? <StoredPairing>[testStoredPairing()],
@@ -707,6 +712,56 @@ Future<AppController> pumpScenario(
         textScale: textScale,
       );
       return h.controller;
+    case 'estado_cancelada_pc':
+      final payload = await testPayload(
+        requester: 'Claude',
+        host: 'oxa-pc',
+        reason: 'Publicar la versión 1.2.0',
+        command: const ['/usr/bin/npm', 'publish'],
+        inputs: [testInput(saved: 'npm-publicar')],
+        createdAt: baseNow,
+        expiresAt: baseNow + 272,
+      );
+      final h = await makeHarness(
+        pairings: [testStoredPairing(pcName: 'oxa-pc')],
+        envelopes: [await makeEnvelope(payload: payload)],
+      );
+      useVectorSigner(h.security);
+      h.worker.uploadResult = ResponseUploadResult.cancelledByPc;
+      await pumpScreen(
+        tester,
+        RequestScreen(
+          controller: h.controller,
+          request: h.controller.pending.single,
+        ),
+        brightness: brightness,
+        textScale: textScale,
+      );
+      await tester.enterText(
+        find.byKey(const ValueKey('input-field-NPM_TOKEN')),
+        'valor-falso',
+      );
+      await unfocus(tester);
+      await scrollAndTap(tester, find.byKey(const ValueKey('approve-button')));
+      return h.controller;
+    case 'estado_error_lectura':
+      final h = await makeHarness(failRead: true);
+      await pumpScreen(
+        tester,
+        StateLoadFailedView(controller: h.controller),
+        brightness: brightness,
+        textScale: textScale,
+      );
+      return h.controller;
+    case 'estado_datos_danados':
+      final h = await makeHarness(rawState: '{roto');
+      await pumpScreen(
+        tester,
+        CorruptStateView(controller: h.controller),
+        brightness: brightness,
+        textScale: textScale,
+      );
+      return h.controller;
     case 'estado_huellas_cambiadas':
       final h = await makeHarness(
         pairings: [
@@ -757,6 +812,9 @@ void main() {
     'estado_ya_respondida',
     'estado_huella_no_disponible',
     'estado_huellas_cambiadas',
+    'estado_cancelada_pc',
+    'estado_error_lectura',
+    'estado_datos_danados',
   ];
   const variants = <({String name, Brightness brightness, double textScale})>[
     (name: 'claro', brightness: Brightness.light, textScale: 1.0),

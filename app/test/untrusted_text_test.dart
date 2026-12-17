@@ -38,6 +38,42 @@ void main() {
     expect(escapeUntrusted('ñandú 😀 normal'), 'ñandú 😀 normal');
   });
 
+  test('escapa los invisibles y espacios añadidos por rango', () {
+    final ranges = <int>[
+      0x115F,
+      0x1160,
+      0x3164,
+      0xFFA0,
+      0x2800,
+      for (var r = 0x180B; r <= 0x180F; r++) r,
+      0x17B4,
+      0x17B5,
+      for (var r = 0x1D173; r <= 0x1D17A; r++) r,
+      for (var r = 0xE0080; r <= 0xE0FFF; r += 0x100) r,
+      0xE0FFF,
+      0x00A0,
+      0x1680,
+      for (var r = 0x2000; r <= 0x200A; r++) r,
+      0x202F,
+      0x205F,
+      0x3000,
+    ];
+    for (final rune in ranges) {
+      final char = String.fromCharCode(rune);
+      final escaped = escapeUntrusted(char);
+      final expected =
+          '[U+${rune.toRadixString(16).toUpperCase().padLeft(4, '0')}]';
+      expect(
+        needsVisibleEscape(rune),
+        isTrue,
+        reason: 'U+${rune.toRadixString(16)}',
+      );
+      expect(escaped, expected);
+    }
+    expect(needsVisibleEscape(0x20), isFalse);
+    expect(escapeUntrusted('a b'), 'a b');
+  });
+
   testWidgets('UntrustedText muestra el escape en LTR', (tester) async {
     await tester.pumpWidget(
       const MaterialApp(home: Scaffold(body: UntrustedText('uno\u202Edos'))),

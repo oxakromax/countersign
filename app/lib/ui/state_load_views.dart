@@ -1,0 +1,145 @@
+import 'package:flutter/material.dart';
+
+import '../state/app_controller.dart';
+import 'theme.dart';
+
+class StateLoadFailedView extends StatelessWidget {
+  const StateLoadFailedView({super.key, required this.controller});
+
+  final AppController controller;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = VbColors.of(context);
+    return Scaffold(
+      body: SafeArea(
+        child: Center(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(VbSpace.screenPadding),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Icon(
+                  Icons.error_outline,
+                  size: VbSpace.s40,
+                  color: colors.text,
+                ),
+                const SizedBox(height: VbSpace.s16),
+                Semantics(
+                  header: true,
+                  child: Text(
+                    'No se pudieron leer los datos guardados',
+                    style: VbType.reason.copyWith(color: colors.text),
+                  ),
+                ),
+                const SizedBox(height: VbSpace.s12),
+                Text(
+                  'No se cambió nada en este teléfono. Revisa el almacén '
+                  'seguro e inténtalo de nuevo.',
+                  style: VbType.body.copyWith(color: colors.secondary),
+                ),
+                const SizedBox(height: VbSpace.s24),
+                FilledButton(
+                  key: const ValueKey('retry-load-button'),
+                  onPressed: controller.isLoading
+                      ? null
+                      : () => controller.retryLoadState(),
+                  child: const Text('Reintentar'),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class CorruptStateView extends StatelessWidget {
+  const CorruptStateView({super.key, required this.controller});
+
+  final AppController controller;
+
+  Future<void> _confirmReset(BuildContext context) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        scrollable: true,
+        title: const Text('¿Borrar todo y empezar de nuevo?'),
+        content: const Text(
+          'Se borrarán los emparejamientos, las credenciales guardadas y las '
+          'llaves de este teléfono. No se puede deshacer.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('Cancelar'),
+          ),
+          FilledButton(
+            key: const ValueKey('confirm-reset-corrupt-button'),
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: const Text('Borrar todo'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !context.mounted) {
+      return;
+    }
+    try {
+      await controller.resetCorruptState();
+    } on CredentialException {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('No se pudo borrar el estado. Inténtalo de nuevo.'),
+          ),
+        );
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = VbColors.of(context);
+    return Scaffold(
+      body: SafeArea(
+        child: Center(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(VbSpace.screenPadding),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Icon(
+                  Icons.warning_amber_rounded,
+                  size: VbSpace.s40,
+                  color: colors.text,
+                ),
+                const SizedBox(height: VbSpace.s16),
+                Semantics(
+                  header: true,
+                  child: Text(
+                    'Los datos guardados están dañados',
+                    style: VbType.reason.copyWith(color: colors.text),
+                  ),
+                ),
+                const SizedBox(height: VbSpace.s12),
+                Text(
+                  'No se pueden leer los emparejamientos ni las credenciales '
+                  'guardadas en este teléfono.',
+                  style: VbType.body.copyWith(color: colors.secondary),
+                ),
+                const SizedBox(height: VbSpace.s24),
+                FilledButton(
+                  key: const ValueKey('reset-corrupt-button'),
+                  onPressed: () => _confirmReset(context),
+                  child: const Text('Borrar y empezar de nuevo'),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}

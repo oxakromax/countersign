@@ -337,21 +337,52 @@ void main() {
       );
       expect(raw.contains('valor-falso'), isFalse);
 
-      expect(StoredState.decode(null, nowSeconds: 0).pairings, isEmpty);
-      expect(StoredState.decode('{', nowSeconds: 0).pairings, isEmpty);
       expect(
-        StoredState.decode(
-          '{"v":2,"pairings":[],"answered":{}}',
-          nowSeconds: 0,
-        ).pairings,
-        isEmpty,
+        () => StoredState.decode('', nowSeconds: 0),
+        throwsA(isA<StoredStateCorruptException>()),
       );
       expect(
-        StoredState.decode(
+        () => StoredState.decode('{', nowSeconds: 0),
+        throwsA(isA<StoredStateCorruptException>()),
+      );
+      expect(
+        () => StoredState.decode(
+          '{"v":2,"pairings":[],"answered":{}}',
+          nowSeconds: 0,
+        ),
+        throwsA(isA<StoredStateCorruptException>()),
+      );
+      expect(
+        () => StoredState.decode(
           '{"v":1,"pairings":[{"mailbox":"x"}],"answered":{}}',
           nowSeconds: 0,
-        ).pairings,
-        isEmpty,
+        ),
+        throwsA(isA<StoredStateCorruptException>()),
+      );
+      final decodedCredential = decoded.pairings.single.credentials.single;
+      expect(decodedCredential.type, inputTypeSecret);
+
+      final withType = encodeStoredState(
+        StoredState(
+          pairings: [
+            testStoredPairing(
+              credentials: [
+                StoredCredential(
+                  name: 'correo',
+                  cipher: fakeCipherFor(testMailbox, 'correo', 'visible'),
+                  savedAt: 1800000000,
+                  type: inputTypeText,
+                ),
+              ],
+            ),
+          ],
+          answered: AnsweredIds(),
+        ),
+      );
+      final textDecoded = StoredState.decode(withType, nowSeconds: 1800000000);
+      expect(
+        textDecoded.pairings.single.credentials.single.type,
+        inputTypeText,
       );
     });
   });

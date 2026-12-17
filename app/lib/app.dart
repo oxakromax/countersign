@@ -6,6 +6,7 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 import 'services/push_service.dart';
 import 'state/app_controller.dart';
 import 'ui/request_screen.dart';
+import 'ui/state_load_views.dart';
 import 'ui/shell.dart';
 import 'ui/theme.dart';
 
@@ -18,7 +19,8 @@ class VistobuenoApp extends StatefulWidget {
   State<VistobuenoApp> createState() => _VistobuenoAppState();
 }
 
-class _VistobuenoAppState extends State<VistobuenoApp> {
+class _VistobuenoAppState extends State<VistobuenoApp>
+    with WidgetsBindingObserver {
   final GlobalKey<NavigatorState> _navigatorKey = GlobalKey<NavigatorState>();
   final GlobalKey<ScaffoldMessengerState> _messengerKey =
       GlobalKey<ScaffoldMessengerState>();
@@ -29,6 +31,7 @@ class _VistobuenoAppState extends State<VistobuenoApp> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _openSubscription = controller.openTargets.listen((target) {
       unawaited(_handleOpenTarget(target));
     });
@@ -37,8 +40,18 @@ class _VistobuenoAppState extends State<VistobuenoApp> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     unawaited(_openSubscription?.cancel());
     super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed &&
+        controller.isInitialized &&
+        !controller.storageBlocked) {
+      unawaited(controller.checkSecurityStatus());
+    }
   }
 
   Future<void> _handleOpenTarget(PushTarget target) async {
@@ -88,6 +101,12 @@ class _VistobuenoAppState extends State<VistobuenoApp> {
                 ),
               ),
             );
+          }
+          if (controller.stateLoadFailed) {
+            return StateLoadFailedView(controller: controller);
+          }
+          if (controller.stateCorrupt) {
+            return CorruptStateView(controller: controller);
           }
           return MainShell(controller: controller);
         },

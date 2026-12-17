@@ -56,16 +56,26 @@ La compilación release firma con la clave de depuración **solo** si falta
 - `S`, los emparejamientos, credenciales cifradas y los `id` respondidos se guardan con una
   clave AES-GCM de Android Keystore. `allowBackup="false"` y las reglas de copia excluyen
   todo.
-- Toda la app usa `FLAG_SECURE`. Los campos `secret` están ocultos, sin autocorrección,
-  sugerencias, autocompletado ni aprendizaje del teclado, con botón de mostrar mientras se
-  mantiene pulsado; se limpian (junto con los buffers) al enviar, cancelar, vencer, rechazar
-  o pasar a segundo plano. «Guardar en este celular» empieza apagado.
+- Toda la app usa `FLAG_SECURE` y oculta superposiciones (`HIDE_OVERLAY_WINDOWS` en Android
+  12+). Los campos `secret` están ocultos, sin autocorrección, sugerencias, autocompletado ni
+  aprendizaje del teclado, con botón de mostrar mientras se mantiene pulsado. Lo escrito se
+  conserva hasta 60 s fuera de la app (perder el foco, como el diálogo de huella, no borra
+  nada); `detached`, vencer, responder o salir de la pantalla lo borran de inmediato. Los
+  buffers de una aprobación en curso los limpia solo quien la lanzó. El interruptor de
+  guardar indica el nombre («Guardar como …» o «Reemplazar … guardada») y empieza apagado.
+  Las credenciales recuerdan su tipo (`secret` o `text`); una `secret` nunca se ofrece ni se
+  acepta en un campo `text`.
 - Solo HTTPS; en builds debug también se permite `http://localhost` y `http://127.0.0.1`
   (validado en Dart y en `network_security_config`).
 - El protocolo está en `lib/protocol/` en Dart puro (`cryptography` para X25519, Ed25519,
   HKDF, AES-GCM y HMAC; `pointycastle` solo para verificar firmas P-256 DER en vectores y en
   la comprobación de respuestas). Los rechazos fallan cerrado, se validan las reglas de
-  `inputs` y los `id` respondidos se recuerdan hasta que vencen.
+  `inputs`, se rechaza U+0000 en valores y los `id` respondidos se recuerdan hasta que vencen.
+- Si falla la red al responder, se conserva y reenvía la misma respuesta firmada con espera
+  creciente hasta que venza; un 204 o 409 del reenvío cuenta como enviada. Un 404 o una
+  solicitud que desaparece de un refresh correcto se muestra como «El PC canceló la
+  solicitud». Un fallo al leer el estado guardado bloquea escrituras y emparejamiento hasta
+  reintentar; un estado dañado se puede borrar con confirmación.
 - Todo texto ajeno se escapa con `escapeUntrusted`: controles y bidireccionales se ven como
   `[U+XXXX]`, y los caracteres invisibles del comando se señalan indicando el argumento.
 

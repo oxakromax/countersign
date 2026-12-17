@@ -74,8 +74,14 @@ enum SubmitOutcome {
   requiresRepair,
   invalidInput,
   offline,
+  uncertain,
+  cancelledByPc,
   failed,
 }
+
+enum RequestFinalState { approved, rejected, expired, cancelledByPc }
+
+enum StateLoadProblem { none, failed, corrupt }
 
 class SubmitResult {
   const SubmitResult(this.outcome, [this.message]);
@@ -118,6 +124,35 @@ class _PendingCredentialSave {
   final String cipher;
 }
 
+class _OwnedChoice {
+  const _OwnedChoice({
+    required this.credentialName,
+    required this.typed,
+    required this.save,
+  });
+
+  final String? credentialName;
+  final Uint8List? typed;
+  final bool save;
+}
+
+class _PendingUpload {
+  _PendingUpload({
+    required this.request,
+    required this.wire,
+    required this.applyOnSent,
+    required this.finalOnSent,
+  });
+
+  final PendingRequest request;
+  final WireResponse wire;
+  final void Function()? applyOnSent;
+  final RequestFinalState finalOnSent;
+  int attempt = 0;
+  bool sending = false;
+  Timer? timer;
+}
+
 class AppController extends ChangeNotifier {
   AppController({
     required this.security,
@@ -126,6 +161,8 @@ class AppController extends ChangeNotifier {
     DateTime Function()? clock,
     this.pollInterval = const Duration(seconds: 4),
     bool? allowLocalHttp,
+    this.retryBaseDelay = const Duration(seconds: 2),
+    this.retryMaxDelay = const Duration(seconds: 30),
   }) : _clock = clock ?? DateTime.now,
        _allowLocalHttp = allowLocalHttp ?? kDebugMode;
 
@@ -137,6 +174,8 @@ class AppController extends ChangeNotifier {
   final DateTime Function() _clock;
   final Duration pollInterval;
   final bool _allowLocalHttp;
+  final Duration retryBaseDelay;
+  final Duration retryMaxDelay;
 
   final StreamController<PushTarget> _openTargetController =
       StreamController<PushTarget>.broadcast();
@@ -157,6 +196,15 @@ class AppController extends ChangeNotifier {
   SecurityStatus? _securityStatus;
   Future<void>? _initializeFuture;
   int? _lastConnectedAt;
+  StateLoadProblem _stateLoadProblem = StateLoadProblem.none;
+  bool _approvalInProgress = false;
+  bool _pushSetupDone = false;
+  final Map<String, _PendingUpload> _pendingUploads =
+      <String, _PendingUpload>{};
+  final Map<String, RequestFinalState> _requestFinals =
+      <String, RequestFinalState>{};
+  final Map<String, int> _requestFinalExpiry = <String, int>{};
+  final Set<String> _inFlightKeys = <String>{};
 
   bool get isInitialized => _initialized;
   bool get isLoading => _loading;
@@ -174,6 +222,15 @@ class AppController extends ChangeNotifier {
 
   bool get biometricUnavailable =>
       _securityStatus?.biometric == BiometricAvailability.unavailable;
+  bool get stateLoadFailed => _stateLoadProblem == StateLoadProblem.failed;
+  bool get stateCorrupt => _stateLoadProblem == StateLoadProblem.corrupt;
+  bool get storageBlocked => _stateLoadProblem != StateLoadProblem.none;
+
+  bool isRetrying(String mailbox, String id) =>
+      _pendingUploads.containsKey('$mailbox/$id');
+
+  RequestFinalState? finalStateFor(String mailbox, String id) =>
+      _requestFinals['$mailbox/$id'];
 
   int nowSeconds() => _clock().millisecondsSinceEpoch ~/ 1000;
 
@@ -194,9 +251,12 @@ class AppController extends ChangeNotifier {
     _loading = true;
     _notify();
     try {
-      await _loadState();
+      final loaded = await _loadState();
+      if (!loaded) {
+        return;
+      }
       await _refreshSecurity();
-      await _setupPush();
+      await _setupPushOnce();
       if (_pairings.isNotEmpty && !_requiresRepair) {
         await refresh();
       } else {
@@ -209,24 +269,95 @@ class AppController extends ChangeNotifier {
     }
   }
 
-  Future<void> _loadState() async {
+  Future<void> retryLoadState() async {
+    if (!stateLoadFailed) {
+      return;
+    }
+    _loading = true;
+    _notify();
+    try {
+      final loaded = await _loadState();
+      if (loaded) {
+        await _refreshSecurity();
+        await _setupPushOnce();
+        if (_pairings.isNotEmpty && !_requiresRepair) {
+          await refresh();
+        } else {
+          _pruneExpiredLocal();
+        }
+      }
+    } finally {
+      _loading = false;
+      _notify();
+    }
+  }
+
+  Future<void> resetCorruptState() async {
+    if (!stateCorrupt) {
+      return;
+    }
+    try {
+      await security.deleteSecure(_stateKey);
+    } catch (_) {
+      throw const CredentialException('secureStore');
+    }
+    try {
+      await security.deletePhoneKey();
+    } catch (_) {
+      // Se regenerarán al emparejar de nuevo.
+    }
+    _pairings = <StoredPairing>[];
+    _pending = <PendingRequest>[];
+    _answered = AnsweredIds();
+    _requiresRepair = false;
+    _stateLoadProblem = StateLoadProblem.none;
+    _notify();
+  }
+
+  Future<bool> _loadState() async {
     String? raw;
     try {
       raw = await security.readSecure(_stateKey);
+    } on SecurityException {
+      _stateLoadProblem = StateLoadProblem.failed;
+      return false;
     } catch (_) {
-      raw = null;
+      _stateLoadProblem = StateLoadProblem.failed;
+      return false;
     }
-    final state = StoredState.decode(raw, nowSeconds: nowSeconds());
-    _pairings = List<StoredPairing>.of(state.pairings);
-    _answered = state.answered;
+    if (raw == null) {
+      _pairings = <StoredPairing>[];
+      _answered = AnsweredIds();
+      _stateLoadProblem = StateLoadProblem.none;
+      return true;
+    }
+    try {
+      final state = StoredState.decode(raw, nowSeconds: nowSeconds());
+      _pairings = List<StoredPairing>.of(state.pairings);
+      _answered = state.answered;
+      _stateLoadProblem = StateLoadProblem.none;
+      return true;
+    } on StoredStateCorruptException {
+      _stateLoadProblem = StateLoadProblem.corrupt;
+      return false;
+    } catch (_) {
+      _stateLoadProblem = StateLoadProblem.corrupt;
+      return false;
+    }
   }
 
   Future<void> _persist() async {
+    if (storageBlocked) {
+      throw const SecurityException('stateUnavailable');
+    }
     final state = StoredState(pairings: _pairings, answered: _answered);
     await security.writeSecure(_stateKey, encodeStoredState(state));
   }
 
   Future<void> _persistSafe() async {
+    if (storageBlocked) {
+      return;
+    }
     try {
       await _persist();
     } catch (_) {
@@ -234,7 +365,11 @@ class AppController extends ChangeNotifier {
     }
   }
 
-  Future<void> _setupPush() async {
+  Future<void> _setupPushOnce() async {
+    if (_pushSetupDone) {
+      return;
+    }
+    _pushSetupDone = true;
     _subscriptions.add(
       push.onMessage.listen((_) {
         unawaited(refresh());
@@ -270,6 +405,13 @@ class AppController extends ChangeNotifier {
   }
 
   Future<SecurityStatus> checkSecurityStatus() async {
+    if (_approvalInProgress) {
+      return _securityStatus ??
+          const SecurityStatus(
+            biometric: BiometricAvailability.available,
+            hasKey: true,
+          );
+    }
     SecurityStatus status;
     try {
       status = await security.status();
@@ -322,6 +464,13 @@ class AppController extends ChangeNotifier {
     final before = _pending.length;
     final now = nowSeconds();
     _answered.prune(now);
+    _pruneSignals(now);
+    for (final key in List<String>.of(_pendingUploads.keys)) {
+      final pending = _pendingUploads[key];
+      if (pending != null && now >= pending.request.expiresAt) {
+        _finishPendingUpload(key, RequestFinalState.expired);
+      }
+    }
     _pending = _pending
         .where((pending) => now < pending.expiresAt)
         .toList(growable: false);
@@ -331,12 +480,11 @@ class AppController extends ChangeNotifier {
   }
 
   Future<void> refresh() async {
-    if (_refreshing) {
+    if (_refreshing || storageBlocked) {
       return;
     }
     _refreshing = true;
     try {
-      await _refreshSecurity();
       if (_pairings.isEmpty) {
         _pending = <PendingRequest>[];
         _offline = false;
@@ -346,7 +494,9 @@ class AppController extends ChangeNotifier {
       }
       final now = nowSeconds();
       _answered.prune(now);
+      _pruneSignals(now);
       final found = <String, PendingRequest>{};
+      final fetchedMailboxes = <String>{};
       var hadOffline = false;
       var hadError = false;
       for (final pairing in List<StoredPairing>.of(_pairings)) {
@@ -357,6 +507,7 @@ class AppController extends ChangeNotifier {
             mailbox: pairing.mailbox,
             phoneToken: keys.phoneToken,
           );
+          fetchedMailboxes.add(pairing.mailbox);
           for (final envelope in envelopes) {
             try {
               final request = await openRequest(
@@ -390,6 +541,27 @@ class AppController extends ChangeNotifier {
           hadError = true;
         }
       }
+      for (final old in List<PendingRequest>.of(_pending)) {
+        if (now >= old.expiresAt) {
+          continue;
+        }
+        if (!fetchedMailboxes.contains(old.mailbox)) {
+          continue;
+        }
+        if (found.containsKey(old.key)) {
+          continue;
+        }
+        if (_answered.isAnswered(old.mailbox, old.id, now)) {
+          continue;
+        }
+        if (_pendingUploads.containsKey(old.key) ||
+            _inFlightKeys.contains(old.key) ||
+            _requestFinals.containsKey(old.key)) {
+          continue;
+        }
+        _requestFinals[old.key] = RequestFinalState.cancelledByPc;
+        _requestFinalExpiry[old.key] = old.expiresAt;
+      }
       final list = found.values.toList()
         ..sort((a, b) {
           final byExpiry = a.expiresAt.compareTo(b.expiresAt);
@@ -411,6 +583,9 @@ class AppController extends ChangeNotifier {
   }
 
   Future<PairingResult> pairWithInvite(PairingInvite invite) async {
+    if (storageBlocked) {
+      throw const PairingException('stateUnavailable');
+    }
     try {
       validateWorkerUrl(
         invite.workerUrl.toString(),
@@ -465,6 +640,7 @@ class AppController extends ChangeNotifier {
         WorkerErrorKind.conflict => 'alreadyPaired',
         WorkerErrorKind.gone => 'expired',
         WorkerErrorKind.unauthorized => 'unauthorized',
+        WorkerErrorKind.notFound => 'unknown',
         WorkerErrorKind.badResponse => 'unknown',
         WorkerErrorKind.server => 'unknown',
       });
@@ -499,7 +675,7 @@ class AppController extends ChangeNotifier {
   }
 
   Future<void> updatePushTokens(String token) async {
-    if (token.isEmpty) {
+    if (token.isEmpty || storageBlocked) {
       return;
     }
     for (final pairing in List<StoredPairing>.of(_pairings)) {
@@ -518,6 +694,9 @@ class AppController extends ChangeNotifier {
   }
 
   Future<bool> unpair(StoredPairing pairing) async {
+    if (storageBlocked) {
+      return false;
+    }
     _pairings = _pairings
         .where((item) => item.mailbox != pairing.mailbox)
         .toList();
@@ -560,6 +739,9 @@ class AppController extends ChangeNotifier {
     if (_answered.isAnswered(mailbox, id, now)) {
       return null;
     }
+    if (_requestFinals.containsKey('$mailbox/$id')) {
+      return null;
+    }
     for (final pending in _pending) {
       if (pending.mailbox == mailbox &&
           pending.id == id &&
@@ -581,6 +763,176 @@ class AppController extends ChangeNotifier {
     return found;
   }
 
+  void _pruneSignals(int now) {
+    _requestFinalExpiry.removeWhere((key, expiry) {
+      if (now >= expiry) {
+        _requestFinals.remove(key);
+        return true;
+      }
+      return false;
+    });
+  }
+
+  void _setFinal(String key, RequestFinalState state, int expiresAt) {
+    _requestFinals[key] = state;
+    _requestFinalExpiry[key] = expiresAt;
+  }
+
+  void _removePendingUpload(String key) {
+    final pending = _pendingUploads.remove(key);
+    pending?.timer?.cancel();
+  }
+
+  void _finishPendingUpload(String key, RequestFinalState state) {
+    final pending = _pendingUploads.remove(key);
+    pending?.timer?.cancel();
+    if (pending == null) {
+      return;
+    }
+    if (state == RequestFinalState.expired ||
+        state == RequestFinalState.cancelledByPc) {
+      _removePending(pending.request);
+    }
+    _setFinal(key, state, pending.request.expiresAt);
+    _notify();
+  }
+
+  Duration _retryDelayFor(int attempt) {
+    var delay = retryBaseDelay;
+    for (var i = 1; i < attempt; i++) {
+      if (delay >= retryMaxDelay) {
+        return retryMaxDelay;
+      }
+      delay = delay * 2;
+    }
+    return delay > retryMaxDelay ? retryMaxDelay : delay;
+  }
+
+  void _queuePendingUpload(
+    PendingRequest request,
+    WireResponse wire, {
+    void Function()? applyOnSent,
+    required RequestFinalState finalOnSent,
+  }) {
+    final key = request.key;
+    _requestFinals.remove(key);
+    _requestFinalExpiry.remove(key);
+    final pending = _PendingUpload(
+      request: request,
+      wire: wire,
+      applyOnSent: applyOnSent,
+      finalOnSent: finalOnSent,
+    );
+    _pendingUploads[key] = pending;
+    _scheduleRetry(pending);
+    _notify();
+  }
+
+  void _scheduleRetry(_PendingUpload pending) {
+    if (_disposed) {
+      return;
+    }
+    final key = pending.request.key;
+    if (_pendingUploads[key] != pending) {
+      return;
+    }
+    final remaining = pending.request.expiresAt - nowSeconds();
+    if (remaining <= 0) {
+      _finishPendingUpload(key, RequestFinalState.expired);
+      return;
+    }
+    pending.attempt++;
+    var delay = _retryDelayFor(pending.attempt);
+    final remainingDuration = Duration(seconds: remaining);
+    if (delay > remainingDuration) {
+      delay = remainingDuration;
+    }
+    pending.timer?.cancel();
+    pending.timer = Timer(delay, () {
+      pending.timer = null;
+      if (!_disposed) {
+        unawaited(_attemptPendingUpload(key));
+      }
+    });
+  }
+
+  Future<void> _attemptPendingUpload(String key) async {
+    final pending = _pendingUploads[key];
+    if (pending == null || pending.sending || _disposed) {
+      return;
+    }
+    if (nowSeconds() >= pending.request.expiresAt) {
+      _finishPendingUpload(key, RequestFinalState.expired);
+      return;
+    }
+    pending.sending = true;
+    _inFlightKeys.add(key);
+    Keys keys;
+    try {
+      keys = await pending.request.pairing.deriveKeys();
+    } on ProtocolException {
+      _inFlightKeys.remove(key);
+      pending.sending = false;
+      _finishPendingUpload(key, RequestFinalState.expired);
+      return;
+    }
+    try {
+      final result = await worker.putResponse(
+        baseUrl: pending.request.pairing.baseUrl,
+        mailbox: pending.request.mailbox,
+        phoneToken: keys.phoneToken,
+        requestId: pending.request.id,
+        response: pending.wire,
+      );
+      _inFlightKeys.remove(key);
+      pending.sending = false;
+      if (_pendingUploads[key] != pending) {
+        return;
+      }
+      switch (result) {
+        case ResponseUploadResult.sent:
+        case ResponseUploadResult.alreadyAnswered:
+          _markAnswered(pending.request);
+          pending.applyOnSent?.call();
+          await _persistSafe();
+          _removePendingUpload(key);
+          _setFinal(key, pending.finalOnSent, pending.request.expiresAt);
+          _notify();
+        case ResponseUploadResult.expired:
+          _finishPendingUpload(key, RequestFinalState.expired);
+        case ResponseUploadResult.cancelledByPc:
+          _finishPendingUpload(key, RequestFinalState.cancelledByPc);
+      }
+    } on WorkerException catch (error) {
+      _inFlightKeys.remove(key);
+      pending.sending = false;
+      if (_pendingUploads[key] != pending) {
+        return;
+      }
+      switch (error.kind) {
+        case WorkerErrorKind.conflict:
+          _markAnswered(pending.request);
+          pending.applyOnSent?.call();
+          await _persistSafe();
+          _removePendingUpload(key);
+          _setFinal(key, pending.finalOnSent, pending.request.expiresAt);
+          _notify();
+        case WorkerErrorKind.gone:
+          _finishPendingUpload(key, RequestFinalState.expired);
+        case WorkerErrorKind.notFound:
+          _finishPendingUpload(key, RequestFinalState.cancelledByPc);
+        default:
+          _scheduleRetry(pending);
+      }
+    } catch (_) {
+      _inFlightKeys.remove(key);
+      pending.sending = false;
+      if (_pendingUploads[key] == pending) {
+        _scheduleRetry(pending);
+      }
+    }
+  }
+
   void _markAnswered(PendingRequest pending) {
     _answered.remember(pending.mailbox, pending.id, pending.expiresAt);
     _pending = _pending
@@ -598,6 +950,7 @@ class AppController extends ChangeNotifier {
     PendingRequest request,
     WireResponse wire, {
     void Function()? applyOnSent,
+    required RequestFinalState finalOnSent,
   }) async {
     Keys keys;
     try {
@@ -605,6 +958,8 @@ class AppController extends ChangeNotifier {
     } on ProtocolException {
       return const SubmitResult(SubmitOutcome.failed);
     }
+    final key = request.key;
+    _inFlightKeys.add(key);
     try {
       final result = await worker.putResponse(
         baseUrl: request.pairing.baseUrl,
@@ -617,6 +972,7 @@ class AppController extends ChangeNotifier {
         case ResponseUploadResult.sent:
           _markAnswered(request);
           applyOnSent?.call();
+          _setFinal(key, finalOnSent, request.expiresAt);
           await _persistSafe();
           _notify();
           return const SubmitResult(SubmitOutcome.sent);
@@ -627,13 +983,25 @@ class AppController extends ChangeNotifier {
           return const SubmitResult(SubmitOutcome.alreadyAnswered);
         case ResponseUploadResult.expired:
           _removePending(request);
+          _setFinal(key, RequestFinalState.expired, request.expiresAt);
           _notify();
           return const SubmitResult(SubmitOutcome.expired);
+        case ResponseUploadResult.cancelledByPc:
+          _removePending(request);
+          _setFinal(key, RequestFinalState.cancelledByPc, request.expiresAt);
+          _notify();
+          return const SubmitResult(SubmitOutcome.cancelledByPc);
       }
     } on WorkerException catch (error) {
       switch (error.kind) {
         case WorkerErrorKind.offline:
-          return const SubmitResult(SubmitOutcome.offline);
+          _queuePendingUpload(
+            request,
+            wire,
+            applyOnSent: applyOnSent,
+            finalOnSent: finalOnSent,
+          );
+          return const SubmitResult(SubmitOutcome.uncertain);
         case WorkerErrorKind.conflict:
           _markAnswered(request);
           await _persistSafe();
@@ -641,11 +1009,19 @@ class AppController extends ChangeNotifier {
           return const SubmitResult(SubmitOutcome.alreadyAnswered);
         case WorkerErrorKind.gone:
           _removePending(request);
+          _setFinal(key, RequestFinalState.expired, request.expiresAt);
           _notify();
           return const SubmitResult(SubmitOutcome.expired);
+        case WorkerErrorKind.notFound:
+          _removePending(request);
+          _setFinal(key, RequestFinalState.cancelledByPc, request.expiresAt);
+          _notify();
+          return const SubmitResult(SubmitOutcome.cancelledByPc);
         default:
           return const SubmitResult(SubmitOutcome.failed);
       }
+    } finally {
+      _inFlightKeys.remove(key);
     }
   }
 
@@ -705,6 +1081,7 @@ class AppController extends ChangeNotifier {
       'unavailable' || 'no_key' => 'unavailable',
       'changed' => 'changed',
       'locked' => 'locked',
+      'noHardware' => 'noHardware',
       _ => 'error',
     };
   }
@@ -734,7 +1111,14 @@ class AppController extends ChangeNotifier {
     required String mailbox,
     required String name,
     required String value,
+    String type = inputTypeSecret,
   }) async {
+    if (storageBlocked) {
+      throw const CredentialException('stateUnavailable');
+    }
+    if (type != inputTypeSecret && type != inputTypeText) {
+      throw const CredentialException('invalidType');
+    }
     if (!isValidCredentialName(name)) {
       throw const CredentialException('invalidName');
     }
@@ -752,6 +1136,7 @@ class AppController extends ChangeNotifier {
         name: name,
         cipher: cipher,
         savedAt: nowSeconds(),
+        type: type,
       );
       await _storeCredentialUpdate(
         mailbox,
@@ -777,6 +1162,9 @@ class AppController extends ChangeNotifier {
     required String name,
     required String value,
   }) async {
+    if (storageBlocked) {
+      throw const CredentialException('stateUnavailable');
+    }
     if (!isValidCredentialName(name)) {
       throw const CredentialException('invalidName');
     }
@@ -825,6 +1213,9 @@ class AppController extends ChangeNotifier {
     required String oldName,
     required String newName,
   }) async {
+    if (storageBlocked) {
+      throw const CredentialException('stateUnavailable');
+    }
     if (!isValidCredentialName(newName)) {
       throw const CredentialException('invalidName');
     }
@@ -871,6 +1262,9 @@ class AppController extends ChangeNotifier {
     required String mailbox,
     required String name,
   }) async {
+    if (storageBlocked) {
+      throw const CredentialException('stateUnavailable');
+    }
     if (!hasCredential(mailbox, name)) {
       return;
     }
@@ -919,7 +1313,7 @@ class AppController extends ChangeNotifier {
   void _applyCredentialUsage({
     required String mailbox,
     required RequestPayload payload,
-    required List<ApprovalInputChoice> choices,
+    required List<_OwnedChoice> choices,
     required List<_PendingCredentialSave> pendingSaves,
     required int decidedAt,
   }) {
@@ -965,6 +1359,7 @@ class AppController extends ChangeNotifier {
           name: name,
           cipher: cipher,
           savedAt: decidedAt,
+          type: input.type,
           lastUsedAt: decidedAt,
           lastUsedProgram: program,
           pairs: List<CredentialPair>.unmodifiable([
@@ -995,13 +1390,39 @@ class AppController extends ChangeNotifier {
     var authorized = false;
     var finished = false;
     final decrypted = <Uint8List>[];
+    final ownedCopies = <Uint8List>[];
     final inputs = request.payload.inputs;
+    List<_OwnedChoice>? ownedChoices;
+    if (choices != null) {
+      ownedChoices = <_OwnedChoice>[];
+      for (final choice in choices) {
+        Uint8List? copy;
+        if (choice.typedValue != null) {
+          copy = Uint8List.fromList(choice.typedValue!);
+          ownedCopies.add(copy);
+        }
+        ownedChoices.add(
+          _OwnedChoice(
+            credentialName: choice.credentialName,
+            typed: copy,
+            save: choice.save,
+          ),
+        );
+      }
+    }
     try {
+      if (storageBlocked) {
+        return const SubmitResult(
+          SubmitOutcome.failed,
+          'No se pudieron leer los datos guardados.',
+        );
+      }
       final now = nowSeconds();
       if (now >= request.expiresAt) {
         return const SubmitResult(SubmitOutcome.expired);
       }
-      if (_answered.isAnswered(request.mailbox, request.id, now)) {
+      if (_answered.isAnswered(request.mailbox, request.id, now) ||
+          _pendingUploads.containsKey(request.key)) {
         return const SubmitResult(SubmitOutcome.alreadyAnswered);
       }
       if (_requiresRepair ||
@@ -1016,22 +1437,23 @@ class AppController extends ChangeNotifier {
         return const SubmitResult(SubmitOutcome.biometricUnavailable);
       }
       if (inputs.isEmpty) {
-        if (choices != null && choices.isNotEmpty) {
+        if (ownedChoices != null && ownedChoices.isNotEmpty) {
           return const SubmitResult(SubmitOutcome.invalidInput);
         }
       } else {
-        if (choices == null || choices.length != inputs.length) {
+        if (ownedChoices == null || ownedChoices.length != inputs.length) {
           return const SubmitResult(
             SubmitOutcome.invalidInput,
             'Completa todos los campos.',
           );
         }
         for (var i = 0; i < inputs.length; i++) {
-          final choice = choices[i];
+          final input = inputs[i];
+          final choice = ownedChoices[i];
           final hasSaved =
               choice.credentialName != null &&
               choice.credentialName!.isNotEmpty;
-          final hasTyped = choice.typedValue != null;
+          final hasTyped = choice.typed != null;
           if (hasSaved == hasTyped) {
             return const SubmitResult(
               SubmitOutcome.invalidInput,
@@ -1040,24 +1462,38 @@ class AppController extends ChangeNotifier {
           }
           if (hasSaved) {
             final pairingForCheck = pairingForMailbox(request.mailbox);
-            if (pairingForCheck == null ||
-                pairingForCheck.credentialByName(choice.credentialName!) ==
-                    null) {
+            final credential = pairingForCheck?.credentialByName(
+              choice.credentialName!,
+            );
+            if (credential == null) {
               return const SubmitResult(
                 SubmitOutcome.invalidInput,
                 'La credencial ya no está guardada.',
               );
             }
+            if (input.type == inputTypeText &&
+                credential.type != inputTypeText) {
+              return const SubmitResult(
+                SubmitOutcome.invalidInput,
+                'Esa credencial es secreta y no se puede usar en un campo visible.',
+              );
+            }
           }
           if (hasTyped) {
-            if (choice.typedValue!.isEmpty) {
+            if (choice.typed!.isEmpty) {
               return const SubmitResult(
                 SubmitOutcome.invalidInput,
                 'Completa todos los campos.',
               );
             }
+            if (choice.typed!.contains(0)) {
+              return const SubmitResult(
+                SubmitOutcome.invalidInput,
+                'El valor contiene un carácter no permitido (U+0000).',
+              );
+            }
             if (choice.save) {
-              final saveName = inputs[i].saved;
+              final saveName = input.saved;
               if (!isValidCredentialName(saveName)) {
                 return const SubmitResult(
                   SubmitOutcome.invalidInput,
@@ -1069,6 +1505,7 @@ class AppController extends ChangeNotifier {
         }
       }
 
+      _approvalInProgress = true;
       final auth = await security.authorizeApproval(
         summary: buildApprovalSummary(request),
       );
@@ -1098,7 +1535,7 @@ class AppController extends ChangeNotifier {
       final values = <String>[];
       final pendingSaves = <_PendingCredentialSave>[];
       if (inputs.isNotEmpty) {
-        final list = choices!;
+        final list = ownedChoices!;
         for (var i = 0; i < inputs.length; i++) {
           final input = inputs[i];
           final choice = list[i];
@@ -1110,6 +1547,13 @@ class AppController extends ChangeNotifier {
                 'La credencial ya no está guardada.',
               );
             }
+            if (input.type == inputTypeText &&
+                credential.type != inputTypeText) {
+              return const SubmitResult(
+                SubmitOutcome.invalidInput,
+                'Esa credencial es secreta y no se puede usar en un campo visible.',
+              );
+            }
             try {
               final plain = await security.decryptCredential(
                 ciphertext: credential.cipher,
@@ -1117,6 +1561,12 @@ class AppController extends ChangeNotifier {
                 prompt: 'Usar ${credential.name}',
               );
               decrypted.add(plain);
+              if (plain.contains(0)) {
+                return const SubmitResult(
+                  SubmitOutcome.invalidInput,
+                  'El valor contiene un carácter no permitido (U+0000).',
+                );
+              }
               final value = _decodeUtf8(plain);
               if (value == null || value.isEmpty) {
                 return const SubmitResult(SubmitOutcome.failed);
@@ -1126,7 +1576,13 @@ class AppController extends ChangeNotifier {
               return await _handleCredentialSecurityFailure(error);
             }
           } else {
-            final bytes = choice.typedValue!;
+            final bytes = choice.typed!;
+            if (bytes.contains(0)) {
+              return const SubmitResult(
+                SubmitOutcome.invalidInput,
+                'El valor contiene un carácter no permitido (U+0000).',
+              );
+            }
             final value = _decodeUtf8(bytes);
             if (value == null || value.isEmpty) {
               return const SubmitResult(SubmitOutcome.failed);
@@ -1187,13 +1643,15 @@ class AppController extends ChangeNotifier {
         }
         finished = true;
         final wire = completeApproval(prepared, signOutcome.signature!);
+        final usageChoices = ownedChoices ?? const <_OwnedChoice>[];
         return await _upload(
           request,
           wire,
+          finalOnSent: RequestFinalState.approved,
           applyOnSent: () => _applyCredentialUsage(
             mailbox: request.mailbox,
             payload: request.payload,
-            choices: choices ?? const <ApprovalInputChoice>[],
+            choices: usageChoices,
             pendingSaves: pendingSaves,
             decidedAt: decidedAt,
           ),
@@ -1205,13 +1663,8 @@ class AppController extends ChangeNotifier {
       for (final bytes in decrypted) {
         bytes.fillRange(0, bytes.length, 0);
       }
-      if (choices != null) {
-        for (final choice in choices) {
-          final bytes = choice.typedValue;
-          if (bytes != null) {
-            bytes.fillRange(0, bytes.length, 0);
-          }
-        }
+      for (final bytes in ownedCopies) {
+        bytes.fillRange(0, bytes.length, 0);
       }
       if (authorized && !finished) {
         try {
@@ -1220,6 +1673,7 @@ class AppController extends ChangeNotifier {
           // No hay firma pendiente.
         }
       }
+      _approvalInProgress = false;
     }
   }
 
@@ -1232,11 +1686,18 @@ class AppController extends ChangeNotifier {
   }
 
   Future<SubmitResult> deny({required PendingRequest request}) async {
+    if (storageBlocked) {
+      return const SubmitResult(
+        SubmitOutcome.failed,
+        'No se pudieron leer los datos guardados.',
+      );
+    }
     final now = nowSeconds();
     if (now >= request.expiresAt) {
       return const SubmitResult(SubmitOutcome.expired);
     }
-    if (_answered.isAnswered(request.mailbox, request.id, now)) {
+    if (_answered.isAnswered(request.mailbox, request.id, now) ||
+        _pendingUploads.containsKey(request.key)) {
       return const SubmitResult(SubmitOutcome.alreadyAnswered);
     }
     if (_requiresRepair ||
@@ -1260,12 +1721,16 @@ class AppController extends ChangeNotifier {
     } on ProtocolException {
       return const SubmitResult(SubmitOutcome.failed);
     }
-    return _upload(request, wire);
+    return _upload(request, wire, finalOnSent: RequestFinalState.rejected);
   }
 
   @override
   void dispose() {
     _disposed = true;
+    for (final pending in _pendingUploads.values) {
+      pending.timer?.cancel();
+    }
+    _pendingUploads.clear();
     for (final subscription in _subscriptions) {
       unawaited(subscription.cancel());
     }

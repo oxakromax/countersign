@@ -33,6 +33,7 @@ class _PairScreenState extends State<PairScreen> {
   bool _busy = false;
   String? _errorMessage;
   String? _infoMessage;
+  bool _infoWarning = false;
   PairingResult? _result;
   bool _scanning = true;
 
@@ -89,7 +90,7 @@ class _PairScreenState extends State<PairScreen> {
   String _messageForCode(String code) {
     return switch (code) {
       'expired' => 'El código QR venció. Genera uno nuevo en el PC.',
-      'alreadyPaired' => 'Este PC ya está emparejado con este teléfono.',
+      'alreadyPaired' => 'Este código QR ya se usó. Si no fuiste tú, cancela en el PC y genera otro.',
       'hardware' =>
         'No se pudo crear una clave protegida por hardware en este teléfono. '
             'Por seguridad no se emparejó.',
@@ -105,6 +106,7 @@ class _PairScreenState extends State<PairScreen> {
     setState(() {
       _errorMessage = null;
       _infoMessage = null;
+      _infoWarning = false;
       _scanning = true;
       _busy = false;
     });
@@ -118,7 +120,7 @@ class _PairScreenState extends State<PairScreen> {
     setState(() {
       _busy = true;
     });
-    await controller.unpair(result.pairing);
+    final remoteOk = await controller.unpair(result.pairing);
     if (!mounted) {
       return;
     }
@@ -127,11 +129,12 @@ class _PairScreenState extends State<PairScreen> {
       _result = null;
       _scanning = true;
       _errorMessage = null;
-      _infoMessage = 'Se borró el emparejamiento de este teléfono.';
+      _infoWarning = !remoteOk;
+      _infoMessage = remoteOk
+          ? 'Se borró el emparejamiento de este teléfono.'
+          : 'Se borraron los datos en este teléfono, pero no se pudo avisar '
+                'al servidor. Cancela también el emparejamiento en el PC.';
     });
-    if (Navigator.of(context).canPop()) {
-      Navigator.of(context).maybePop();
-    }
   }
 
   void _confirmed() {
@@ -182,12 +185,21 @@ class _PairScreenState extends State<PairScreen> {
                     const SizedBox(height: VbSpace.s12),
                   ],
                   if (_infoMessage != null) ...[
-                    VbCard(
-                      child: Text(
-                        _infoMessage!,
-                        style: VbType.body.copyWith(color: colors.text),
+                    if (_infoWarning)
+                      WarningNotice(
+                        key: const ValueKey('pair-no-match-warning'),
+                        icon: Icons.warning_amber_rounded,
+                        title: 'No se pudo avisar al PC',
+                        message: _infoMessage!,
+                        liveRegion: true,
+                      )
+                    else
+                      VbCard(
+                        child: Text(
+                          _infoMessage!,
+                          style: VbType.body.copyWith(color: colors.text),
+                        ),
                       ),
-                    ),
                     const SizedBox(height: VbSpace.s12),
                   ],
                   if (_errorMessage != null) ...[

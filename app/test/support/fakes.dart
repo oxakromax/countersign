@@ -171,6 +171,9 @@ class FakeSecurityService implements SecurityService {
   bool hasKey = true;
   bool hardwareSupported = true;
   bool throwStatusError = false;
+  bool failRead = false;
+  bool failWrite = false;
+  int writeCalls = 0;
   String securityLevel = 'strongbox';
   Uint8List spki = b64Decode(testPhSpki);
   String deviceNameValue = 'POCO de prueba ñ';
@@ -322,10 +325,19 @@ class FakeSecurityService implements SecurityService {
   Future<String> deviceName() async => deviceNameValue;
 
   @override
-  Future<String?> readSecure(String key) async => storage[key];
+  Future<String?> readSecure(String key) async {
+    if (failRead) {
+      throw const SecurityException('secureStore');
+    }
+    return storage[key];
+  }
 
   @override
   Future<void> writeSecure(String key, String value) async {
+    writeCalls++;
+    if (failWrite) {
+      throw const SecurityException('secureStore');
+    }
     storage[key] = value;
   }
 
