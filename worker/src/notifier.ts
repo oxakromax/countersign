@@ -19,6 +19,7 @@ export interface Notifier {
 const FCM_SCOPE = "https://www.googleapis.com/auth/firebase.messaging";
 const DEFAULT_TOKEN_URI = "https://oauth2.googleapis.com/token";
 const TOKEN_BUFFER_MAX_MS = 5 * 60 * 1000;
+const SEND_TIMEOUT_MS = 4000;
 
 export class NoopNotifier implements Notifier {
   async send(_message: PushMessage): Promise<PushResult> {
@@ -42,6 +43,7 @@ export interface FcmNotifierOptions {
   serviceAccount: string;
   fetchFn?: typeof fetch;
   now?: () => number;
+  timeoutMs?: number;
 }
 
 function base64ToBytes(value: string): Uint8Array | null {
@@ -109,10 +111,34 @@ function hasUnregistered(errorBody: unknown): boolean {
   return false;
 }
 
+
+function waitWithSignal<T>(
+  promise: Promise<T | null>,
+  signal: AbortSignal,
+): Promise<T | null> {
+  if (signal.aborted) return Promise.resolve(null);
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (value: T | null): void => {
+      if (settled) return;
+      settled = true;
+      signal.removeEventListener("abort", onAbort);
+      resolve(value);
+    };
+    const onAbort = (): void => finish(null);
+    signal.addEventListener("abort", onAbort, { once: true });
+    promise.then(
+      (value) => finish(value),
+      () => finish(null),
+    );
+  });
+}
+
 export class FcmNotifier implements Notifier {
   private readonly serviceAccountRaw: string;
   private readonly fetchFn: typeof fetch;
   private readonly now: () => number;
+  private readonly timeoutMs: number;
   private cachedToken: CachedAccessToken | null = null;
   private pendingToken: Promise<CachedAccessToken | null> | null = null;
 
@@ -120,25 +146,81 @@ export class FcmNotifier implements Notifier {
     this.serviceAccountRaw = options.serviceAccount;
     this.fetchFn = options.fetchFn ?? ((input, init) => fetch(input, init));
     this.now = options.now ?? (() => Date.now());
+    const timeoutMs = options.timeoutMs ?? SEND_TIMEOUT_MS;
+    this.timeoutMs = Number.isFinite(timeoutMs) && timeoutMs > 0 ? timeoutMs : SEND_TIMEOUT_MS;
   }
 
   async send(message: PushMessage): Promise<PushResult> {
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const timeoutResult = new Promise<PushResult>((resolve) => {
+      timer = setTimeout(() => {
+        controller.abort();
+        resolve({ pushed: false, unregistered: false });
+      }, this.timeoutMs);
+    });
+    const operation = this.sendWithinDeadline(message, controller.signal).catch(() => ({
+      pushed: false,
+      unregistered: false,
+    }));
     try {
-      const account = parseServiceAccount(this.serviceAccountRaw);
-      if (!account) return { pushed: false, unregistered: false };
-      const accessToken = await this.getAccessToken(account);
-      if (!accessToken) return { pushed: false, unregistered: false };
+      return await Promise.race([operation, timeoutResult]);
+    } finally {
+      if (timer !== null) clearTimeout(timer);
+    }
+  }
 
-      const nowSeconds = Math.floor(this.now() / 1000);
-      const ttlSeconds = Math.max(1, message.expiresAt - nowSeconds);
-      const payload = {
-        message: {
-          token: message.token,
-          data: { m: message.mailbox, id: message.id },
-          android: { priority: "high", ttl: `${ttlSeconds}s` },
-        },
-      };
-      const response = await this.fetchFn(
+  private async sendWithinDeadline(
+    message: PushMessage,
+    signal: AbortSignal,
+  ): Promise<PushResult> {
+    const account = parseServiceAccount(this.serviceAccountRaw);
+    if (!account) return { pushed: false, unregistered: false };
+    let accessToken = await this.getAccessToken(account, signal);
+    if (accessToken === null || signal.aborted) return { pushed: false, unregistered: false };
+
+    let response = await this.sendFcmRequest(account, accessToken, message, signal);
+    if (response === null) return { pushed: false, unregistered: false };
+    if (response.status === 401) {
+      if (this.cachedToken !== null && this.cachedToken.accessToken === accessToken) {
+        this.cachedToken = null;
+      }
+      if (signal.aborted) return { pushed: false, unregistered: false };
+      accessToken = await this.getAccessToken(account, signal);
+      if (accessToken === null || signal.aborted) return { pushed: false, unregistered: false };
+      response = await this.sendFcmRequest(account, accessToken, message, signal);
+      if (response === null) return { pushed: false, unregistered: false };
+    }
+    if (response.ok) return { pushed: true, unregistered: false };
+    let unregistered = false;
+    try {
+      const json: unknown = await response.json();
+      if (signal.aborted) return { pushed: false, unregistered: false };
+      unregistered = hasUnregistered(json);
+    } catch {
+      unregistered = false;
+    }
+    return { pushed: false, unregistered };
+  }
+
+  private async sendFcmRequest(
+    account: ServiceAccount,
+    accessToken: string,
+    message: PushMessage,
+    signal: AbortSignal,
+  ): Promise<Response | null> {
+    if (signal.aborted) return null;
+    const nowSeconds = Math.floor(this.now() / 1000);
+    const ttlSeconds = Math.max(1, message.expiresAt - nowSeconds);
+    const payload = {
+      message: {
+        token: message.token,
+        data: { m: message.mailbox, id: message.id },
+        android: { priority: "high", ttl: `${ttlSeconds}s` },
+      },
+    };
+    try {
+      return await this.fetchFn(
         `https://fcm.googleapis.com/v1/projects/${encodeURIComponent(account.projectId)}/messages:send`,
         {
           method: "POST",
@@ -147,40 +229,45 @@ export class FcmNotifier implements Notifier {
             "content-type": "application/json",
           },
           body: JSON.stringify(payload),
+          signal,
         },
       );
-      if (response.ok) return { pushed: true, unregistered: false };
-      let unregistered = false;
-      try {
-        const json: unknown = await response.json();
-        unregistered = hasUnregistered(json);
-      } catch {
-        unregistered = false;
-      }
-      return { pushed: false, unregistered };
     } catch {
-      return { pushed: false, unregistered: false };
+      return null;
     }
   }
 
-  private async getAccessToken(account: ServiceAccount): Promise<string | null> {
+  private async getAccessToken(
+    account: ServiceAccount,
+    signal: AbortSignal,
+  ): Promise<string | null> {
+    if (signal.aborted) return null;
     const nowMs = this.now();
     if (this.cachedToken !== null && nowMs < this.cachedToken.refreshAtMs) {
       return this.cachedToken.accessToken;
     }
     if (this.pendingToken !== null) {
-      const pending = await this.pendingToken;
-      if (pending !== null && nowMs < pending.refreshAtMs) return pending.accessToken;
+      const pending = await waitWithSignal(this.pendingToken, signal);
+      if (signal.aborted) return null;
+      if (pending !== null && this.now() < pending.refreshAtMs) return pending.accessToken;
     }
-    const exchange = this.exchangeToken(account).catch(() => null);
+    const exchange = this.exchangeToken(account, signal).catch(() => null);
     this.pendingToken = exchange;
-    const token = await exchange;
-    this.pendingToken = null;
-    if (token !== null) this.cachedToken = token;
-    return token === null ? null : token.accessToken;
+    try {
+      const token = await waitWithSignal(exchange, signal);
+      if (signal.aborted) return null;
+      if (token !== null) this.cachedToken = token;
+      return token === null ? null : token.accessToken;
+    } finally {
+      if (this.pendingToken === exchange) this.pendingToken = null;
+    }
   }
 
-  private async exchangeToken(account: ServiceAccount): Promise<CachedAccessToken | null> {
+  private async exchangeToken(
+    account: ServiceAccount,
+    signal: AbortSignal,
+  ): Promise<CachedAccessToken | null> {
+    if (signal.aborted) return null;
     const pkcs8 = pemToPkcs8(account.privateKey);
     if (!pkcs8) return null;
     let key: CryptoKey;
@@ -195,6 +282,7 @@ export class FcmNotifier implements Notifier {
     } catch {
       return null;
     }
+    if (signal.aborted) return null;
     const iat = Math.floor(this.now() / 1000);
     const header = b64urlEncode(new TextEncoder().encode(JSON.stringify({ alg: "RS256", typ: "JWT" })));
     const claims = b64urlEncode(
@@ -219,6 +307,7 @@ export class FcmNotifier implements Notifier {
     } catch {
       return null;
     }
+    if (signal.aborted) return null;
     const assertion = `${signingInput}.${b64urlEncode(new Uint8Array(signature))}`;
     const form = new URLSearchParams({
       grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer",
@@ -230,10 +319,12 @@ export class FcmNotifier implements Notifier {
         method: "POST",
         headers: { "content-type": "application/x-www-form-urlencoded" },
         body: form.toString(),
+        signal,
       });
     } catch {
       return null;
     }
+    if (signal.aborted) return null;
     if (!response.ok) return null;
     let payload: unknown;
     try {
@@ -241,6 +332,7 @@ export class FcmNotifier implements Notifier {
     } catch {
       return null;
     }
+    if (signal.aborted) return null;
     if (typeof payload !== "object" || payload === null) return null;
     const record = payload as Record<string, unknown>;
     const accessToken = record.access_token;

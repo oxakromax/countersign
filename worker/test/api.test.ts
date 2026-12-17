@@ -55,6 +55,7 @@ describe("API del Worker", () => {
     await reset();
     resetSharedNotifier();
     vi.unstubAllGlobals();
+    vi.restoreAllMocks();
     vi.stubGlobal("fetch", async () => {
       throw new Error("fetch no simulado");
     });
@@ -62,6 +63,7 @@ describe("API del Worker", () => {
 
   afterEach(async () => {
     vi.unstubAllGlobals();
+    vi.restoreAllMocks();
     await reset();
   });
 
@@ -829,6 +831,29 @@ describe("API del Worker", () => {
     expect(finalState).toEqual({ count: 0, alarm: null });
   });
 
+  it("deja salir el error de reprogramación dentro de alarm()", async () => {
+    const mailbox = await createConfirmedMailbox();
+    const now = Math.floor(Date.now() / 1000);
+    const request = await postRequest(mailbox, { expiresAt: now + 120 });
+    expect(request.response.status).toBe(201);
+    const rejected = await withMailboxDo(mailbox.mailbox, async (instance, state) => {
+      const storage = state.storage as unknown as { setAlarm: (time: number) => Promise<void> };
+      const original = storage.setAlarm.bind(state.storage);
+      storage.setAlarm = async () => {
+        throw new Error("fallo simulado de alarma");
+      };
+      try {
+        await instance.alarm();
+        return false;
+      } catch {
+        return true;
+      } finally {
+        storage.setAlarm = original;
+      }
+    });
+    expect(rejected).toBe(true);
+  });
+
   it("vence el emparejamiento sin confirmar por lectura y por alarma y borra el buzón", async () => {
     const mailbox = await createMailbox();
     const now = Math.floor(Date.now() / 1000);
@@ -983,6 +1008,56 @@ describe("API del Worker", () => {
     expect(Number(limited.headers.get("retry-after"))).toBeGreaterThan(0);
   });
 
+  it("separa el cupo de frecuencia entre PC y celular", async () => {
+    const exhaustPc = async (
+      mailbox: Awaited<ReturnType<typeof createMailbox>>,
+    ): Promise<Response> => {
+      let limited: Response | null = null;
+      for (let i = 0; i < RATE_LIMIT_MAX + 10; i++) {
+        const response = await api(`/v1/mailboxes/${mailbox.mailbox}/pairing`, {
+          headers: mailbox.pcHeaders,
+        });
+        if (response.status === 429) {
+          limited = response;
+          break;
+        }
+        expect([200, 404]).toContain(response.status);
+      }
+      expect(limited).not.toBeNull();
+      await expectJsonError(limited!, 429, "rate_limited");
+      return limited!;
+    };
+
+    const pairingMailbox = await createMailbox();
+    await exhaustPc(pairingMailbox);
+    const phonePairing = await api(`/v1/mailboxes/${pairingMailbox.mailbox}/pairing`, {
+      method: "PUT",
+      headers: jsonHeaders(pairingMailbox.phoneToken),
+      body: JSON.stringify({
+        spki: vectors.spki,
+        name: vectors.name,
+        mac: vectors.pairMac,
+        pushToken: "",
+      }),
+    });
+    expect(phonePairing.status).toBe(204);
+
+    const responseMailbox = await createConfirmedMailbox();
+    const request = await postRequest(responseMailbox);
+    expect(request.response.status).toBe(201);
+    await exhaustPc(responseMailbox);
+    const phoneResponse = await putResponse(responseMailbox, request.body.id);
+    expect(phoneResponse.status).toBe(204);
+    expectSecurityHeaders(phoneResponse);
+    const storedResponse = await withMailboxDo(responseMailbox.mailbox, (_instance, state) => {
+      const rows = state.storage.sql
+        .exec<{ response_body: string | null }>("SELECT response_body FROM requests WHERE id = ?", request.body.id)
+        .toArray();
+      return rows[0]?.response_body ?? null;
+    });
+    expect(storedResponse).toBe(vectors.approve.body);
+  });
+
   it("limita la creación de buzones con 429", async () => {
     for (let i = 0; i < CREATE_RATE_LIMIT_MAX; i++) {
       const response = await api("/v1/mailboxes", {
@@ -1105,6 +1180,39 @@ describe("API del Worker", () => {
     });
     await expectJsonError(invalidPathId, 400, "bad_request");
   });
+
+  it("registra solo la ruta y la clase del error en 500", async () => {
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const secretMessage = "mensaje-secreto-del-error";
+    const secretToken = newToken();
+    try {
+      const brokenEnv = Object.create(env) as Env;
+      Object.defineProperty(brokenEnv, "MAILBOX", {
+        value: {
+          idFromName: () => ({ toString: () => "id-secreto" }),
+          get: () => {
+            throw new Error(secretMessage);
+          },
+        },
+        enumerable: true,
+      });
+      const request = new Request(
+        `${BASE_URL}/v1/mailboxes/${newId()}/pairing`,
+        { headers: bearer(secretToken) },
+      );
+      const response = await handleFetch(request, brokenEnv);
+      await expectJsonError(response, 500, "internal_error");
+      expect(errorSpy).toHaveBeenCalledTimes(1);
+      const logged = (errorSpy.mock.calls[0] ?? []).map((value) => String(value)).join(" ");
+      expect(logged).toContain("getPairing");
+      expect(logged).toContain("Error");
+      expect(logged).not.toContain(secretMessage);
+      expect(logged).not.toContain(request.url);
+      expect(logged).not.toContain(secretToken);
+    } finally {
+      errorSpy.mockRestore();
+    }
+  });
 });
 
 describe("Push por FCM en la API", () => {
@@ -1116,6 +1224,7 @@ describe("Push por FCM en la API", () => {
 
   afterEach(async () => {
     vi.unstubAllGlobals();
+    vi.restoreAllMocks();
     await reset();
   });
 
@@ -1270,4 +1379,25 @@ describe("Push por FCM en la API", () => {
     expect(await response.json()).toEqual({ pushed: false });
     expect(fetchSpy).not.toHaveBeenCalled();
   });
+
+  it("corta el push a los 4 s y responde 201 con pushed:false", async () => {
+    const never = new Promise<Response>(() => {});
+    const fetchSpy = vi.fn((_input: RequestInfo | URL, _init?: RequestInit) => never);
+    vi.stubGlobal("fetch", fetchSpy);
+    const mailbox = await createConfirmedMailbox({ pushToken: "token-lento" });
+    const started = Date.now();
+    const created = await postRequest(mailbox);
+    const elapsed = Date.now() - started;
+    expect(created.response.status).toBe(201);
+    expect(await created.response.json()).toEqual({ pushed: false });
+    expect(elapsed).toBeGreaterThanOrEqual(3800);
+    expect(elapsed).toBeLessThan(6000);
+    expect(fetchSpy).toHaveBeenCalled();
+    const listed = await api(`/v1/mailboxes/${mailbox.mailbox}/requests`, {
+      headers: mailbox.phoneHeaders,
+    });
+    expect(listed.status).toBe(200);
+    const listedBody = (await listed.json()) as { requests: { id: string }[] };
+    expect(listedBody.requests.map((item) => item.id)).toContain(created.body.id);
+  }, 15000);
 });

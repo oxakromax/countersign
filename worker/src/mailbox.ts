@@ -117,8 +117,8 @@ export class Mailbox extends DurableObject<Env> {
       "CREATE TABLE IF NOT EXISTS requests (id TEXT PRIMARY KEY, expires_at INTEGER NOT NULL, nonce TEXT NOT NULL, box TEXT NOT NULL, response_body TEXT, response_alg TEXT, response_sig TEXT, created_at INTEGER NOT NULL)",
     );
     this.sql.exec("CREATE INDEX IF NOT EXISTS idx_requests_expires ON requests(expires_at)");
-    this.sql.exec("CREATE TABLE IF NOT EXISTS rate_events (ts INTEGER NOT NULL)");
-    this.sql.exec("CREATE INDEX IF NOT EXISTS idx_rate_events_ts ON rate_events(ts)");
+    this.sql.exec("CREATE TABLE IF NOT EXISTS rate_events (role TEXT NOT NULL, ts INTEGER NOT NULL)");
+    this.sql.exec("CREATE INDEX IF NOT EXISTS idx_rate_events_role_ts ON rate_events(role, ts)");
   }
 
   private authenticate(tokenHash: string, role: AuthRole): MetaRow | null {
@@ -143,16 +143,20 @@ export class Mailbox extends DurableObject<Env> {
     );
   }
 
-  private checkRate(nowMs: number): number | null {
+  private checkRate(nowMs: number, role: "pc" | "phone"): number | null {
     try {
-      this.sql.exec("DELETE FROM rate_events WHERE ts <= ?", nowMs - RATE_WINDOW_MS);
+      this.sql.exec(
+        "DELETE FROM rate_events WHERE role = ? AND ts <= ?",
+        role,
+        nowMs - RATE_WINDOW_MS,
+      );
       const countRows = this.sql
-        .exec<{ c: number }>("SELECT COUNT(*) AS c FROM rate_events")
+        .exec<{ c: number }>("SELECT COUNT(*) AS c FROM rate_events WHERE role = ?", role)
         .toArray();
       const count = countRows.length > 0 ? (countRows[0]?.c ?? 0) : 0;
       if (count >= RATE_LIMIT_MAX) {
         const oldestRows = this.sql
-          .exec<{ ts: number | null }>("SELECT MIN(ts) AS ts FROM rate_events")
+          .exec<{ ts: number | null }>("SELECT MIN(ts) AS ts FROM rate_events WHERE role = ?", role)
           .toArray();
         const oldest = oldestRows.length > 0 ? (oldestRows[0]?.ts ?? null) : null;
         if (oldest !== null) {
@@ -160,7 +164,7 @@ export class Mailbox extends DurableObject<Env> {
         }
         return 1;
       }
-      this.sql.exec("INSERT INTO rate_events (ts) VALUES (?)", nowMs);
+      this.sql.exec("INSERT INTO rate_events (role, ts) VALUES (?, ?)", role, nowMs);
       return null;
     } catch (error) {
       if (isMissingTable(error)) return null;
@@ -281,7 +285,7 @@ export class Mailbox extends DurableObject<Env> {
     this.settleWaiter(waiter, { kind: "timeout" });
   }
 
-  private async deleteEverything(): Promise<void> {
+  private async deleteEverything(propagateScheduleError = false): Promise<void> {
     this.notifyAllWaiters({ kind: "deleted" });
     try {
       this.sql.exec("DROP TABLE IF EXISTS requests");
@@ -291,7 +295,11 @@ export class Mailbox extends DurableObject<Env> {
       if (!isMissingTable(error)) throw error;
     }
     await this.ctx.storage.deleteAll();
-    await this.reschedule();
+    if (propagateScheduleError) {
+      await this.applySchedule();
+    } else {
+      await this.reschedule();
+    }
   }
 
   async create(input: {
@@ -333,7 +341,7 @@ export class Mailbox extends DurableObject<Env> {
       await this.deleteEverything();
       return doFail(401, "unauthorized");
     }
-    const retryAfter = this.checkRate(nowMs);
+    const retryAfter = this.checkRate(nowMs, "pc");
     if (retryAfter !== null) return doFail(429, "rate_limited", retryAfter);
     if (meta.spki === null || meta.name === null || meta.mac === null) {
       return doFail(404, "not_found");
@@ -356,7 +364,7 @@ export class Mailbox extends DurableObject<Env> {
       await this.deleteEverything();
       return doFail(410, "gone");
     }
-    const retryAfter = this.checkRate(nowMs);
+    const retryAfter = this.checkRate(nowMs, "phone");
     if (retryAfter !== null) return doFail(429, "rate_limited", retryAfter);
     if (meta.spki !== null) return doFail(409, "conflict");
     this.sql.exec(
@@ -378,7 +386,7 @@ export class Mailbox extends DurableObject<Env> {
       await this.deleteEverything();
       return doFail(401, "unauthorized");
     }
-    const retryAfter = this.checkRate(nowMs);
+    const retryAfter = this.checkRate(nowMs, "pc");
     if (retryAfter !== null) return doFail(429, "rate_limited", retryAfter);
     if (meta.spki === null) return doFail(409, "conflict");
     this.sql.exec("UPDATE meta SET confirmed = 1, pairing_expires_at = NULL WHERE id = 1");
@@ -394,7 +402,7 @@ export class Mailbox extends DurableObject<Env> {
       await this.deleteEverything();
       return doFail(401, "unauthorized");
     }
-    const retryAfter = this.checkRate(nowMs);
+    const retryAfter = this.checkRate(nowMs, "phone");
     if (retryAfter !== null) return doFail(429, "rate_limited", retryAfter);
     this.sql.exec("UPDATE meta SET push_token = ? WHERE id = 1", input.pushToken);
     return doOk(204);
@@ -430,7 +438,7 @@ export class Mailbox extends DurableObject<Env> {
       await this.deleteEverything();
       return doFail(401, "unauthorized");
     }
-    const retryAfter = this.checkRate(nowMs);
+    const retryAfter = this.checkRate(nowMs, "pc");
     if (retryAfter !== null) return doFail(429, "rate_limited", retryAfter);
     if (meta.confirmed !== 1) return doFail(409, "conflict");
 
@@ -473,7 +481,7 @@ export class Mailbox extends DurableObject<Env> {
       await this.deleteEverything();
       return doFail(401, "unauthorized");
     }
-    const retryAfter = this.checkRate(nowMs);
+    const retryAfter = this.checkRate(nowMs, "phone");
     if (retryAfter !== null) return doFail(429, "rate_limited", retryAfter);
     const hadExpired = this.expireRequests(nowMs);
     if (hadExpired) await this.reschedule();
@@ -509,7 +517,7 @@ export class Mailbox extends DurableObject<Env> {
       await this.deleteEverything();
       return doFail(401, "unauthorized");
     }
-    const retryAfter = this.checkRate(nowMs);
+    const retryAfter = this.checkRate(nowMs, "phone");
     if (retryAfter !== null) return doFail(429, "rate_limited", retryAfter);
     const row = this.getRequestRow(input.id);
     if (row === null) return doFail(404, "not_found");
@@ -519,14 +527,13 @@ export class Mailbox extends DurableObject<Env> {
       return doFail(410, "gone");
     }
     if (row.response_body !== null) return doFail(409, "conflict");
-    const cursor = this.sql.exec(
+    this.sql.exec(
       "UPDATE requests SET response_body = ?, response_alg = ?, response_sig = ? WHERE id = ? AND response_body IS NULL",
       input.body,
       input.alg,
       input.sig,
       input.id,
     );
-    if (cursor.rowsWritten !== 1) return doFail(409, "conflict");
     this.notifyWaiters(input.id, {
       kind: "response",
       payload: { body: input.body, alg: input.alg, sig: input.sig },
@@ -555,7 +562,7 @@ export class Mailbox extends DurableObject<Env> {
     if (typeof input.waitId !== "string" || input.waitId.length === 0 || input.waitId.length > 128) {
       return doFail(400, "bad_request");
     }
-    const retryAfter = this.checkRate(nowMs);
+    const retryAfter = this.checkRate(nowMs, "pc");
     if (retryAfter !== null) return doFail(429, "rate_limited", retryAfter);
     const row = this.getRequestRow(input.id);
     if (row === null) return doFail(404, "not_found");
@@ -618,7 +625,7 @@ export class Mailbox extends DurableObject<Env> {
       await this.deleteEverything();
       return doFail(401, "unauthorized");
     }
-    const retryAfter = this.checkRate(nowMs);
+    const retryAfter = this.checkRate(nowMs, "pc");
     if (retryAfter !== null) return doFail(429, "rate_limited", retryAfter);
     const row = this.getRequestRow(input.id);
     if (row !== null) {
@@ -646,7 +653,7 @@ export class Mailbox extends DurableObject<Env> {
       return;
     }
     if (this.isPairingExpired(meta, nowMs)) {
-      await this.deleteEverything();
+      await this.deleteEverything(true);
       return;
     }
     try {
@@ -669,7 +676,7 @@ export class Mailbox extends DurableObject<Env> {
       await this.ctx.storage.deleteAlarm();
       return;
     }
-    await this.reschedule();
+    await this.applySchedule();
   }
 }
 

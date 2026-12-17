@@ -34,7 +34,8 @@ este repositorio sin autorización):
 - `ENROLL_TOKEN`: bearer necesario para `POST /v1/mailboxes`. Si falta, esa ruta responde `503`.
 - `FCM_SERVICE_ACCOUNT`: JSON de una cuenta de servicio de Firebase con `project_id`, `client_email`,
   `private_key` y, opcionalmente, `token_uri`. Si falta, las solicitudes se guardan igual y responden
-  `{"pushed":false}`. Si FCM responde `UNREGISTERED`, el Worker borra el `pushToken`.
+  `{"pushed":false}`. El envío push tiene un plazo total de 4 s; si FCM responde `UNREGISTERED`, el Worker
+  borra el `pushToken`.
 
 Para desarrollo local, crea `worker/.dev.vars` (está en `.gitignore`) con valores falsos:
 
@@ -51,8 +52,8 @@ credenciales reales en el repositorio.
 - Cuerpo máximo: 64 KiB, contando bytes en streaming aunque no venga `Content-Length`.
 - Límites: vigencia de solicitudes 30–900 s, 10 pendientes por buzón, `wait` de 0 a 25 s, y emparejamiento sin
   confirmar de 5 minutos.
-- Frecuencia: 60 peticiones autenticadas por buzón y minuto; 20 creaciones de buzón por minuto. Al excederlas
-  responde `429` con `Retry-After`.
+- Frecuencia: 60 peticiones autenticadas por buzón y minuto para cada rol por separado (PC y celular no
+  comparten cupo); 20 creaciones de buzón por minuto. Al excederlas responde `429` con `Retry-After`.
 - Los errores son `{"error":"codigo"}`. Token inválido y buzón inexistente comparten el mismo `401`
   `unauthorized`; un buzón inexistente no crea tablas ni alarma.
 - Una alarma borra lo vencido y reprograma la siguiente; leer también vence lo vencido aunque la alarma se atrase.

@@ -385,7 +385,17 @@ const BODY_ROUTES = new Set<Route["name"]>([
   "putResponse",
 ]);
 
+function errorClassName(error: unknown): string {
+  if (error instanceof Error) {
+    const ctorName = error.constructor.name;
+    if (typeof ctorName === "string" && ctorName.length > 0) return ctorName;
+    if (typeof error.name === "string" && error.name.length > 0) return error.name;
+  }
+  return typeof error;
+}
+
 export async function handleFetch(request: Request, env: Env): Promise<Response> {
+  let routeName = "unknown";
   try {
     const declaredLength = request.headers.get("content-length");
     if (
@@ -404,13 +414,15 @@ export async function handleFetch(request: Request, env: Env): Promise<Response>
       if (match.status === 400) return badRequestResponse();
       return errorResponse(404, "not_found");
     }
+    routeName = match.route.name;
     if (!BODY_ROUTES.has(match.route.name)) {
       if (!(await bodyWithinLimit(request))) {
         return errorResponse(413, "payload_too_large");
       }
     }
     return await handleRoute(request, env, match.route);
-  } catch {
+  } catch (error) {
+    console.error(routeName, errorClassName(error));
     return errorResponse(500, "internal_error");
   }
 }

@@ -311,4 +311,141 @@ describe("FcmNotifier", () => {
     expect(getSharedNotifier("otro")).not.toBe(first);
     resetSharedNotifier();
   });
+
+  it("corta todo el envío a los 4 s por defecto y aborta ambos fetch", async () => {
+    const calls: { url: string; init: RequestInit | undefined }[] = [];
+    const fetchFn: typeof fetch = async (input, init) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      calls.push({ url, init });
+      if (url === FAKE_TOKEN_URI) {
+        return new Response(JSON.stringify({ access_token: "access", expires_in: 3600 }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      return new Promise<Response>(() => {});
+    };
+    const notifier = new FcmNotifier({
+      serviceAccount: fakeServiceAccount(),
+      fetchFn,
+      now: () => 1_800_000_000_000,
+      timeoutMs: 60,
+    });
+    const message = {
+      token: "tok",
+      mailbox: vectors.mailbox,
+      id: vectors.envelope.id,
+      expiresAt: 1_800_000_300,
+    };
+    const started = Date.now();
+    const result = await notifier.send(message);
+    expect(result).toEqual({ pushed: false, unregistered: false });
+    expect(Date.now() - started).toBeLessThan(1000);
+    expect(calls).toHaveLength(2);
+    for (const call of calls) {
+      expect(call.init?.signal).toBeInstanceOf(AbortSignal);
+      expect(call.init?.signal?.aborted).toBe(true);
+    }
+  });
+
+  it("acota la espera compartida de un token OAuth pendiente", async () => {
+    let tokenCalls = 0;
+    const fetchFn: typeof fetch = async () => {
+      tokenCalls += 1;
+      return new Promise<Response>(() => {});
+    };
+    const notifier = new FcmNotifier({
+      serviceAccount: fakeServiceAccount(),
+      fetchFn,
+      now: () => 1_800_000_000_000,
+      timeoutMs: 60,
+    });
+    const message = {
+      token: "tok",
+      mailbox: vectors.mailbox,
+      id: vectors.envelope.id,
+      expiresAt: 1_800_000_300,
+    };
+    const started = Date.now();
+    const [first, second] = await Promise.all([notifier.send(message), notifier.send(message)]);
+    expect(first).toEqual({ pushed: false, unregistered: false });
+    expect(second).toEqual({ pushed: false, unregistered: false });
+    expect(Date.now() - started).toBeLessThan(1000);
+    expect(tokenCalls).toBe(1);
+  });
+
+  it("descarta el token OAuth y reintenta una vez cuando FCM responde 401", async () => {
+    let tokenCalls = 0;
+    const authorizations: string[] = [];
+    const fetchFn: typeof fetch = async (input, init) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      if (url === FAKE_TOKEN_URI) {
+        tokenCalls += 1;
+        return new Response(
+          JSON.stringify({ access_token: `access-${tokenCalls}`, expires_in: 3600 }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      const auth = new Headers(init?.headers).get("authorization") ?? "";
+      authorizations.push(auth);
+      if (auth === "Bearer access-1") {
+        return new Response(JSON.stringify({ error: { code: 401 } }), {
+          status: 401,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      return new Response(JSON.stringify({ name: "ok" }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    };
+    const notifier = new FcmNotifier({
+      serviceAccount: fakeServiceAccount(),
+      fetchFn,
+      now: () => 1_800_000_000_000,
+    });
+    const result = await notifier.send({
+      token: "tok",
+      mailbox: vectors.mailbox,
+      id: vectors.envelope.id,
+      expiresAt: 1_800_000_300,
+    });
+    expect(result).toEqual({ pushed: true, unregistered: false });
+    expect(tokenCalls).toBe(2);
+    expect(authorizations).toEqual(["Bearer access-1", "Bearer access-2"]);
+  });
+
+  it("no reintenta más de una vez ante 401", async () => {
+    let tokenCalls = 0;
+    let fcmCalls = 0;
+    const fetchFn: typeof fetch = async (input) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      if (url === FAKE_TOKEN_URI) {
+        tokenCalls += 1;
+        return new Response(
+          JSON.stringify({ access_token: `access-${tokenCalls}`, expires_in: 3600 }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      fcmCalls += 1;
+      return new Response(JSON.stringify({ error: { code: 401 } }), {
+        status: 401,
+        headers: { "content-type": "application/json" },
+      });
+    };
+    const notifier = new FcmNotifier({
+      serviceAccount: fakeServiceAccount(),
+      fetchFn,
+      now: () => 1_800_000_000_000,
+    });
+    const result = await notifier.send({
+      token: "tok",
+      mailbox: vectors.mailbox,
+      id: vectors.envelope.id,
+      expiresAt: 1_800_000_300,
+    });
+    expect(result).toEqual({ pushed: false, unregistered: false });
+    expect(tokenCalls).toBe(2);
+    expect(fcmCalls).toBe(2);
+  });
 });
