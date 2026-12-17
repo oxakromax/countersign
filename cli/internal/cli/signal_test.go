@@ -87,7 +87,8 @@ func startHelper(t *testing.T, fx *testFixture, args []string) (*exec.Cmd, *sync
 		t.Fatal(err)
 	}
 	cmd := exec.Command(exe, "-test.run=^TestCLIHelper$")
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	// Nueva sesión sin terminal de control: /dev/tty no está disponible.
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	kr := helperKeyring{
 		PairSecret: protocol.B64(fx.pairSec),
 		Seed:       protocol.B64(fx.seed),
@@ -102,6 +103,7 @@ func startHelper(t *testing.T, fx *testFixture, args []string) (*exec.Cmd, *sync
 	}
 	t.Cleanup(func() {
 		if cmd.Process != nil {
+			_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
 			_ = cmd.Process.Kill()
 		}
 	})
@@ -136,6 +138,7 @@ func TestSignalWhileWaitingCancelsRequest(t *testing.T) {
 	}{
 		{"SIGINT", os.Interrupt, 128 + int(syscall.SIGINT)},
 		{"SIGTERM", syscall.SIGTERM, 128 + int(syscall.SIGTERM)},
+		{"SIGHUP", syscall.SIGHUP, 128 + int(syscall.SIGHUP)},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -167,43 +170,65 @@ func TestSignalWhileWaitingCancelsRequest(t *testing.T) {
 	}
 }
 
-func TestTerminalLikeGroupSignalReachesChildOnce(t *testing.T) {
-	fx := newFixture(t)
-	dir := t.TempDir()
-	countFile := filepath.Join(dir, "count")
-	pidFile := filepath.Join(dir, "pid")
-	script := `trap 'echo INT >> "$1"; exit 0' INT; echo $$ > "$2"; while :; do sleep 0.05; done`
-	args := []string{"pedir", "--motivo", "una senal", "--env", "TOKEN", "--", "sh", "-c", script, "sh", countFile, pidFile}
-	cmd, out, errb := startHelper(t, fx, args)
-	env, err := fx.fake.WaitForPendingRequest(fx.mailbox, 5*time.Second)
-	if err != nil {
-		t.Fatalf("helper no creó la solicitud: %v (out=%q err=%q)", err, out.String(), errb.String())
+func TestNoTerminalSignalsReachChildOnce(t *testing.T) {
+	cases := []struct {
+		name   string
+		sig    os.Signal
+		marker string
+	}{
+		{"SIGINT", os.Interrupt, "INT"},
+		{"SIGTERM", syscall.SIGTERM, "TERM"},
 	}
-	secret := []byte("secreto-falso-123")
-	_, res := approveOne(t, fx, env, secret)
-	if err := fx.fake.PhonePutResponse(fx.phone, fx.mailbox, env.ID, res); err != nil {
-		t.Fatal(err)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			fx := newFixture(t)
+			dir := t.TempDir()
+			countFile := filepath.Join(dir, "count")
+			pidFile := filepath.Join(dir, "pid")
+			script := `trap 'echo INT >> "$1"' INT; trap 'echo TERM >> "$1"' TERM; echo $$ > "$2"; while :; do sleep 0.05; done`
+			args := []string{"pedir", "--motivo", "sin terminal", "--env", "TOKEN", "--", "sh", "-c", script, "sh", countFile, pidFile}
+			cmd, out, errb := startHelper(t, fx, args)
+			env, err := fx.fake.WaitForPendingRequest(fx.mailbox, 5*time.Second)
+			if err != nil {
+				t.Fatalf("helper no creó la solicitud: %v (out=%q err=%q)", err, out.String(), errb.String())
+			}
+			secret := []byte("secreto-falso-123")
+			_, res := approveOne(t, fx, env, secret)
+			if err := fx.fake.PhonePutResponse(fx.phone, fx.mailbox, env.ID, res); err != nil {
+				t.Fatal(err)
+			}
+			waitFile(t, pidFile, 5*time.Second)
+			rawPid, err := os.ReadFile(pidFile)
+			if err != nil {
+				t.Fatal(err)
+			}
+			childPid, err := strconv.Atoi(strings.TrimSpace(string(rawPid)))
+			if err != nil || childPid <= 0 {
+				t.Fatalf("pid inválido: %q", rawPid)
+			}
+			if err := cmd.Process.Signal(tc.sig); err != nil {
+				t.Fatal(err)
+			}
+			waitFile(t, countFile, 5*time.Second)
+			time.Sleep(250 * time.Millisecond)
+			raw, err := os.ReadFile(countFile)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := strings.Count(string(raw), tc.marker); got != 1 {
+				t.Fatalf("el hijo recibió %s %d veces (archivo %q)", tc.name, got, raw)
+			}
+			if got := strings.Count(string(raw), "\n"); got != 1 {
+				t.Fatalf("el hijo recibió señales extra (archivo %q)", raw)
+			}
+			_ = syscall.Kill(childPid, syscall.SIGKILL)
+			if _, err := waitHelper(t, cmd, 5*time.Second); err != nil {
+				t.Fatal(err)
+			}
+			assertNoSecret(t, "helper stdout", out.String(), secret)
+			assertNoSecret(t, "helper stderr", errb.String(), secret)
+		})
 	}
-	waitFile(t, pidFile, 5*time.Second)
-	if err := syscall.Kill(-cmd.Process.Pid, syscall.SIGINT); err != nil {
-		t.Fatal(err)
-	}
-	code, err := waitHelper(t, cmd, 5*time.Second)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if code != 0 {
-		t.Fatalf("código %d, quiero 0 (out=%q err=%q)", code, out.String(), errb.String())
-	}
-	raw, err := os.ReadFile(countFile)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := strings.Count(string(raw), "INT"); got != 1 {
-		t.Fatalf("el hijo recibió SIGINT %d veces (archivo %q)", got, raw)
-	}
-	assertNoSecret(t, "helper stdout", out.String(), secret)
-	assertNoSecret(t, "helper stderr", errb.String(), secret)
 }
 
 func TestSignalPropagatedToChild(t *testing.T) {

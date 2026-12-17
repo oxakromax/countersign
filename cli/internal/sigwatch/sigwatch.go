@@ -1,5 +1,6 @@
-// Package sigwatch centralizes SIGINT/SIGTERM handling: while waiting it
-// cancels the current context, and once a child runs it forwards signals.
+// Package sigwatch centralizes SIGINT/SIGTERM/SIGHUP handling: while waiting
+// it cancels the current context, and once a child runs it forwards signals
+// without duplicating terminal-delivered Ctrl+C.
 package sigwatch
 
 import (
@@ -8,9 +9,11 @@ import (
 	"os/signal"
 	"sync"
 	"syscall"
+
+	"golang.org/x/sys/unix"
 )
 
-// Watcher catches SIGINT and SIGTERM.
+// Watcher catches SIGINT, SIGTERM and SIGHUP.
 type Watcher struct {
 	ch     chan os.Signal
 	done   chan struct{}
@@ -30,19 +33,39 @@ func New(cancel context.CancelFunc) *Watcher {
 		done:   make(chan struct{}),
 		cancel: cancel,
 	}
-	signal.Notify(w.ch, os.Interrupt, syscall.SIGTERM)
+	signal.Notify(w.ch, os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 	go w.loop()
 	return w
 }
 
-func SignalProcessGroup(pid int, sig os.Signal) {
+// hasForegroundTerminal reports whether this process has a controlling
+// terminal and its process group is the terminal's foreground group.
+func hasForegroundTerminal() bool {
+	fd, err := unix.Open("/dev/tty", unix.O_RDONLY|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return false
+	}
+	defer unix.Close(fd)
+	fg, err := unix.IoctlGetInt(fd, unix.TIOCGPGRP)
+	if err != nil {
+		return false
+	}
+	return fg == unix.Getpgrp()
+}
+
+// ForwardToChild sends sig to the child process once, except SIGINT when the
+// terminal already delivered it to our foreground process group (the child
+// shares our process group).
+func ForwardToChild(pid int, sig os.Signal) {
 	if pid <= 0 {
 		return
 	}
 	if s, ok := sig.(syscall.Signal); ok {
-		if err := syscall.Kill(-pid, s); err == nil {
+		if s == syscall.SIGINT && hasForegroundTerminal() {
 			return
 		}
+		_ = syscall.Kill(pid, s)
+		return
 	}
 	if p, err := os.FindProcess(pid); err == nil {
 		_ = p.Signal(sig)
@@ -61,7 +84,7 @@ func (w *Watcher) loop() {
 			if w.child != nil {
 				pid := w.child.Pid
 				w.mu.Unlock()
-				SignalProcessGroup(pid, sig)
+				ForwardToChild(pid, sig)
 				continue
 			}
 			if w.pending == nil {
@@ -115,7 +138,7 @@ func (w *Watcher) Stop() {
 	close(w.done)
 }
 
-// ExitCodeForSignal returns 128+signal number for SIGINT/SIGTERM.
+// ExitCodeForSignal returns 128+signal number for caught signals.
 func ExitCodeForSignal(sig os.Signal) int {
 	if s, ok := sig.(syscall.Signal); ok {
 		return 128 + int(s)

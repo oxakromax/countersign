@@ -12,6 +12,7 @@ go vet ./...
 go test -race ./...
 CGO_ENABLED=0 go build -o vb ./cmd/vb
 ./vb --help
+GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build -o /tmp/vb-mac ./cmd/vb
 ```
 
 ## Uso
@@ -91,8 +92,10 @@ Si la entrada de `vb` es una tubería o un archivo, se avisa por stderr.
   lecturas. En secretos multilínea también se oculta cada línea de 8 o más
   caracteres. Los campos `text` no se ocultan. Los secretos de menos de 4
   caracteres no se ocultan y se avisa por stderr.
-- SIGINT y SIGTERM se propagan al hijo; si se interrumpe la espera, se cancela
-  la solicitud en el Worker.
+- SIGINT, SIGTERM y SIGHUP se propagan al hijo; si se interrumpe la espera
+  (incluido SIGHUP, código `129`), se cancela la solicitud en el Worker. En una
+  terminal, Ctrl+C no se reenvía dos veces al hijo; el comando conserva el
+  grupo y la terminal de control para que `/dev/tty` funcione.
 - El proceso desactiva volcados de memoria (`RLIMIT_CORE 0` y
   `PR_SET_DUMPABLE 0`).
 

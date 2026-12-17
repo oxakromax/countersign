@@ -73,9 +73,6 @@ func Run(spec Spec, secrets [][]byte, stdout, stderr io.Writer, watcher *sigwatc
 	}
 	cmd := exec.Command(spec.Path, spec.Args...)
 	cmd.Dir = spec.Dir
-	// Own process group: terminal-generated signals reach only vb, which
-	// forwards them once to the child's group.
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	if len(spec.Env) > 0 || len(spec.UnsetEnv) > 0 {
 		cmd.Env = buildEnv(spec.Env, spec.UnsetEnv)
 	}
@@ -91,7 +88,7 @@ func Run(spec Spec, secrets [][]byte, stdout, stderr io.Writer, watcher *sigwatc
 	}
 	if watcher != nil {
 		if sig := watcher.AttachChild(cmd.Process); sig != nil {
-			sigwatch.SignalProcessGroup(cmd.Process.Pid, sig)
+			sigwatch.ForwardToChild(cmd.Process.Pid, sig)
 		}
 	}
 	err := cmd.Wait()
