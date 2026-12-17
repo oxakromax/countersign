@@ -1,0 +1,23 @@
+export const MAX_BODY_BYTES = 64 * 1024;
+
+export const PAIRING_TTL_SECONDS = 5 * 60;
+export const REQUEST_MIN_TTL_SECONDS = 30;
+export const REQUEST_MAX_TTL_SECONDS = 900;
+export const MAX_PENDING_REQUESTS = 10;
+export const MAX_WAIT_SECONDS = 25;
+
+export const RATE_LIMIT_MAX = 60;
+export const RATE_WINDOW_MS = 60_000;
+export const CREATE_RATE_LIMIT_MAX = 20;
+export const CREATE_RATE_WINDOW_MS = 60_000;
+
+export const ID_BYTES = 16;
+export const TOKEN_HASH_BYTES = 32;
+export const NONCE_BYTES = 12;
+export const MAC_BYTES = 32;
+export const MAX_NAME_BYTES = 256;
+export const MAX_PUSH_TOKEN_LENGTH = 4096;
+export const MAX_SPKI_BYTES = 512;
+export const MAX_BOX_BYTES = 64 * 1024;
+export const MAX_RESPONSE_BODY_BYTES = 64 * 1024;
+export const MAX_SIGNATURE_BYTES = 512;
