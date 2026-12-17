@@ -3,9 +3,11 @@ package runner
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"os/exec"
 	"strings"
 	"testing"
+	"time"
 )
 
 type failWriter struct{}
@@ -44,6 +46,37 @@ func TestWriteErrorWithNonZeroExitReturnsProcessCode(t *testing.T) {
 	}
 	if code != 7 {
 		t.Fatalf("código %d, quiero 7", code)
+	}
+}
+
+func TestBackgroundProcessDoesNotHoldRun(t *testing.T) {
+	sh, err := exec.LookPath("sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Go solo distingue este caso si el comando terminó bien: con otro código
+	// se devuelve ese código, sin aviso.
+	for _, tc := range []struct {
+		exit   int
+		notice bool
+	}{{0, true}, {3, false}} {
+		script := fmt.Sprintf("sleep 20 & echo listo; exit %d", tc.exit)
+		spec := Spec{Path: sh, Args: []string{"-c", script}, Dir: t.TempDir()}
+		var outBuf, errBuf bytes.Buffer
+		start := time.Now()
+		code, runErr := Run(spec, nil, &outBuf, &errBuf, nil)
+		if runErr != nil || code != tc.exit {
+			t.Fatalf("código %d, error %v; quiero %d", code, runErr, tc.exit)
+		}
+		if elapsed := time.Since(start); elapsed > 10*time.Second {
+			t.Fatalf("esperó al proceso en segundo plano: %v", elapsed)
+		}
+		if outBuf.String() != "listo\n" {
+			t.Fatalf("salida %q", outBuf.String())
+		}
+		if strings.Contains(errBuf.String(), "segundo plano") != tc.notice || strings.Contains(errBuf.String(), "error escribiendo") {
+			t.Fatalf("salida %d: aviso inesperado: %q", tc.exit, errBuf.String())
+		}
 	}
 }
 

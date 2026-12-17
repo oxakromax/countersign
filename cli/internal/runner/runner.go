@@ -11,11 +11,16 @@ import (
 	"os/exec"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/oxakromax/vistobueno/cli/internal/envrules"
 	"github.com/oxakromax/vistobueno/cli/internal/redact"
 	"github.com/oxakromax/vistobueno/cli/internal/sigwatch"
 )
+
+// outputGrace is how long Run keeps reading after the command exits. Without
+// it, a background process that inherited the output would keep vb waiting.
+const outputGrace = 2 * time.Second
 
 // EnvVar is one environment variable delivered to the child.
 type EnvVar struct {
@@ -87,6 +92,7 @@ func Run(spec Spec, secrets [][]byte, stdout, stderr io.Writer, watcher *sigwatc
 	}
 	cmd.Stdout = outR
 	cmd.Stderr = errR
+	cmd.WaitDelay = outputGrace
 	if err := cmd.Start(); err != nil {
 		_ = outR.Close()
 		_ = errR.Close()
@@ -105,7 +111,9 @@ func Run(spec Spec, secrets [][]byte, stdout, stderr io.Writer, watcher *sigwatc
 	errCloseErr := errR.Close()
 	if cmd.ProcessState != nil {
 		code := processExitCode(cmd.ProcessState)
-		if err != nil {
+		if errors.Is(err, exec.ErrWaitDelay) {
+			fmt.Fprintln(stderr, "Aviso: el comando terminó y dejó procesos en segundo plano; lo que escriban ahora no se muestra.")
+		} else if err != nil {
 			var ee *exec.ExitError
 			if !errors.As(err, &ee) {
 				fmt.Fprintln(stderr, "Aviso: hubo un error escribiendo la salida del comando; se devuelve su código real.")

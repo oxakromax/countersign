@@ -3,6 +3,7 @@ import { b64urlDecodeStrict, constantTimeEqual } from "./crypto";
 import {
   ABANDONED_AFTER_SECONDS,
   ACTIVITY_TOUCH_INTERVAL_SECONDS,
+  CLOCK_SKEW_SECONDS,
   CREATE_RATE_LIMIT_MAX,
   CREATE_RATE_WINDOW_MS,
   MAX_PENDING_REQUESTS,
@@ -603,7 +604,10 @@ export class Mailbox extends DurableObject<Env> {
 
     if (!Number.isSafeInteger(input.expiresAt)) return doFail(400, "bad_request");
     const ttl = input.expiresAt - nowSec;
-    if (ttl < REQUEST_MIN_TTL_SECONDS || ttl > REQUEST_MAX_TTL_SECONDS) {
+    if (
+      ttl < REQUEST_MIN_TTL_SECONDS - CLOCK_SKEW_SECONDS ||
+      ttl > REQUEST_MAX_TTL_SECONDS + CLOCK_SKEW_SECONDS
+    ) {
       return doFail(400, "bad_request");
     }
 

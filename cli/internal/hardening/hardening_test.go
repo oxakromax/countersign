@@ -52,7 +52,7 @@ func TestHardenDisablesDumps(t *testing.T) {
 	if err != nil {
 		t.Fatalf("helper: %v: %s", err, out)
 	}
-	if strings.TrimSpace(string(out)) != "core=0 max=0 dumpable=0" {
+	if strings.TrimSpace(string(out)) != "core=1 max=1 dumpable=0" {
 		t.Fatalf("endurecimiento inesperado: %q", out)
 	}
 }

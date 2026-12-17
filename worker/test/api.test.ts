@@ -747,7 +747,7 @@ describe("API del Worker", () => {
     expect(valid.response.status).toBe(201);
     expect(await valid.response.json()).toEqual({ pushed: false });
 
-    const invalidTtls = [now + 29, now + 901, now - 10, now, 1800000000.5, "300"];
+    const invalidTtls = [now + 20, now + 910, now - 10, now, 1800000000.5, "300"];
     for (const expiresAt of invalidTtls) {
       const bad = await api(`/v1/mailboxes/${mailbox.mailbox}/requests`, {
         method: "POST",
@@ -762,9 +762,10 @@ describe("API del Worker", () => {
       await expectJsonError(bad, 400, "bad_request");
     }
 
-    const minTtl = await postRequest(mailbox, { expiresAt: now + 30, id: newId() });
+    // Dentro de los 5 s de tolerancia entre relojes.
+    const minTtl = await postRequest(mailbox, { expiresAt: now + 28, id: newId() });
     expect(minTtl.response.status).toBe(201);
-    const maxTtl = await postRequest(mailbox, { expiresAt: now + 900, id: newId() });
+    const maxTtl = await postRequest(mailbox, { expiresAt: now + 903, id: newId() });
     expect(maxTtl.response.status).toBe(201);
 
     const invalidFields = [

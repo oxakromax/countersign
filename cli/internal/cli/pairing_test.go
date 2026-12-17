@@ -271,8 +271,12 @@ func TestPairingOfferChangedByWorker(t *testing.T) {
 	sp, pairToken, _ := newPhonePairing(t, p, "POCO falso")
 	altered := sp.Offer
 	altered.MAC = protocol.B64(make([]byte, 32))
+	// La CLI no recibe nada hasta que el celular subió su oferta: si no, podría
+	// detectar la alteración y borrar el buzón antes de esa subida.
+	offered := make(chan struct{})
 	fake.SetHook(func(w http.ResponseWriter, r *http.Request) bool {
 		if r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/pairing") {
+			<-offered
 			w.Header().Set("Content-Type", "application/json")
 			_ = json.NewEncoder(w).Encode(altered)
 			return true
@@ -280,6 +284,7 @@ func TestPairingOfferChangedByWorker(t *testing.T) {
 		return false
 	})
 	phoneOffer(t, fake, sp, pairToken, p.M)
+	close(offered)
 	res := awaitResult(t, done, 5*time.Second)
 	if res.code != ExitVerification {
 		t.Fatalf("código %d, quiero %d (err=%q)", res.code, ExitVerification, res.err)
