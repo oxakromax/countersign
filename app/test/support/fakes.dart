@@ -42,6 +42,7 @@ Future<Keys> testKeys() async {
 StoredPairing testStoredPairing({
   String workerUrl = testWorkerUrl,
   String pcName = 'PC de prueba',
+  List<StoredCredential> credentials = const <StoredCredential>[],
 }) {
   return StoredPairing(
     mailbox: testMailbox,
@@ -49,6 +50,7 @@ StoredPairing testStoredPairing({
     pcName: pcName,
     pcSigPub: testPcPub,
     pairSecret: testPairSecret,
+    credentials: credentials,
   );
 }
 
@@ -65,31 +67,39 @@ String nextTestId() {
   return b64Encode(bytes);
 }
 
+RequestInput testInput({
+  String name = 'NPM_TOKEN',
+  String label = 'Token de npm',
+  String type = inputTypeSecret,
+  String saved = 'npm-publicar',
+}) {
+  return RequestInput(name: name, label: label, type: type, saved: saved);
+}
+
 Future<RequestPayload> testPayload({
   String? id,
-  String kind = kindSecret,
-  String label = 'NPM_TOKEN',
   String reason = 'publicar el paquete',
   List<String> command = const ['npm', 'publish'],
+  List<RequestInput>? inputs,
   String cwd = '/tmp/demo',
   String host = 'pc',
   String requester = 'claude',
   required int createdAt,
   required int expiresAt,
 }) async {
+  final resolvedInputs = inputs ?? <RequestInput>[testInput()];
   return RequestPayload(
     v: protocolVersion,
     id: id ?? nextTestId(),
-    kind: kind,
-    label: kind == kindSecret ? label : '',
     reason: reason,
     command: command,
+    inputs: resolvedInputs,
     cwd: cwd,
     host: host,
     requester: requester,
     createdAt: createdAt,
     expiresAt: expiresAt,
-    ephPub: kind == kindSecret ? testPcEphPub : '',
+    ephPub: resolvedInputs.isEmpty ? '' : testPcEphPub,
   );
 }
 
@@ -138,11 +148,22 @@ Future<PendingRequest> testPendingRequest({
   return PendingRequest(pairing: resolvedPairing, request: request);
 }
 
-class SignCall {
-  SignCall(this.data, this.summary);
+String fakeEncode(Uint8List value, Uint8List aad) {
+  final obfuscated = value.map((byte) => byte ^ 0x5a).toList();
+  return '${b64Encode(aad)}:${b64Encode(obfuscated)}';
+}
 
-  final Uint8List data;
-  final String summary;
+Uint8List fakeDecode(String cipher, Uint8List aad) {
+  final parts = cipher.split(':');
+  if (parts.length != 2 || parts[0] != b64Encode(aad)) {
+    throw const SecurityException('error');
+  }
+  final data = b64Decode(parts[1]);
+  return Uint8List.fromList(data.map((byte) => byte ^ 0x5a).toList());
+}
+
+String fakeCipherFor(String mailbox, String name, String value) {
+  return fakeEncode(utf8Bytes(value), credentialAad(mailbox, name));
 }
 
 class FakeSecurityService implements SecurityService {
@@ -155,11 +176,31 @@ class FakeSecurityService implements SecurityService {
   String deviceNameValue = 'POCO de prueba ñ';
   int statusCalls = 0;
   int ensureKeyCalls = 0;
-  int signCalls = 0;
+  int authorizeCalls = 0;
+  int completeCalls = 0;
+  int cancelCalls = 0;
+  int encryptCalls = 0;
+  int decryptCalls = 0;
+  int reencryptCalls = 0;
   int deleteKeyCalls = 0;
-  final List<SignCall> signHistory = <SignCall>[];
+  final List<String> callOrder = <String>[];
+  final List<String> authorizeSummaries = <String>[];
+  final List<Uint8List> completeInputs = <Uint8List>[];
   final Map<String, String> storage = <String, String>{};
-  Future<SignOutcome> Function(Uint8List data, String summary)? onSign;
+
+  Future<AuthOutcome> Function(String summary)? onAuthorize;
+  Future<SignOutcome> Function(Uint8List data)? onComplete;
+  Future<String> Function(Uint8List value, Uint8List aad, String prompt)?
+  onEncryptCredential;
+  Future<Uint8List> Function(String ciphertext, Uint8List aad, String prompt)?
+  onDecryptCredential;
+  Future<String> Function(
+    String ciphertext,
+    Uint8List oldAad,
+    Uint8List newAad,
+    String prompt,
+  )?
+  onReencryptCredential;
 
   @override
   Future<SecurityStatus> status() async {
@@ -190,19 +231,91 @@ class FakeSecurityService implements SecurityService {
   }
 
   @override
-  Future<SignOutcome> signApproval({
-    required Uint8List data,
-    required String summary,
-  }) async {
-    signCalls++;
-    signHistory.add(SignCall(Uint8List.fromList(data), summary));
-    final handler = onSign;
+  Future<AuthOutcome> authorizeApproval({required String summary}) async {
+    authorizeCalls++;
+    callOrder.add('authorize');
+    authorizeSummaries.add(summary);
+    final handler = onAuthorize;
     if (handler != null) {
-      return handler(data, summary);
+      return handler(summary);
+    }
+    if (biometric != BiometricAvailability.available) {
+      return AuthOutcome.failure(
+        biometric == BiometricAvailability.changed ? 'changed' : 'unavailable',
+      );
+    }
+    return const AuthOutcome.success();
+  }
+
+  @override
+  Future<SignOutcome> completeApproval({required Uint8List data}) async {
+    completeCalls++;
+    callOrder.add('complete');
+    completeInputs.add(Uint8List.fromList(data));
+    final handler = onComplete;
+    if (handler != null) {
+      return handler(data);
     }
     return SignOutcome.success(
       Uint8List.fromList([0x30, 0x06, 0x02, 0x01, 0x01, 0x02, 0x01, 0x01]),
     );
+  }
+
+  @override
+  Future<void> cancelApproval() async {
+    cancelCalls++;
+    callOrder.add('cancel');
+  }
+
+  @override
+  Future<String> encryptCredential({
+    required Uint8List value,
+    required Uint8List aad,
+    required String prompt,
+  }) async {
+    encryptCalls++;
+    callOrder.add('encrypt');
+    final handler = onEncryptCredential;
+    if (handler != null) {
+      return handler(value, aad, prompt);
+    }
+    return fakeEncode(value, aad);
+  }
+
+  @override
+  Future<Uint8List> decryptCredential({
+    required String ciphertext,
+    required Uint8List aad,
+    required String prompt,
+  }) async {
+    decryptCalls++;
+    callOrder.add('decrypt');
+    final handler = onDecryptCredential;
+    if (handler != null) {
+      return handler(ciphertext, aad, prompt);
+    }
+    return fakeDecode(ciphertext, aad);
+  }
+
+  @override
+  Future<String> reencryptCredential({
+    required String ciphertext,
+    required Uint8List oldAad,
+    required Uint8List newAad,
+    required String prompt,
+  }) async {
+    reencryptCalls++;
+    callOrder.add('reencrypt');
+    final handler = onReencryptCredential;
+    if (handler != null) {
+      return handler(ciphertext, oldAad, newAad, prompt);
+    }
+    final value = fakeDecode(ciphertext, oldAad);
+    try {
+      return fakeEncode(value, newAad);
+    } finally {
+      value.fillRange(0, value.length, 0);
+    }
   }
 
   @override

@@ -301,12 +301,41 @@ void main() {
         ..remember(testMailbox, nextTestId(), 1800000000 + 60)
         ..remember(testMailbox, nextTestId(), 1800000000 + 500);
       final raw = encodeStoredState(
-        StoredState(pairings: [testStoredPairing()], answered: answered),
+        StoredState(
+          pairings: [
+            testStoredPairing(
+              credentials: [
+                StoredCredential(
+                  name: 'npm-publicar',
+                  cipher: fakeCipherFor(
+                    testMailbox,
+                    'npm-publicar',
+                    'valor-falso',
+                  ),
+                  savedAt: 1800000000,
+                  pairs: const [
+                    CredentialPair(program: '/usr/bin/npm', field: 'NPM_TOKEN'),
+                  ],
+                ),
+              ],
+            ),
+          ],
+          answered: answered,
+        ),
       );
       final decoded = StoredState.decode(raw, nowSeconds: 1800000000 + 100);
       expect(decoded.pairings, hasLength(1));
       expect(decoded.answered.toJson(), hasLength(1));
       expect(decoded.pairings.single.pcName, 'PC de prueba');
+      expect(decoded.pairings.single.credentials, hasLength(1));
+      expect(
+        decoded.pairings.single.credentials.single.hasPair(
+          '/usr/bin/npm',
+          'NPM_TOKEN',
+        ),
+        isTrue,
+      );
+      expect(raw.contains('valor-falso'), isFalse);
 
       expect(StoredState.decode(null, nowSeconds: 0).pairings, isEmpty);
       expect(StoredState.decode('{', nowSeconds: 0).pairings, isEmpty);

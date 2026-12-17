@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vistobueno/app.dart';
 import 'package:vistobueno/protocol/protocol.dart';
@@ -9,8 +10,12 @@ import 'package:vistobueno/services/security_service.dart';
 import 'package:vistobueno/services/worker_client.dart';
 import 'package:vistobueno/state/app_controller.dart';
 import 'package:vistobueno/state/stored_state.dart';
+import 'package:vistobueno/ui/credentials_screen.dart';
+import 'package:vistobueno/ui/home_screen.dart';
 import 'package:vistobueno/ui/pair_screen.dart';
 import 'package:vistobueno/ui/request_screen.dart';
+import 'package:vistobueno/ui/settings_screen.dart';
+import 'package:vistobueno/ui/theme.dart';
 
 import 'support/fakes.dart';
 
@@ -87,8 +92,62 @@ Future<RequestEnvelope> makeEnvelope({required RequestPayload payload}) async {
   );
 }
 
+StoredCredential credentialFor({
+  required String name,
+  required String value,
+  int savedAt = baseNow - 500,
+  int? lastUsedAt,
+  String? lastUsedProgram,
+  List<CredentialPair> pairs = const <CredentialPair>[],
+}) {
+  return StoredCredential(
+    name: name,
+    cipher: fakeCipherFor(testMailbox, name, value),
+    savedAt: savedAt,
+    lastUsedAt: lastUsedAt,
+    lastUsedProgram: lastUsedProgram,
+    pairs: pairs,
+  );
+}
+
+void useVectorSigner(FakeSecurityService security) {
+  security.onComplete = (data) async =>
+      SignOutcome.success(await signWithVectorPhoneKey(data));
+}
+
+void setViewport(WidgetTester tester, Size size) {
+  tester.view.physicalSize = size;
+  tester.view.devicePixelRatio = 1.0;
+  addTearDown(tester.view.resetPhysicalSize);
+  addTearDown(tester.view.resetDevicePixelRatio);
+}
+
 Future<void> pumpApp(WidgetTester tester, AppController controller) async {
   await tester.pumpWidget(VistobuenoApp(controller: controller));
+  await tester.pump();
+  await tester.pumpAndSettle();
+}
+
+Future<void> pumpScreen(
+  WidgetTester tester,
+  Widget home, {
+  Brightness brightness = Brightness.light,
+  double textScale = 1.0,
+}) async {
+  await tester.pumpWidget(
+    MaterialApp(
+      theme: buildVbTheme(brightness),
+      locale: const Locale('es', 'CL'),
+      supportedLocales: const [Locale('es', 'CL'), Locale('es')],
+      localizationsDelegates: GlobalMaterialLocalizations.delegates,
+      builder: (context, child) => MediaQuery(
+        data: MediaQuery.of(context)
+            .copyWith(textScaler: TextScaler.linear(textScale)),
+        child: child!,
+      ),
+      home: home,
+    ),
+  );
   await tester.pump();
   await tester.pumpAndSettle();
 }
@@ -131,13 +190,6 @@ void expectNoRawControls(WidgetTester tester) {
   }
 }
 
-Future<void> scrollAndTap(WidgetTester tester, Finder finder) async {
-  await tester.ensureVisible(finder);
-  await tester.pumpAndSettle();
-  await tester.tap(finder);
-  await tester.pumpAndSettle();
-}
-
 void backgroundApp(WidgetTester tester) {
   tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
   tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
@@ -148,12 +200,6 @@ void foregroundApp(WidgetTester tester) {
   tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
   tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
   tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
-}
-
-void useVectorSigner(FakeSecurityService security) {
-  security.onSign = (data, summary) async {
-    return SignOutcome.success(await signWithVectorPhoneKey(data));
-  };
 }
 
 String makeQr({
@@ -169,29 +215,56 @@ String makeQr({
   );
 }
 
+Future<void> scrollAndTap(WidgetTester tester, Finder finder) async {
+  await tester.ensureVisible(finder);
+  await tester.pumpAndSettle();
+  await tester.tap(finder);
+  await tester.pumpAndSettle();
+}
+
+Future<void> pumpRequest(WidgetTester tester, ScreenHarness h) async {
+  await pumpScreen(
+    tester,
+    RequestScreen(
+      controller: h.controller,
+      request: h.controller.pending.single,
+    ),
+  );
+}
+
 void main() {
-  testWidgets('Inicio vacío y sin conexión', (tester) async {
+  testWidgets('Inicio vacío, con PC sin solicitudes y sin conexión', (
+    tester,
+  ) async {
+    setViewport(tester, const Size(412, 915));
     final empty = await makeHarness(preload: false);
     await pumpApp(tester, empty.controller);
-    expect(find.text('Aún no hay ningún PC emparejado'), findsOneWidget);
-    expect(find.text('No hay solicitudes pendientes'), findsOneWidget);
+    expect(find.text('Empareja tu PC'), findsOneWidget);
     expect(find.byKey(const ValueKey('empty-pair-button')), findsOneWidget);
-    expect(find.byTooltip('Ajustes'), findsOneWidget);
+    expect(find.byKey(const ValueKey('nav-solicitudes')), findsOneWidget);
+    expect(find.byKey(const ValueKey('nav-credenciales')), findsOneWidget);
+    expect(find.byKey(const ValueKey('nav-pc')), findsOneWidget);
     expect(tester.takeException(), isNull);
     await cleanup(tester, empty.controller);
+
+    final paired = await makeHarness();
+    await pumpApp(tester, paired.controller);
+    expect(find.text('Nada por responder'), findsOneWidget);
+    expect(find.textContaining('Última conexión'), findsOneWidget);
+    await cleanup(tester, paired.controller);
 
     final offline = await makeHarness();
     offline.worker.offline = true;
     await offline.controller.refresh();
     await pumpApp(tester, offline.controller);
-    expect(find.text('Sin conexión'), findsOneWidget);
-    expect(find.text('PC de prueba'), findsOneWidget);
+    expect(find.text('Sin conexión. Reintentando.'), findsOneWidget);
     await cleanup(tester, offline.controller);
   });
 
   testWidgets(
     'Inicio muestra cuenta regresiva, desliza y vuelve a actualizar',
     (tester) async {
+      setViewport(tester, const Size(412, 915));
       final payload = await testPayload(
         createdAt: baseNow,
         expiresAt: baseNow + 125,
@@ -199,256 +272,426 @@ void main() {
       final envelope = await makeEnvelope(payload: payload);
       final h = await makeHarness(envelopes: [envelope]);
       await pumpApp(tester, h.controller);
-      expect(find.text('PC de prueba'), findsOneWidget);
-      expect(find.textContaining('NPM_TOKEN'), findsOneWidget);
-      expect(find.text('2:05 restantes'), findsOneWidget);
+      expect(find.text('1 solicitud'), findsOneWidget);
+      expect(find.textContaining('NPM_TOKEN'), findsNothing);
+      expect(find.text('Pide 1 secreto'), findsOneWidget);
+      expect(find.text('Vence en 2:05'), findsOneWidget);
 
       h.clock.advance(const Duration(seconds: 5));
       await tester.pump(const Duration(seconds: 1));
-      expect(find.text('2:00 restantes'), findsOneWidget);
+      expect(find.text('Vence en 2:00'), findsOneWidget);
 
-      // Deslizar hacia abajo recarga.
       final beforePull = h.worker.getRequestsCalls;
       await tester.fling(find.byType(ListView), const Offset(0, 300), 1000);
       await tester.pumpAndSettle();
       expect(h.worker.getRequestsCalls, greaterThan(beforePull));
 
-      // Volver a la app recarga.
       final beforeResume = h.worker.getRequestsCalls;
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
       await tester.pumpAndSettle();
       expect(h.worker.getRequestsCalls, greaterThan(beforeResume));
-
       await cleanup(tester, h.controller);
     },
   );
 
-  testWidgets('Solicitud muestra texto no confiable y comando completo', (
+  testWidgets('Solicitud escapa texto ajeno y señala el argumento invisible', (
     tester,
   ) async {
+    setViewport(tester, const Size(412, 915));
     final payload = await testPayload(
-      label: 'NPM_\u202ETOKEN',
       requester: 'cl\u0007aude',
       host: 'pc\u202E',
       reason: 'publicar <paquete> \u0007 y \u202Etrampa',
       command: const [
-        'npm',
-        'publish',
-        '--tag',
-        'valor\tcon\ttab',
-        '\u202Etxt',
-        'línea\nnueva',
+        '/usr/bin/find',
+        '/home/oxa/demo',
+        '-type',
+        'f',
+        '-name',
+        '*.log\u202Egol',
+        '-print',
       ],
       cwd: '/tmp/dir\u0000x',
+      inputs: [testInput(name: 'NPM_TOKEN', label: 'Token de npm', saved: '')],
       createdAt: baseNow,
       expiresAt: baseNow + 300,
     );
     final envelope = await makeEnvelope(payload: payload);
     final h = await makeHarness(envelopes: [envelope]);
+    useVectorSigner(h.security);
     await pumpApp(tester, h.controller);
-    await tester.tap(find.textContaining('NPM_'));
-    await tester.pumpAndSettle();
-
+    await scrollAndTap(tester, find.textContaining('publicar <paquete>'));
     expect(find.text('Solicitud'), findsOneWidget);
-    expect(find.textContaining('cl[U+0007]aude'), findsOneWidget);
-    expect(find.textContaining('pc[U+202E]'), findsOneWidget);
+    expect(find.textContaining('cl[U+0007]aude'), findsWidgets);
+    expect(find.textContaining('pc[U+202E]'), findsWidgets);
     expect(find.textContaining('publicar <paquete> [U+0007]'), findsOneWidget);
-    expect(find.textContaining('NPM_[U+202E]TOKEN'), findsWidgets);
-    expect(find.text('/tmp/dir[U+0000]x'), findsOneWidget);
-    expect(find.text('Comando completo'), findsOneWidget);
-    for (var i = 0; i < payload.command.length; i++) {
-      expect(find.byKey(ValueKey('command-arg-$i')), findsOneWidget);
-    }
-    expect(find.text('valor[U+0009]con[U+0009]tab'), findsOneWidget);
-    expect(find.text('[U+202E]txt'), findsOneWidget);
-    expect(find.text('línea[U+000A]nueva'), findsOneWidget);
-    expect(find.text('Aprobar'), findsOneWidget);
-    expect(find.text('Rechazar'), findsOneWidget);
+    expect(find.textContaining('/tmp/dir[U+0000]x'), findsOneWidget);
+    expect(find.text('Si apruebas, se ejecuta'), findsOneWidget);
+    expect(find.text('/usr/bin/find'), findsOneWidget);
+    expect(find.byKey(const ValueKey('command-arg-1')), findsOneWidget);
+    expect(find.byKey(const ValueKey('command-arg-6')), findsOneWidget);
+    expect(find.text('*.log[U+202E]gol'), findsOneWidget);
+    expect(find.byKey(const ValueKey('invisible-warning')), findsOneWidget);
+    expect(find.text('Está marcado en el argumento 5.'), findsOneWidget);
     expectNoRawControls(tester);
-    expect(tester.takeException(), isNull);
-    await cleanup(tester, h.controller);
-  });
-
-  testWidgets('Solicitud accesible con texto grande y tema oscuro', (
-    tester,
-  ) async {
-    final payload = await testPayload(
-      reason: ' motivo largo ' * 8,
-      command: const ['comando', '--opcion=valor-muy-largo-para-probar'],
-      createdAt: baseNow,
-      expiresAt: baseNow + 300,
-    );
-    final envelope = await makeEnvelope(payload: payload);
-    final h = await makeHarness(envelopes: [envelope]);
-    final pending = h.controller.pending.single;
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: ThemeData(useMaterial3: true, brightness: Brightness.dark),
-        home: Builder(
-          builder: (context) => MediaQuery(
-            data: MediaQuery.of(context)
-                .copyWith(textScaler: const TextScaler.linear(2.0)),
-            child: RequestScreen(controller: h.controller, request: pending),
-          ),
-        ),
-      ),
-    );
-    await tester.pumpAndSettle();
-    expect(find.text('Comando completo'), findsOneWidget);
-    expect(find.text('Aprobar'), findsOneWidget);
-    expect(find.text('Rechazar'), findsOneWidget);
-    expect(tester.takeException(), isNull);
-    await cleanup(tester, h.controller);
-  });
-
-  testWidgets('Campo secreto oculto y se limpia al enviar y cancelar', (
-    tester,
-  ) async {
-    final payload = await testPayload(
-      createdAt: baseNow,
-      expiresAt: baseNow + 300,
-    );
-    final envelope = await makeEnvelope(payload: payload);
-    final h = await makeHarness(envelopes: [envelope]);
-    final pending = h.controller.pending.single;
-    final completer = Completer<SignOutcome>();
-    h.security.onSign = (_, _) => completer.future;
-
-    await tester.pumpWidget(
-      MaterialApp(
-        home: RequestScreen(controller: h.controller, request: pending),
-      ),
-    );
-    await tester.pumpAndSettle();
-
-    final fieldFinder = find.byKey(const ValueKey('secret-field'));
-    final field = tester.widget<TextField>(fieldFinder);
-    expect(field.obscureText, isTrue);
-    expect(field.enableSuggestions, isFalse);
-    expect(field.autocorrect, isFalse);
-    expect(field.enableIMEPersonalizedLearning, isFalse);
-    expect(field.smartDashesType, SmartDashesType.disabled);
-    expect(field.smartQuotesType, SmartQuotesType.disabled);
-    expect(field.spellCheckConfiguration?.spellCheckEnabled, isFalse);
-    expect(field.autofillHints, isNull);
-
-    await tester.enterText(fieldFinder, 'secreto-falso-1');
-    final approveFinder = find.byKey(const ValueKey('approve-button'));
-    await tester.ensureVisible(approveFinder);
-    await tester.pumpAndSettle();
-    await tester.tap(approveFinder);
-    for (var i = 0; i < 20 && h.security.signCalls == 0; i++) {
-      await tester.pump(const Duration(milliseconds: 10));
-    }
-    await tester.pump();
-    expect(h.security.signCalls, 1);
-    expect(tester.widget<TextField>(fieldFinder).controller?.text, isEmpty);
-    for (final text in renderedTexts(tester)) {
-      expect(text.contains('secreto-falso-1'), isFalse);
-    }
-    final data = h.security.signHistory.single.data;
-    completer.complete(SignOutcome.success(await signWithVectorPhoneKey(data)));
-    await tester.pumpAndSettle();
-    expect(find.text('Solicitud ya respondida'), findsOneWidget);
-    expect(find.byKey(const ValueKey('secret-field')), findsNothing);
-    expect(h.worker.responseCalls, hasLength(1));
     await cleanup(tester, h.controller);
   });
 
   testWidgets(
-    'Solicitud se limpia al cancelar la huella y al pasar a segundo plano',
+    'Aprobar se bloquea hasta ver todo el comando y completar campos',
     (tester) async {
+      setViewport(tester, const Size(412, 915));
       final payload = await testPayload(
+        command: const [
+          '/usr/bin/find',
+          '/home/oxa/demo/tmp',
+          '-type',
+          'f',
+          '-name',
+          '*.log',
+          '-mtime',
+          '+30',
+          '-not',
+          '-path',
+          '*/conservar/*',
+          '-size',
+          '+1M',
+          '-print',
+          '-delete',
+          'extra1',
+          'extra2',
+          'extra3',
+          'extra4',
+          'extra5',
+          'extra6',
+          'extra7',
+          'extra8',
+          'extra9',
+          'extra10',
+          'extra11',
+          'extra12',
+          'extra13',
+          'extra14',
+          'extra15',
+        ],
+        inputs: [
+          testInput(
+            name: 'NPM_TOKEN',
+            label: 'Token de npm',
+            saved: 'npm-publicar',
+          ),
+        ],
         createdAt: baseNow,
         expiresAt: baseNow + 300,
       );
       final envelope = await makeEnvelope(payload: payload);
       final h = await makeHarness(envelopes: [envelope]);
-      final pending = h.controller.pending.single;
-      h.security.onSign = (_, _) async =>
-          const SignOutcome.failure('cancelled');
+      await pumpRequest(tester, h);
+      FilledButton approve() => tester.widget<FilledButton>(
+        find.byKey(const ValueKey('approve-button')),
+      );
+      expect(approve().onPressed, isNull);
+      expect(
+        find.textContaining('Desplázate para ver todo el comando'),
+        findsOneWidget,
+      );
 
-      await tester.pumpWidget(
-        MaterialApp(
-          home: RequestScreen(controller: h.controller, request: pending),
-        ),
+      await tester.enterText(
+        find.byKey(const ValueKey('input-field-NPM_TOKEN')),
+        'secreto-falso',
+      );
+      await tester.pump();
+      expect(approve().onPressed, isNull);
+      expect(find.textContaining('Falta'), findsNothing);
+
+      await tester.drag(
+        find.byType(SingleChildScrollView),
+        const Offset(0, -4000),
       );
       await tester.pumpAndSettle();
-
-      final fieldFinder = find.byKey(const ValueKey('secret-field'));
-      await tester.enterText(fieldFinder, 'secreto-cancelado');
-      await scrollAndTap(tester, find.byKey(const ValueKey('approve-button')));
-      expect(find.text('Aprobación cancelada.'), findsOneWidget);
-      expect(tester.widget<TextField>(fieldFinder).controller?.text, isEmpty);
-      expect(h.worker.responseCalls, isEmpty);
-
-      await tester.enterText(fieldFinder, 'secreto-fondo');
-      backgroundApp(tester);
-      await tester.pump();
-      expect(tester.widget<TextField>(fieldFinder).controller?.text, isEmpty);
-      for (final text in renderedTexts(tester)) {
-        expect(text.contains('secreto-fondo'), isFalse);
-      }
-      foregroundApp(tester);
-      await tester.pumpAndSettle();
+      expect(find.textContaining('Desplázate'), findsNothing);
+      expect(approve().onPressed, isNotNull);
       await cleanup(tester, h.controller);
     },
   );
 
-  testWidgets('Rechazar no pide huella y limpia el secreto', (tester) async {
+  testWidgets('Campos incompletos explican qué falta', (tester) async {
+    setViewport(tester, const Size(412, 915));
     final payload = await testPayload(
+      command: const ['true'],
+      inputs: [
+        testInput(name: 'A', label: 'Primero', type: inputTypeText, saved: ''),
+        testInput(name: 'B', label: 'Segundo', type: inputTypeText, saved: ''),
+      ],
       createdAt: baseNow,
       expiresAt: baseNow + 300,
     );
     final envelope = await makeEnvelope(payload: payload);
     final h = await makeHarness(envelopes: [envelope]);
-    final pending = h.controller.pending.single;
-    await tester.pumpWidget(
-      MaterialApp(
-        home: RequestScreen(controller: h.controller, request: pending),
-      ),
+    await pumpRequest(tester, h);
+    expect(
+      find.textContaining('Faltan 2 de 2 datos: Primero, Segundo'),
+      findsOneWidget,
     );
-    await tester.pumpAndSettle();
-
-    final fieldFinder = find.byKey(const ValueKey('secret-field'));
-    await tester.enterText(fieldFinder, 'no-lo-guardes');
-    await scrollAndTap(tester, find.byKey(const ValueKey('deny-button')));
-    expect(h.security.signCalls, 0);
-    expect(h.worker.responseCalls.single.response.alg, algHS256);
-    expect(find.text('Solicitud ya respondida'), findsOneWidget);
-    expect(find.textContaining('Rechazada'), findsOneWidget);
-    expect(find.byKey(const ValueKey('secret-field')), findsNothing);
-    for (final text in renderedTexts(tester)) {
-      expect(text.contains('no-lo-guardes'), isFalse);
-    }
+    await tester.enterText(find.byKey(const ValueKey('input-field-A')), 'uno');
+    await tester.pump();
+    expect(find.textContaining('Falta 1 de 2 datos: Segundo'), findsOneWidget);
+    await tester.enterText(find.byKey(const ValueKey('input-field-B')), 'dos');
+    await tester.pump();
+    final approve = tester.widget<FilledButton>(
+      find.byKey(const ValueKey('approve-button')),
+    );
+    expect(approve.onPressed, isNotNull);
     await cleanup(tester, h.controller);
   });
 
-  testWidgets('Vencimiento durante la escritura limpia el campo y bloquea', (
+  testWidgets('Par conocido viene elegido; par nuevo no elige nada y avisa', (
     tester,
   ) async {
+    setViewport(tester, const Size(412, 915));
+    final known = credentialFor(
+      name: 'npm-publicar',
+      value: 'valor-guardado-falso',
+      pairs: const [
+        CredentialPair(program: '/usr/bin/npm', field: 'NPM_TOKEN'),
+      ],
+    );
+    final payloadKnown = await testPayload(
+      command: const ['/usr/bin/npm', 'publish'],
+      inputs: [testInput(saved: 'npm-publicar')],
+      createdAt: baseNow,
+      expiresAt: baseNow + 300,
+    );
+    final hKnown = await makeHarness(
+      pairings: [
+        testStoredPairing(credentials: [known]),
+      ],
+      envelopes: [await makeEnvelope(payload: payloadKnown)],
+    );
+    await pumpRequest(tester, hKnown);
+    expect(find.text('Usar npm-publicar'), findsOneWidget);
+    expect(find.byKey(const ValueKey('input-field-NPM_TOKEN')), findsNothing);
+    expect(
+      find.byKey(const ValueKey('new-pair-warning-NPM_TOKEN')),
+      findsNothing,
+    );
+    expect(
+      tester
+          .widget<FilledButton>(find.byKey(const ValueKey('approve-button')))
+          .onPressed,
+      isNotNull,
+    );
+    expect(find.textContaining('valor-guardado-falso'), findsNothing);
+    await cleanup(tester, hKnown.controller);
+
+    final newPair = credentialFor(
+      name: 'npm-publicar',
+      value: 'valor-guardado-falso',
+      lastUsedProgram: '/usr/bin/npm',
+      pairs: const [
+        CredentialPair(program: '/usr/bin/npm', field: 'NPM_TOKEN'),
+      ],
+    );
+    final payloadNew = await testPayload(
+      command: const ['/usr/bin/curl', 'https://example.test'],
+      inputs: [testInput(saved: 'npm-publicar')],
+      createdAt: baseNow,
+      expiresAt: baseNow + 300,
+    );
+    final hNew = await makeHarness(
+      pairings: [
+        testStoredPairing(credentials: [newPair]),
+      ],
+      envelopes: [await makeEnvelope(payload: payloadNew)],
+    );
+    await pumpRequest(tester, hNew);
+    expect(
+      find.byKey(const ValueKey('new-pair-warning-NPM_TOKEN')),
+      findsOneWidget,
+    );
+    expect(
+      find.textContaining('npm-publicar nunca se ha usado con /usr/bin/curl'),
+      findsOneWidget,
+    );
+    expect(find.text('Usar npm-publicar con curl'), findsOneWidget);
+    expect(find.byKey(const ValueKey('input-field-NPM_TOKEN')), findsNothing);
+    final approve = tester.widget<FilledButton>(
+      find.byKey(const ValueKey('approve-button')),
+    );
+    expect(approve.onPressed, isNull);
+    await scrollAndTap(
+      tester,
+      find.byKey(const ValueKey('opt-saved-NPM_TOKEN')),
+    );
+    final approveAfter = tester.widget<FilledButton>(
+      find.byKey(const ValueKey('approve-button')),
+    );
+    expect(approveAfter.onPressed, isNotNull);
+    await cleanup(tester, hNew.controller);
+  });
+
+  testWidgets(
+    'Credencial inexistente muestra campo vacío y guardar apagado; se puede elegir otra',
+    (tester) async {
+      setViewport(tester, const Size(412, 915));
+      final payload = await testPayload(
+        inputs: [testInput(saved: 'npm-publicar')],
+        createdAt: baseNow,
+        expiresAt: baseNow + 300,
+      );
+      final h = await makeHarness(
+        envelopes: [await makeEnvelope(payload: payload)],
+      );
+      await pumpRequest(tester, h);
+      final field = find.byKey(const ValueKey('input-field-NPM_TOKEN'));
+      expect(field, findsOneWidget);
+      expect(tester.widget<TextField>(field).controller?.text, isEmpty);
+      final switchFinder = find.descendant(
+        of: find.byKey(const ValueKey('save-NPM_TOKEN')),
+        matching: find.byType(Switch),
+      );
+      expect(tester.widget<Switch>(switchFinder).value, isFalse);
+      expect(find.textContaining('Usar npm-publicar'), findsNothing);
+      await cleanup(tester, h.controller);
+
+      final other = credentialFor(
+        name: 'aws-clave',
+        value: 'otra-guardada',
+        pairs: const [
+          CredentialPair(program: '/usr/bin/npm', field: 'NPM_TOKEN'),
+        ],
+      );
+      final h2 = await makeHarness(
+        pairings: [
+          testStoredPairing(credentials: [other]),
+        ],
+        envelopes: [await makeEnvelope(payload: payload)],
+      );
+      await pumpRequest(tester, h2);
+      expect(
+        find.byKey(const ValueKey('opt-cred-NPM_TOKEN-aws-clave')),
+        findsOneWidget,
+      );
+      await scrollAndTap(
+        tester,
+        find.byKey(const ValueKey('opt-cred-NPM_TOKEN-aws-clave')),
+      );
+      expect(find.textContaining('Usar aws-clave'), findsOneWidget);
+      expect(find.byKey(const ValueKey('input-field-NPM_TOKEN')), findsNothing);
+      expect(
+        tester
+            .widget<FilledButton>(find.byKey(const ValueKey('approve-button')))
+            .onPressed,
+        isNotNull,
+      );
+      await cleanup(tester, h2.controller);
+    },
+  );
+
+  testWidgets('Rechazar está disponible desde el inicio y no pide huella', (
+    tester,
+  ) async {
+    setViewport(tester, const Size(412, 915));
     final payload = await testPayload(
+      command: const [
+        '/usr/bin/find',
+        '/a',
+        '/b',
+        '/c',
+        '/d',
+        '/e',
+        '/f',
+        '/g',
+        '/h',
+        '/i',
+        '/j',
+        '/k',
+        '/l',
+        '/m',
+        '/n',
+        '/o',
+        '/p',
+        '/q',
+        '/r',
+        '/s',
+        '/t',
+      ],
+      inputs: [testInput(saved: 'npm-publicar')],
+      createdAt: baseNow,
+      expiresAt: baseNow + 300,
+    );
+    final h = await makeHarness(
+      envelopes: [await makeEnvelope(payload: payload)],
+    );
+    await pumpRequest(tester, h);
+    final deny = tester.widget<OutlinedButton>(
+      find.byKey(const ValueKey('deny-button')),
+    );
+    expect(deny.onPressed, isNotNull);
+    expect(
+      find.textContaining('Desplázate para ver todo el comando'),
+      findsOneWidget,
+    );
+    await scrollAndTap(tester, find.byKey(const ValueKey('deny-button')));
+    expect(h.security.authorizeCalls, 0);
+    expect(h.worker.responseCalls.single.response.alg, algHS256);
+    expect(find.text('Rechazaste la solicitud'), findsOneWidget);
+    await cleanup(tester, h.controller);
+  });
+
+  testWidgets('Solicitud sin comando explica que no se puede comprobar', (
+    tester,
+  ) async {
+    setViewport(tester, const Size(412, 915));
+    final payload = await testPayload(
+      reason: '¿Borro la rama feature/vieja?',
+      command: const [],
+      inputs: const [],
+      createdAt: baseNow,
+      expiresAt: baseNow + 300,
+    );
+    final h = await makeHarness(
+      envelopes: [await makeEnvelope(payload: payload)],
+    );
+    useVectorSigner(h.security);
+    await pumpRequest(tester, h);
+    expect(find.byKey(const ValueKey('no-command-note')), findsOneWidget);
+    expect(
+      find.textContaining('no puede comprobar qué hará claude después'),
+      findsOneWidget,
+    );
+    expect(find.text('Si apruebas, se ejecuta'), findsNothing);
+    final approve = tester.widget<FilledButton>(
+      find.byKey(const ValueKey('approve-button')),
+    );
+    expect(approve.onPressed, isNotNull);
+    await scrollAndTap(tester, find.byKey(const ValueKey('approve-button')));
+    expect(find.text('Aprobaste la solicitud'), findsOneWidget);
+    expect(find.textContaining('Tu respuesta se envió a pc'), findsOneWidget);
+    await cleanup(tester, h.controller);
+  });
+
+  testWidgets('Vencimiento mientras se escribe borra lo escrito', (
+    tester,
+  ) async {
+    setViewport(tester, const Size(412, 915));
+    final payload = await testPayload(
+      inputs: [testInput(saved: 'npm-publicar')],
       createdAt: baseNow,
       expiresAt: baseNow + 3,
     );
-    final envelope = await makeEnvelope(payload: payload);
-    final h = await makeHarness(envelopes: [envelope]);
-    final pending = h.controller.pending.single;
-    await tester.pumpWidget(
-      MaterialApp(
-        home: RequestScreen(controller: h.controller, request: pending),
-      ),
+    final h = await makeHarness(
+      envelopes: [await makeEnvelope(payload: payload)],
     );
-    await tester.pump(const Duration(milliseconds: 100));
-
-    final fieldFinder = find.byKey(const ValueKey('secret-field'));
-    await tester.enterText(fieldFinder, 'vencido-mientras-escribo');
+    await pumpRequest(tester, h);
+    final field = find.byKey(const ValueKey('input-field-NPM_TOKEN'));
+    await tester.enterText(field, 'vencido-mientras-escribo');
     h.clock.advance(const Duration(seconds: 4));
     await tester.pump(const Duration(seconds: 1));
-    expect(find.text('Solicitud vencida'), findsOneWidget);
-    expect(find.byKey(const ValueKey('secret-field')), findsNothing);
+    expect(find.text('La solicitud venció'), findsOneWidget);
+    expect(find.textContaining('Lo que escribiste se borró'), findsOneWidget);
+    expect(find.byKey(const ValueKey('input-field-NPM_TOKEN')), findsNothing);
     expect(find.byKey(const ValueKey('approve-button')), findsNothing);
-    expect(find.byKey(const ValueKey('deny-button')), findsNothing);
     expect(h.worker.responseCalls, isEmpty);
     for (final text in renderedTexts(tester)) {
       expect(text.contains('vencido-mientras-escribo'), isFalse);
@@ -457,138 +700,380 @@ void main() {
   });
 
   testWidgets(
-    'Huella no disponible deshabilita aprobar pero permite rechazar',
+    'Secreto: se muestra solo manteniendo pulsado; guardar apagado por defecto; limpia al enviar/cancelar/fondo',
     (tester) async {
+      setViewport(tester, const Size(412, 915));
       final payload = await testPayload(
+        inputs: [testInput(saved: 'npm-publicar')],
+        createdAt: baseNow,
+        expiresAt: baseNow + 300,
+      );
+      final h = await makeHarness(
+        envelopes: [await makeEnvelope(payload: payload)],
+      );
+      final completer = Completer<AuthOutcome>();
+      h.security.onAuthorize = (_) => completer.future;
+      useVectorSigner(h.security);
+      await pumpRequest(tester, h);
+      final fieldFinder = find.byKey(const ValueKey('input-field-NPM_TOKEN'));
+      TextField field() => tester.widget<TextField>(fieldFinder);
+      expect(field().obscureText, isTrue);
+      expect(field().enableSuggestions, isFalse);
+      expect(field().autocorrect, isFalse);
+      expect(field().enableIMEPersonalizedLearning, isFalse);
+      expect(field().spellCheckConfiguration?.spellCheckEnabled, isFalse);
+      expect(field().autofillHints, isNull);
+      expect(
+        tester
+            .widget<Switch>(
+              find.descendant(
+                of: find.byKey(const ValueKey('save-NPM_TOKEN')),
+                matching: find.byType(Switch),
+              ),
+            )
+            .value,
+        isFalse,
+      );
+
+      await tester.enterText(fieldFinder, 'secreto-falso-1');
+      final reveal = find.byKey(const ValueKey('reveal-NPM_TOKEN'));
+      expect(tester.getSize(reveal).width, greaterThanOrEqualTo(48));
+      final gesture = await tester.startGesture(tester.getCenter(reveal));
+      await tester.pump();
+      expect(field().obscureText, isFalse);
+      await gesture.up();
+      await tester.pump();
+      expect(field().obscureText, isTrue);
+
+      await scrollAndTap(tester, find.byKey(const ValueKey('approve-button')));
+      expect(h.security.authorizeCalls, 1);
+      expect(field().controller?.text, isEmpty);
+      final data = h.security.completeInputs;
+      expect(data, isEmpty);
+      completer.complete(const AuthOutcome.success());
+      await tester.pumpAndSettle();
+      expect(find.text('Aprobaste la solicitud'), findsOneWidget);
+      expect(fieldFinder, findsNothing);
+      expect(h.worker.responseCalls, hasLength(1));
+      for (final text in renderedTexts(tester)) {
+        expect(text.contains('secreto-falso-1'), isFalse);
+      }
+      await cleanup(tester, h.controller);
+
+      // Cancelar huella y pasar a segundo plano limpian el campo.
+      final h2 = await makeHarness(
+        envelopes: [await makeEnvelope(payload: payload)],
+      );
+      h2.security.onAuthorize = (_) async =>
+          const AuthOutcome.failure('cancelled');
+      await pumpRequest(tester, h2);
+      await tester.enterText(fieldFinder, 'secreto-cancelado');
+      await scrollAndTap(tester, find.byKey(const ValueKey('approve-button')));
+      expect(find.textContaining('Aprobación cancelada'), findsOneWidget);
+      expect(field().controller?.text, isEmpty);
+      expect(h2.worker.responseCalls, isEmpty);
+
+      await tester.enterText(fieldFinder, 'secreto-fondo');
+      backgroundApp(tester);
+      await tester.pump();
+      expect(field().controller?.text, isEmpty);
+      foregroundApp(tester);
+      await tester.pumpAndSettle();
+      await cleanup(tester, h2.controller);
+    },
+  );
+
+  testWidgets(
+    'Huella no disponible, ya respondida, sin conexión y huellas cambiadas',
+    (tester) async {
+      setViewport(tester, const Size(412, 915));
+      final payload = await testPayload(
+        inputs: [testInput(saved: 'npm-publicar')],
         createdAt: baseNow,
         expiresAt: baseNow + 300,
       );
       final envelope = await makeEnvelope(payload: payload);
-      final h = await makeHarness(envelopes: [envelope]);
-      final pending = h.controller.pending.single;
-      h.security.biometric = BiometricAvailability.unavailable;
-      await h.controller.checkSecurityStatus();
 
-      await tester.pumpWidget(
-        MaterialApp(
-          home: RequestScreen(controller: h.controller, request: pending),
-        ),
-      );
-      await tester.pumpAndSettle();
+      final unavailable = await makeHarness(envelopes: [envelope]);
+      unavailable.security.biometric = BiometricAvailability.unavailable;
+      await unavailable.controller.checkSecurityStatus();
+      await pumpRequest(tester, unavailable);
       expect(find.text('Huella no disponible'), findsOneWidget);
-      final approveButton = tester.widget<FilledButton>(
-        find.byKey(const ValueKey('approve-button')),
+      expect(
+        tester
+            .widget<FilledButton>(find.byKey(const ValueKey('approve-button')))
+            .onPressed,
+        isNull,
       );
-      expect(approveButton.onPressed, isNull);
-      final denyButton = tester.widget<OutlinedButton>(
-        find.byKey(const ValueKey('deny-button')),
+      expect(
+        tester
+            .widget<OutlinedButton>(find.byKey(const ValueKey('deny-button')))
+            .onPressed,
+        isNotNull,
       );
-      expect(denyButton.onPressed, isNotNull);
-
       await scrollAndTap(tester, find.byKey(const ValueKey('deny-button')));
-      expect(h.security.signCalls, 0);
-      expect(find.text('Solicitud ya respondida'), findsOneWidget);
+      expect(unavailable.security.authorizeCalls, 0);
+      expect(find.text('Rechazaste la solicitud'), findsOneWidget);
+      await cleanup(tester, unavailable.controller);
+
+      final answered = await makeHarness(envelopes: [envelope]);
+      useVectorSigner(answered.security);
+      answered.worker.uploadResult = ResponseUploadResult.alreadyAnswered;
+      await pumpRequest(tester, answered);
+      await tester.enterText(
+        find.byKey(const ValueKey('input-field-NPM_TOKEN')),
+        'secreto',
+      );
+      await scrollAndTap(tester, find.byKey(const ValueKey('approve-button')));
+      expect(find.text('Esta solicitud ya fue respondida'), findsOneWidget);
+      expect(answered.controller.isAnswered(testMailbox, payload.id), isTrue);
+      await cleanup(tester, answered.controller);
+
+      final offline = await makeHarness(envelopes: [envelope]);
+      final pending = offline.controller.pending.single;
+      offline.worker.offline = true;
+      await offline.controller.refresh();
+      expect(offline.controller.offline, isTrue);
+      await pumpScreen(
+        tester,
+        RequestScreen(controller: offline.controller, request: pending),
+      );
+      expect(find.text('Sin conexión. Reintentando.'), findsOneWidget);
+      expect(
+        find.text('Podrás responder cuando vuelva la conexión.'),
+        findsOneWidget,
+      );
+      expect(
+        tester
+            .widget<FilledButton>(find.byKey(const ValueKey('approve-button')))
+            .onPressed,
+        isNull,
+      );
+      expect(
+        tester
+            .widget<OutlinedButton>(find.byKey(const ValueKey('deny-button')))
+            .onPressed,
+        isNull,
+      );
+      await cleanup(tester, offline.controller);
+
+      final changed = await makeHarness(envelopes: [envelope]);
+      changed.security.onAuthorize = (_) async =>
+          const AuthOutcome.failure('changed');
+      await pumpRequest(tester, changed);
+      await tester.enterText(
+        find.byKey(const ValueKey('input-field-NPM_TOKEN')),
+        'secreto',
+      );
+      await scrollAndTap(tester, find.byKey(const ValueKey('approve-button')));
+      expect(changed.controller.requiresRepair, isTrue);
+      expect(
+        find.text('Cambiaron las huellas de este celular'),
+        findsOneWidget,
+      );
+      expect(find.byKey(const ValueKey('repair-pair-button')), findsOneWidget);
+      await cleanup(tester, changed.controller);
+    },
+  );
+
+  testWidgets(
+    'Credenciales: lista sin valores, agregar, reemplazar, renombrar y borrar',
+    (tester) async {
+      setViewport(tester, const Size(412, 915));
+      final credential = credentialFor(
+        name: 'npm-publicar',
+        value: 'valor-super-secreto-falso',
+        savedAt: baseNow - 86400 * 2,
+        lastUsedAt: baseNow - 100,
+        lastUsedProgram: '/usr/bin/npm',
+        pairs: const [
+          CredentialPair(program: '/usr/bin/npm', field: 'NPM_TOKEN'),
+        ],
+      );
+      final h = await makeHarness(
+        pairings: [
+          testStoredPairing(credentials: [credential]),
+        ],
+      );
+      await pumpApp(tester, h.controller);
+      await tester.tap(find.byKey(const ValueKey('nav-credenciales')));
+      await tester.pumpAndSettle();
+      expect(find.text('Credenciales'), findsWidgets);
+      expect(find.text('npm-publicar'), findsOneWidget);
+      expect(find.textContaining('Guardada el'), findsOneWidget);
+      expect(find.textContaining('Usada'), findsOneWidget);
+      for (final text in renderedTexts(tester)) {
+        expect(text.contains('valor-super-secreto-falso'), isFalse);
+      }
+
+      // Agregar
+      await scrollAndTap(
+        tester,
+        find.byKey(const ValueKey('add-credential-button')),
+      );
+      await tester.enterText(
+        find.byKey(const ValueKey('credential-name-field')),
+        'aws-clave',
+      );
+      await tester.enterText(
+        find.byKey(const ValueKey('credential-value-field')),
+        'valor-aws-falso',
+      );
+      await scrollAndTap(
+        tester,
+        find.byKey(const ValueKey('save-credential-button')),
+      );
+      expect(h.controller.credentialsFor(testMailbox), hasLength(2));
+      expect(find.text('aws-clave'), findsOneWidget);
+      for (final text in renderedTexts(tester)) {
+        expect(text.contains('valor-aws-falso'), isFalse);
+      }
+
+      // Reemplazar
+      await scrollAndTap(
+        tester,
+        find.byKey(const ValueKey('credential-menu-$testMailbox-npm-publicar')),
+      );
+      await scrollAndTap(
+        tester,
+        find.byKey(const ValueKey('credential-replace-option')),
+      );
+      await tester.enterText(
+        find.byKey(const ValueKey('credential-value-field')),
+        'valor-reemplazado',
+      );
+      await scrollAndTap(
+        tester,
+        find.byKey(const ValueKey('save-credential-button')),
+      );
+      expect(h.security.encryptCalls, 2);
+
+      // Renombrar
+      await scrollAndTap(
+        tester,
+        find.byKey(const ValueKey('credential-menu-$testMailbox-aws-clave')),
+      );
+      await scrollAndTap(
+        tester,
+        find.byKey(const ValueKey('credential-rename-option')),
+      );
+      await tester.enterText(
+        find.byKey(const ValueKey('rename-credential-field')),
+        'aws-otra',
+      );
+      await scrollAndTap(
+        tester,
+        find.byKey(const ValueKey('confirm-rename-credential-button')),
+      );
+      expect(
+        h.controller.credentialsFor(testMailbox).map((c) => c.name),
+        containsAll(['npm-publicar', 'aws-otra']),
+      );
+      expect(h.security.reencryptCalls, 1);
+
+      // Borrar
+      await scrollAndTap(
+        tester,
+        find.byKey(const ValueKey('credential-menu-$testMailbox-aws-otra')),
+      );
+      await scrollAndTap(
+        tester,
+        find.byKey(const ValueKey('credential-delete-option')),
+      );
+      await scrollAndTap(
+        tester,
+        find.byKey(const ValueKey('confirm-delete-credential-button')),
+      );
+      expect(h.controller.credentialsFor(testMailbox).map((c) => c.name), [
+        'npm-publicar',
+      ]);
+      expect(find.text('Credencial borrada.'), findsOneWidget);
       await cleanup(tester, h.controller);
     },
   );
 
-  testWidgets('Ya respondida al recibir 409 del Worker', (tester) async {
-    final payload = await testPayload(
-      createdAt: baseNow,
-      expiresAt: baseNow + 300,
-    );
-    final envelope = await makeEnvelope(payload: payload);
-    final h = await makeHarness(envelopes: [envelope]);
-    useVectorSigner(h.security);
-    h.worker.uploadResult = ResponseUploadResult.alreadyAnswered;
-    final pending = h.controller.pending.single;
-
-    await tester.pumpWidget(
-      MaterialApp(
-        home: RequestScreen(controller: h.controller, request: pending),
-      ),
-    );
-    await tester.pumpAndSettle();
-    await tester.enterText(
-      find.byKey(const ValueKey('secret-field')),
-      'secreto-viejo',
-    );
-    await scrollAndTap(tester, find.byKey(const ValueKey('approve-button')));
-    expect(find.text('Solicitud ya respondida'), findsOneWidget);
-    expect(
-      find.textContaining('Ya respondiste esta solicitud'),
-      findsOneWidget,
-    );
-    expect(h.controller.isAnswered(testMailbox, payload.id), isTrue);
-    await cleanup(tester, h.controller);
-  });
-
-  testWidgets('Huella cambiada exige volver a emparejar', (tester) async {
-    final h = await makeHarness();
-    h.security.biometric = BiometricAvailability.changed;
-    await h.controller.refresh();
-    expect(h.controller.requiresRepair, isTrue);
-    await pumpApp(tester, h.controller);
-    expect(find.text('Vuelve a emparejar'), findsOneWidget);
-    expect(find.byKey(const ValueKey('repair-pair-button')), findsOneWidget);
-    await cleanup(tester, h.controller);
-
-    final payload = await testPayload(
-      createdAt: baseNow,
-      expiresAt: baseNow + 300,
-    );
-    final envelope = await makeEnvelope(payload: payload);
-    final h2 = await makeHarness(envelopes: [envelope]);
-    h2.security.onSign = (_, _) async => const SignOutcome.failure('changed');
-    final pending = h2.controller.pending.single;
-    await tester.pumpWidget(
-      MaterialApp(
-        home: RequestScreen(controller: h2.controller, request: pending),
-      ),
-    );
-    await tester.pumpAndSettle();
-    await tester.enterText(find.byKey(const ValueKey('secret-field')), 'falso');
-    await scrollAndTap(tester, find.byKey(const ValueKey('approve-button')));
-    expect(h2.controller.requiresRepair, isTrue);
-    expect(find.text('Vuelve a emparejar'), findsOneWidget);
-    expect(find.byKey(const ValueKey('request-repair-button')), findsOneWidget);
-    await cleanup(tester, h2.controller);
-  });
-
-  testWidgets('Emparejar escanea QR, muestra PC y código de 6 dígitos', (
-    tester,
-  ) async {
-    final h = await makeHarness(preload: false);
-    final qr = makeQr(pcName: 'PC\u202Efalso');
-    await tester.pumpWidget(
-      MaterialApp(
-        home: PairScreen(
-          controller: h.controller,
-          scannerBuilder: (context, onDetected) => ElevatedButton(
-            key: const ValueKey('fake-scan'),
-            onPressed: () => onDetected(qr),
-            child: const Text('Escanear QR'),
+  testWidgets(
+    'Emparejar: código, No coincide borra buzón y llaves, Ya confirmé vuelve',
+    (tester) async {
+      setViewport(tester, const Size(412, 915));
+      final h = await makeHarness(preload: false);
+      var currentQr = makeQr(pcName: 'PC\u202Efalso');
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildVbTheme(Brightness.light),
+          home: Builder(
+            builder: (context) => Center(
+              child: ElevatedButton(
+                key: const ValueKey('open-pair'),
+                onPressed: () => Navigator.of(context).push<void>(
+                  MaterialPageRoute<void>(
+                    builder: (_) => PairScreen(
+                      controller: h.controller,
+                      scannerBuilder: (context, onDetected) => ElevatedButton(
+                        key: const ValueKey('fake-scan'),
+                        onPressed: () => onDetected(currentQr),
+                        child: const Text('Escanear QR'),
+                      ),
+                    ),
+                  ),
+                ),
+                child: const Text('Abrir emparejar'),
+              ),
+            ),
           ),
         ),
-      ),
-    );
-    await tester.pumpAndSettle();
-    await scrollAndTap(tester, find.byKey(const ValueKey('fake-scan')));
-    expect(find.text('PC[U+202E]falso'), findsOneWidget);
-    expect(find.byKey(const ValueKey('pairing-sas')), findsOneWidget);
-    expect(find.text('0 7 7 0 9 2'), findsOneWidget);
-    expect(h.worker.pairingCalls, hasLength(1));
-    expect(h.controller.pairings, hasLength(1));
-    await cleanup(tester, h.controller);
-  });
+      );
+      await tester.tap(find.byKey(const ValueKey('open-pair')));
+      await tester.pumpAndSettle();
+      await scrollAndTap(tester, find.byKey(const ValueKey('fake-scan')));
+      expect(find.text('Compara este código con el de tu PC'), findsOneWidget);
+      expect(find.byKey(const ValueKey('pairing-sas')), findsOneWidget);
+      expect(find.text('077 092'), findsOneWidget);
+      expect(find.textContaining('PC[U+202E]falso'), findsWidgets);
+      expect(
+        find.byKey(const ValueKey('pair-no-match-button')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('pair-confirmed-button')),
+        findsOneWidget,
+      );
+      expect(find.textContaining('lo confirma'), findsNothing);
+      expect(h.controller.pairings, hasLength(1));
+
+      await scrollAndTap(
+        tester,
+        find.byKey(const ValueKey('pair-confirmed-button')),
+      );
+      expect(find.text('Abrir emparejar'), findsOneWidget);
+      expect(h.controller.pairings, hasLength(1));
+
+      // No coincide: borra buzón local y remoto, y llaves si era el último.
+      await tester.tap(find.byKey(const ValueKey('open-pair')));
+      await tester.pumpAndSettle();
+      currentQr = makeQr(pcName: 'PC nuevo');
+      await scrollAndTap(tester, find.byKey(const ValueKey('fake-scan')));
+      expect(h.controller.pairings, hasLength(1));
+      await scrollAndTap(
+        tester,
+        find.byKey(const ValueKey('pair-no-match-button')),
+      );
+      expect(h.controller.pairings, isEmpty);
+      expect(h.worker.deletedMailboxes, isNotEmpty);
+      expect(h.security.deleteKeyCalls, 1);
+      await cleanup(tester, h.controller);
+    },
+  );
 
   testWidgets('Emparejar rechaza QR inválido, vencido y falta de hardware', (
     tester,
   ) async {
+    setViewport(tester, const Size(412, 915));
     final h = await makeHarness(preload: false);
     var currentQr = 'no-es-un-qr';
     await tester.pumpWidget(
       MaterialApp(
+        theme: buildVbTheme(Brightness.light),
         home: PairScreen(
           controller: h.controller,
           scannerBuilder: (context, onDetected) => ElevatedButton(
@@ -620,33 +1105,32 @@ void main() {
     await scrollAndTap(tester, find.byKey(const ValueKey('fake-scan')));
     expect(find.textContaining('clave protegida por hardware'), findsOneWidget);
     expect(h.worker.pairingCalls, isEmpty);
-    expect(h.controller.pairings, isEmpty);
     await cleanup(tester, h.controller);
   });
 
-  testWidgets('Ajustes desempareja con confirmación', (tester) async {
+  testWidgets('PC desempareja con confirmación', (tester) async {
+    setViewport(tester, const Size(412, 915));
     final h = await makeHarness();
     await pumpApp(tester, h.controller);
-    await tester.tap(find.byTooltip('Ajustes'));
+    await tester.tap(find.byKey(const ValueKey('nav-pc')));
     await tester.pumpAndSettle();
-    expect(find.text('Ajustes'), findsOneWidget);
+    expect(find.text('PC'), findsWidgets);
     expect(find.text('PC de prueba'), findsOneWidget);
-
-    final unpairButton = find.byKey(
+    final unpair = find.byKey(
       ValueKey('unpair-${testStoredPairing().mailbox}'),
     );
-    await tester.tap(unpairButton);
-    await tester.pumpAndSettle();
+    await scrollAndTap(tester, unpair);
     expect(find.text('¿Desemparejar este PC?'), findsOneWidget);
-    await tester.tap(find.text('Cancelar'));
-    await tester.pumpAndSettle();
+    expect(find.textContaining('credenciales guardadas'), findsOneWidget);
+    await scrollAndTap(tester, find.text('Cancelar'));
     expect(h.controller.pairings, hasLength(1));
     expect(h.worker.deleteCalls, 0);
 
-    await tester.tap(unpairButton);
-    await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const ValueKey('confirm-unpair-button')));
-    await tester.pumpAndSettle();
+    await scrollAndTap(tester, unpair);
+    await scrollAndTap(
+      tester,
+      find.byKey(const ValueKey('confirm-unpair-button')),
+    );
     expect(h.controller.pairings, isEmpty);
     expect(h.worker.deletedMailboxes, [testMailbox]);
     expect(h.security.deleteKeyCalls, 1);
@@ -656,20 +1140,359 @@ void main() {
   });
 
   testWidgets('Notificación de push abre la solicitud', (tester) async {
+    setViewport(tester, const Size(412, 915));
     final payload = await testPayload(
       createdAt: baseNow,
       expiresAt: baseNow + 300,
     );
-    final envelope = await makeEnvelope(payload: payload);
-    final h = await makeHarness(envelopes: [envelope]);
+    final h = await makeHarness(
+      envelopes: [await makeEnvelope(payload: payload)],
+    );
     await pumpApp(tester, h.controller);
-    expect(find.text('Inicio'), findsOneWidget);
     h.push.openedController.add(
       PushTarget(mailbox: testMailbox, requestId: payload.id),
     );
     await tester.pumpAndSettle();
     expect(find.text('Solicitud'), findsOneWidget);
-    expect(find.text('Quién pide'), findsOneWidget);
+    expect(find.textContaining('pide un dato'), findsOneWidget);
     await cleanup(tester, h.controller);
+  });
+
+  testWidgets('Etiquetas de TalkBack y objetivos de 48 dp', (tester) async {
+    setViewport(tester, const Size(412, 915));
+    final payload = await testPayload(
+      inputs: [testInput(saved: '')],
+      createdAt: baseNow,
+      expiresAt: baseNow + 300,
+    );
+    final h = await makeHarness(
+      pairings: [
+        testStoredPairing(
+          credentials: [
+            credentialFor(name: 'npm-publicar', value: 'valor-falso'),
+          ],
+        ),
+      ],
+      envelopes: [await makeEnvelope(payload: payload)],
+    );
+    await pumpRequest(tester, h);
+    expect(find.byTooltip('Volver'), findsOneWidget);
+    final eyeSemantics = tester.widget<Semantics>(
+      find
+          .ancestor(
+            of: find.byKey(const ValueKey('reveal-NPM_TOKEN')),
+            matching: find.byType(Semantics),
+          )
+          .first,
+    );
+    expect(
+      eyeSemantics.properties.label,
+      'Mantén pulsado para mostrar el valor',
+    );
+    for (final key in [
+      const ValueKey('approve-button'),
+      const ValueKey('deny-button'),
+      const ValueKey('reveal-NPM_TOKEN'),
+    ]) {
+      final size = tester.getSize(find.byKey(key));
+      expect(size.width, greaterThanOrEqualTo(48));
+      expect(size.height, greaterThanOrEqualTo(48));
+    }
+    await cleanup(tester, h.controller);
+
+    final credentials = await makeHarness(
+      pairings: [
+        testStoredPairing(
+          credentials: [
+            credentialFor(name: 'npm-publicar', value: 'valor-falso'),
+          ],
+        ),
+      ],
+    );
+    await pumpScreen(
+      tester,
+      CredentialsScreen(controller: credentials.controller),
+    );
+    expect(find.byTooltip('Opciones de npm-publicar'), findsOneWidget);
+    final menuSize = tester.getSize(
+      find.byKey(const ValueKey('credential-menu-$testMailbox-npm-publicar')),
+    );
+    expect(menuSize.width, greaterThanOrEqualTo(48));
+    expect(menuSize.height, greaterThanOrEqualTo(48));
+    await cleanup(tester, credentials.controller);
+  });
+
+  testWidgets('Todas las pantallas sin desbordes en claro/oscuro al 200 %', (
+    tester,
+  ) async {
+    final payload = await testPayload(
+      reason: 'Publicar la versión 1.2.0 con un motivo largo para probar',
+      command: const [
+        '/usr/bin/npm',
+        'publish',
+        '--access',
+        'public',
+        '--tag',
+        'latest',
+      ],
+      inputs: [
+        testInput(
+          name: 'NPM_TOKEN',
+          label: 'Token de npm',
+          saved: 'npm-publicar',
+        ),
+        testInput(
+          name: 'NPM_USER',
+          label: 'Usuario de npm',
+          type: inputTypeText,
+          saved: '',
+        ),
+      ],
+      createdAt: baseNow,
+      expiresAt: baseNow + 300,
+    );
+    final envelope = await makeEnvelope(payload: payload);
+    for (final size in const [Size(412, 915), Size(360, 640)]) {
+      for (final brightness in Brightness.values) {
+        setViewport(tester, size);
+        final h = await makeHarness(
+          pairings: [
+            testStoredPairing(
+              credentials: [
+                credentialFor(
+                  name: 'npm-publicar',
+                  value: 'valor-falso',
+                  pairs: const [
+                    CredentialPair(program: '/usr/bin/npm', field: 'NPM_TOKEN'),
+                  ],
+                ),
+              ],
+            ),
+          ],
+          envelopes: [envelope],
+        );
+        await pumpScreen(
+          tester,
+          RequestScreen(
+            controller: h.controller,
+            request: h.controller.pending.single,
+          ),
+          brightness: brightness,
+          textScale: 2.0,
+        );
+        expect(
+          tester.takeException(),
+          isNull,
+          reason: 'solicitud $size $brightness',
+        );
+        await cleanup(tester, h.controller);
+
+        final home = await makeHarness(envelopes: [envelope]);
+        await pumpScreen(
+          tester,
+          HomeScreen(controller: home.controller),
+          brightness: brightness,
+          textScale: 2.0,
+        );
+        expect(
+          tester.takeException(),
+          isNull,
+          reason: 'inicio $size $brightness',
+        );
+        await cleanup(tester, home.controller);
+
+        final creds = await makeHarness(
+          pairings: [
+            testStoredPairing(
+              credentials: [
+                credentialFor(
+                  name: 'npm-publicar',
+                  value: 'valor-falso',
+                  lastUsedAt: baseNow - 10,
+                  lastUsedProgram: '/usr/bin/npm',
+                ),
+              ],
+            ),
+          ],
+        );
+        await pumpScreen(
+          tester,
+          CredentialsScreen(controller: creds.controller),
+          brightness: brightness,
+          textScale: 2.0,
+        );
+        expect(
+          tester.takeException(),
+          isNull,
+          reason: 'credenciales $size $brightness',
+        );
+        await cleanup(tester, creds.controller);
+
+        final pc = await makeHarness();
+        await pumpScreen(
+          tester,
+          SettingsScreen(controller: pc.controller),
+          brightness: brightness,
+          textScale: 2.0,
+        );
+        expect(tester.takeException(), isNull, reason: 'pc $size $brightness');
+        await cleanup(tester, pc.controller);
+      }
+    }
+  });
+
+  testWidgets('Estados, aviso y emparejar sin desbordes a 360x640 al 200 %', (
+    tester,
+  ) async {
+    for (final brightness in Brightness.values) {
+      setViewport(tester, const Size(360, 640));
+
+      final warningPayload = await testPayload(
+        command: const ['/usr/bin/curl', 'https://example.test'],
+        inputs: [
+          testInput(
+            name: 'NPM_TOKEN',
+            label: 'Token de npm',
+            saved: 'npm-publicar',
+          ),
+          testInput(
+            name: 'REGION',
+            label: 'Región',
+            type: inputTypeText,
+            saved: '',
+          ),
+        ],
+        createdAt: baseNow,
+        expiresAt: baseNow + 300,
+      );
+      final warning = await makeHarness(
+        pairings: [
+          testStoredPairing(
+            credentials: [
+              credentialFor(
+                name: 'npm-publicar',
+                value: 'valor-falso',
+                pairs: const [
+                  CredentialPair(program: '/usr/bin/npm', field: 'NPM_TOKEN'),
+                ],
+              ),
+            ],
+          ),
+        ],
+        envelopes: [await makeEnvelope(payload: warningPayload)],
+      );
+      await pumpScreen(
+        tester,
+        RequestScreen(
+          controller: warning.controller,
+          request: warning.controller.pending.single,
+        ),
+        brightness: brightness,
+        textScale: 2.0,
+      );
+      expect(tester.takeException(), isNull, reason: 'aviso $brightness');
+      await cleanup(tester, warning.controller);
+
+      final pair = await makeHarness(preload: false);
+      await pumpScreen(
+        tester,
+        PairScreen(
+          controller: pair.controller,
+          scannerBuilder: (context, onDetected) => ElevatedButton(
+            onPressed: () => onDetected(makeQr(pcName: 'oxa-pc')),
+            child: const Text('Escanear'),
+          ),
+        ),
+        brightness: brightness,
+        textScale: 2.0,
+      );
+      await scrollAndTap(tester, find.text('Escanear'));
+      expect(find.byKey(const ValueKey('pairing-sas')), findsOneWidget);
+      expect(tester.takeException(), isNull, reason: 'emparejar $brightness');
+      await cleanup(tester, pair.controller);
+
+      final basePayload = await testPayload(
+        reason: '¿Borro la rama feature/vieja?',
+        command: const [],
+        inputs: const [],
+        createdAt: baseNow,
+        expiresAt: baseNow + 300,
+      );
+      final approved = await makeHarness(
+        envelopes: [await makeEnvelope(payload: basePayload)],
+      );
+      useVectorSigner(approved.security);
+      await pumpScreen(
+        tester,
+        RequestScreen(
+          controller: approved.controller,
+          request: approved.controller.pending.single,
+        ),
+        brightness: brightness,
+        textScale: 2.0,
+      );
+      await scrollAndTap(tester, find.byKey(const ValueKey('approve-button')));
+      expect(find.text('Aprobaste la solicitud'), findsOneWidget);
+      expect(tester.takeException(), isNull, reason: 'aprobada $brightness');
+      await cleanup(tester, approved.controller);
+
+      final rejected = await makeHarness(
+        envelopes: [await makeEnvelope(payload: basePayload)],
+      );
+      await pumpScreen(
+        tester,
+        RequestScreen(
+          controller: rejected.controller,
+          request: rejected.controller.pending.single,
+        ),
+        brightness: brightness,
+        textScale: 2.0,
+      );
+      await scrollAndTap(tester, find.byKey(const ValueKey('deny-button')));
+      expect(find.text('Rechazaste la solicitud'), findsOneWidget);
+      expect(tester.takeException(), isNull, reason: 'rechazada $brightness');
+      await cleanup(tester, rejected.controller);
+
+      final expired = await makeHarness();
+      final expiredPayload = await testPayload(
+        command: const ['true'],
+        inputs: const [],
+        createdAt: baseNow,
+        expiresAt: baseNow + 2,
+      );
+      final expiredEnvelope = await makeEnvelope(payload: expiredPayload);
+      expired.worker.envelopesByMailbox[testMailbox] = [expiredEnvelope];
+      await expired.controller.refresh();
+      await pumpScreen(
+        tester,
+        RequestScreen(
+          controller: expired.controller,
+          request: expired.controller.pending.single,
+        ),
+        brightness: brightness,
+        textScale: 2.0,
+      );
+      expired.clock.advance(const Duration(seconds: 4));
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.text('La solicitud venció'), findsOneWidget);
+      expect(tester.takeException(), isNull, reason: 'vencida $brightness');
+      await cleanup(tester, expired.controller);
+
+      final repair = await makeHarness();
+      repair.security.biometric = BiometricAvailability.changed;
+      await repair.controller.checkSecurityStatus();
+      await pumpScreen(
+        tester,
+        HomeScreen(controller: repair.controller),
+        brightness: brightness,
+        textScale: 2.0,
+      );
+      expect(
+        find.text('Cambiaron las huellas de este celular'),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull, reason: 'reparar $brightness');
+      await cleanup(tester, repair.controller);
+    }
   });
 }

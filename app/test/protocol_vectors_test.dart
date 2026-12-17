@@ -2,9 +2,9 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:cryptography/cryptography.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pointycastle/ecc/curves/prime256v1.dart';
-import 'package:cryptography/cryptography.dart';
 import 'package:vistobueno/protocol/protocol.dart';
 
 Uint8List seq(int start, int length) {
@@ -112,8 +112,6 @@ void main() {
     final expectedRequest = vectors['request'] as Map<String, dynamic>;
     expect(request.payload.v, expectedRequest['v']);
     expect(request.payload.id, expectedRequest['id']);
-    expect(request.payload.kind, expectedRequest['kind']);
-    expect(request.payload.label, expectedRequest['label']);
     expect(request.payload.reason, expectedRequest['reason']);
     expect(request.payload.command, expectedRequest['command']);
     expect(request.payload.cwd, expectedRequest['cwd']);
@@ -122,13 +120,23 @@ void main() {
     expect(request.payload.createdAt, expectedRequest['createdAt']);
     expect(request.payload.expiresAt, expectedRequest['expiresAt']);
     expect(request.payload.ephPub, expectedRequest['ephPub']);
+    final expectedInputs = expectedRequest['inputs'] as List<dynamic>;
+    expect(request.payload.inputs, hasLength(expectedInputs.length));
+    for (var i = 0; i < expectedInputs.length; i++) {
+      final expected = expectedInputs[i] as Map<String, dynamic>;
+      final input = request.payload.inputs[i];
+      expect(input.name, expected['name']);
+      expect(input.label, expected['label']);
+      expect(input.type, expected['type']);
+      expect(input.saved, expected['saved']);
+    }
 
-    final secret = utf8.encode(vectors['secretUtf8'] as String);
+    final values = (vectors['values'] as List<dynamic>).cast<String>();
     final prepared = await prepareApproval(
       mailbox: mailbox,
       request: request,
       decidedAt: now + 5,
-      secret: Uint8List.fromList(secret),
+      values: values,
       ephemeralSeed: b64Decode(vectors['phoneEphPriv'] as String),
       nonce: seq(0xd0, 12),
     );
@@ -153,10 +161,10 @@ void main() {
       keys: keys,
       phoneSpki: spki,
       mailbox: mailbox,
-      kind: request.payload.kind,
       id: request.id,
       requestHash: request.requestHash,
       expiresAt: request.expiresAt,
+      inputs: request.payload.inputs,
       response: WireResponse(
         body: approve['body'] as String,
         alg: approve['alg'] as String,
@@ -166,16 +174,16 @@ void main() {
       pcEphemeralPrivateKey: b64Decode(vectors['pcEphPriv'] as String),
     );
     expect(verifiedApprove.decision, decisionApprove);
-    expect(utf8.decode(verifiedApprove.secret!), vectors['secretUtf8']);
+    expect(verifiedApprove.values, values);
 
     final verifiedDeny = await verifyResponse(
       keys: keys,
       phoneSpki: spki,
       mailbox: mailbox,
-      kind: request.payload.kind,
       id: request.id,
       requestHash: request.requestHash,
       expiresAt: request.expiresAt,
+      inputs: request.payload.inputs,
       response: WireResponse(
         body: deny['body'] as String,
         alg: deny['alg'] as String,
@@ -184,7 +192,7 @@ void main() {
       nowSeconds: now + 6,
     );
     expect(verifiedDeny.decision, decisionDeny);
-    expect(verifiedDeny.secret, isNull);
+    expect(verifiedDeny.values, isNull);
   });
 
   test('QR de emparejamiento con vectores', () async {
@@ -203,10 +211,5 @@ void main() {
     expect(b64Encode(invite.pairSecret), vectors['pairSecret']);
     expect(b64Encode(invite.keys.kMeta), vectors['kMeta']);
     expect(invite.workerUrl.toString(), 'https://vb.example.workers.dev');
-
-    await expectLater(
-      parsePairingQr(payload, allowLocalHttp: true),
-      completion(isA<PairingInvite>()),
-    );
   });
 }

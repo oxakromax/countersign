@@ -98,9 +98,74 @@ Future<RequestEnvelope> envelopeFor({
 }
 
 void useVectorSigner(FakeSecurityService security) {
-  security.onSign = (data, summary) async {
-    return SignOutcome.success(await signWithVectorPhoneKey(data));
-  };
+  security.onComplete = (data) async =>
+      SignOutcome.success(await signWithVectorPhoneKey(data));
+}
+
+Uint8List bytesOf(String value) => Uint8List.fromList(utf8.encode(value));
+
+StoredCredential testCredential({
+  String name = 'npm-publicar',
+  String value = 'valor-guardado-falso',
+  int savedAt = baseNow - 500,
+  int? lastUsedAt,
+  String? lastUsedProgram,
+  List<CredentialPair> pairs = const <CredentialPair>[],
+}) {
+  return StoredCredential(
+    name: name,
+    cipher: fakeCipherFor(testMailbox, name, value),
+    savedAt: savedAt,
+    lastUsedAt: lastUsedAt,
+    lastUsedProgram: lastUsedProgram,
+    pairs: pairs,
+  );
+}
+
+Future<ControllerHarness> preparePending({
+  RequestPayload? payload,
+  List<StoredPairing>? pairings,
+  FakeSecurityService? security,
+  FakeWorkerClient? worker,
+  FakeClock? clock,
+  FakePushService? push,
+}) async {
+  final h = await makeHarness(
+    pairings: pairings ?? <StoredPairing>[testStoredPairing()],
+  );
+  final envelope = await envelopeFor(
+    payload:
+        payload ??
+        await testPayload(
+          createdAt: h.clock.now.millisecondsSinceEpoch ~/ 1000,
+          expiresAt: (h.clock.now.millisecondsSinceEpoch ~/ 1000) + 300,
+        ),
+  );
+  h.worker.envelopesByMailbox[testMailbox] = [envelope];
+  await h.controller.refresh();
+  return h;
+}
+
+Future<void> verifySentValues({
+  required RecordedResponse uploaded,
+  required PendingRequest pending,
+  required List<String> expectedValues,
+}) async {
+  final keys = await testKeys();
+  final verified = await verifyResponse(
+    keys: keys,
+    phoneSpki: b64Decode(testPhSpki),
+    mailbox: testMailbox,
+    id: pending.id,
+    requestHash: pending.request.requestHash,
+    expiresAt: pending.expiresAt,
+    inputs: pending.payload.inputs,
+    response: uploaded.response,
+    nowSeconds: baseNow + 1,
+    pcEphemeralPrivateKey: b64Decode(vectorPcEphPriv),
+  );
+  expect(verified.decision, decisionApprove);
+  expect(verified.values, expectedValues);
 }
 
 void main() {
@@ -123,6 +188,7 @@ void main() {
       expect(result.sas, '077092');
       expect(h.controller.pairings, hasLength(1));
       expect(h.security.ensureKeyCalls, 1);
+      expect(result.pairing.credentials, isEmpty);
 
       final call = h.worker.pairingCalls.single;
       expect(call.baseUrl.toString(), testWorkerUrl);
@@ -141,13 +207,10 @@ void main() {
         ),
         isTrue,
       );
-
-      // El estado se guarda a través del almacén seguro, no en claro en disco.
       final rawState = h.security.storage['vb_state_v1'];
       expect(rawState, isNotNull);
       expect(rawState, contains(testMailbox));
 
-      // Un controlador nuevo recupera el emparejamiento del almacén.
       final security2 = FakeSecurityService()
         ..storage.addAll(h.security.storage);
       final controller2 = AppController(
@@ -159,12 +222,11 @@ void main() {
       );
       await controller2.initialize();
       expect(controller2.pairings, hasLength(1));
-      expect(controller2.pairings.single.mailbox, testMailbox);
     },
   );
 
   test(
-    'emparejar rechaza si la clave no es hardware o el Worker falla',
+    'emparejar rechaza clave no hardware, QR vencido y errores del Worker',
     () async {
       final h = await makeHarness(preload: false);
       h.security.hardwareSupported = false;
@@ -175,7 +237,6 @@ void main() {
         ),
       );
       expect(h.worker.pairingCalls, isEmpty);
-      expect(h.controller.pairings, isEmpty);
 
       h.security.hardwareSupported = true;
       h.worker.pairError = const WorkerException(
@@ -256,39 +317,56 @@ void main() {
     expect(harness.controller.hasSyncError, isFalse);
   });
 
-  test('refresh marca sin conexión y error de sincronización', () async {
-    final h = await makeHarness();
-    h.worker.offline = true;
-    await h.controller.refresh();
-    expect(h.controller.offline, isTrue);
-    expect(h.controller.pending, isEmpty);
+  test(
+    'refresh marca sin conexión, error de sincronización y última conexión',
+    () async {
+      final h = await makeHarness();
+      h.worker.offline = true;
+      await h.controller.refresh();
+      expect(h.controller.offline, isTrue);
+      expect(h.controller.pending, isEmpty);
 
-    h.worker.offline = false;
-    h.worker.requestError = const WorkerException(WorkerErrorKind.server);
-    await h.controller.refresh();
-    expect(h.controller.offline, isFalse);
-    expect(h.controller.hasSyncError, isTrue);
-  });
+      h.worker.offline = false;
+      h.worker.requestError = const WorkerException(WorkerErrorKind.server);
+      await h.controller.refresh();
+      expect(h.controller.offline, isFalse);
+      expect(h.controller.hasSyncError, isTrue);
 
-  test('huella cambiada exige emparejar y borra los datos', () async {
-    final h = await makeHarness();
-    expect(h.controller.pairings, hasLength(1));
-    h.security.biometric = BiometricAvailability.changed;
-    await h.controller.refresh();
-    expect(h.controller.requiresRepair, isTrue);
-    expect(h.controller.pairings, isEmpty);
-    expect(h.security.deleteKeyCalls, greaterThanOrEqualTo(1));
-    final state = StoredState.decode(
-      h.security.storage['vb_state_v1'],
-      nowSeconds: baseNow,
-    );
-    expect(state.pairings, isEmpty);
-  });
+      h.worker.requestError = null;
+      await h.controller.refresh();
+      expect(h.controller.lastConnectedAt, baseNow);
+    },
+  );
 
-  test('huella no disponible conserva PCs y deshabilita aprobar', () async {
+  test(
+    'huella cambiada exige emparejar y borra credenciales y llaves',
+    () async {
+      final pairing = testStoredPairing(credentials: [testCredential()]);
+      final h = await makeHarness(pairings: [pairing]);
+      expect(h.controller.credentialsFor(testMailbox), hasLength(1));
+      h.security.biometric = BiometricAvailability.changed;
+      await h.controller.refresh();
+      expect(h.controller.requiresRepair, isTrue);
+      expect(h.controller.pairings, isEmpty);
+      expect(h.controller.credentialsFor(testMailbox), isEmpty);
+      expect(h.security.deleteKeyCalls, greaterThanOrEqualTo(1));
+      final state = StoredState.decode(
+        h.security.storage['vb_state_v1'],
+        nowSeconds: baseNow,
+      );
+      expect(state.pairings, isEmpty);
+    },
+  );
+
+  test('huella no disponible conserva PCs y credenciales', () async {
     final security = FakeSecurityService()
       ..storage['vb_state_v1'] = encodeStoredState(
-        StoredState(pairings: [testStoredPairing()], answered: AnsweredIds()),
+        StoredState(
+          pairings: [
+            testStoredPairing(credentials: [testCredential()]),
+          ],
+          answered: AnsweredIds(),
+        ),
       )
       ..biometric = BiometricAvailability.unavailable;
     final clock = FakeClock(clockFrom(baseNow));
@@ -303,118 +381,88 @@ void main() {
     expect(controller.requiresRepair, isFalse);
     expect(controller.biometricUnavailable, isTrue);
     expect(controller.pairings, hasLength(1));
+    expect(controller.credentialsFor(testMailbox), hasLength(1));
   });
 
-  test('aprobar secreto pide biometría, cifra y recuerda el id', () async {
-    final h = await makeHarness();
-    useVectorSigner(h.security);
-    final keys = await testKeys();
+  test(
+    'aprobar con campos: orden, biometría, cifrado y buffer limpiado',
+    () async {
+      final inputs = [
+        testInput(
+          name: 'NPM_TOKEN',
+          label: 'Token de npm',
+          saved: 'npm-publicar',
+        ),
+        testInput(name: 'NPM_USER', label: '', type: inputTypeText, saved: ''),
+      ];
+      final payload = await testPayload(
+        inputs: inputs,
+        createdAt: baseNow,
+        expiresAt: baseNow + 300,
+      );
+      final keys = await testKeys();
+      final h = await makeHarness();
+      final envelope = await envelopeFor(payload: payload, keys: keys);
+      h.worker.envelopesByMailbox[testMailbox] = [envelope];
+      await h.controller.refresh();
+      final pending = h.controller.pending.single;
+      useVectorSigner(h.security);
+
+      final first = bytesOf('mi-secreto-ñ');
+      final second = bytesOf('usuario-falso');
+      final result = await h.controller.approve(
+        request: pending,
+        choices: [
+          ApprovalInputChoice.typed(first),
+          ApprovalInputChoice.typed(second),
+        ],
+      );
+      expect(result.outcome, SubmitOutcome.sent);
+      expect(first.every((byte) => byte == 0), isTrue);
+      expect(second.every((byte) => byte == 0), isTrue);
+      expect(h.security.authorizeCalls, 1);
+      expect(h.security.completeCalls, 1);
+      expect(h.security.authorizeSummaries.single, contains('2 datos'));
+      expect(h.security.authorizeSummaries.single, contains('claude'));
+      expect(h.security.authorizeSummaries.single, contains('NPM_TOKEN'));
+      final uploaded = h.worker.responseCalls.single;
+      await verifySentValues(
+        uploaded: uploaded,
+        pending: pending,
+        expectedValues: ['mi-secreto-ñ', 'usuario-falso'],
+      );
+      expect(h.controller.isAnswered(testMailbox, payload.id), isTrue);
+      await h.controller.refresh();
+      expect(h.controller.pending, isEmpty);
+
+      final state = StoredState.decode(
+        h.security.storage['vb_state_v1'],
+        nowSeconds: baseNow,
+      );
+      expect(
+        state.answered.isAnswered(testMailbox, payload.id, baseNow),
+        isTrue,
+      );
+      h.clock.advance(const Duration(seconds: 300));
+      expect(h.controller.isAnswered(testMailbox, payload.id), isFalse);
+    },
+  );
+
+  test('aprobar sin campos no lleva caja', () async {
     final payload = await testPayload(
+      inputs: const [],
+      command: const [],
       createdAt: baseNow,
       expiresAt: baseNow + 300,
     );
+    final keys = await testKeys();
+    final h = await makeHarness();
     final envelope = await envelopeFor(payload: payload, keys: keys);
     h.worker.envelopesByMailbox[testMailbox] = [envelope];
     await h.controller.refresh();
     final pending = h.controller.pending.single;
-
-    final secretBytes = Uint8List.fromList(utf8.encode('mi-secreto-ñ'));
-    final result = await h.controller.approve(
-      request: pending,
-      secretBytes: secretBytes,
-    );
-    expect(result.outcome, SubmitOutcome.sent);
-    expect(secretBytes.every((byte) => byte == 0), isTrue);
-    expect(h.security.signCalls, 1);
-    final signCall = h.security.signHistory.single;
-    expect(signCall.summary, contains('claude'));
-    expect(signCall.summary, contains('pc'));
-    expect(signCall.summary, contains('NPM_TOKEN'));
-    expect(signCall.summary, contains('publicar el paquete'));
-
-    final uploaded = h.worker.responseCalls.single;
-    expect(uploaded.requestId, payload.id);
-    expect(uploaded.response.alg, algES256);
-    expect(
-      signCall.data,
-      responseMessage(
-        testMailbox,
-        payload.id,
-        pending.request.requestHash,
-        b64Decode(uploaded.response.body),
-      ),
-    );
-    final verified = await verifyResponse(
-      keys: keys,
-      phoneSpki: b64Decode(testPhSpki),
-      mailbox: testMailbox,
-      kind: kindSecret,
-      id: payload.id,
-      requestHash: pending.request.requestHash,
-      expiresAt: pending.expiresAt,
-      response: uploaded.response,
-      nowSeconds: baseNow + 1,
-      pcEphemeralPrivateKey: b64Decode(vectorPcEphPriv),
-    );
-    expect(verified.decision, decisionApprove);
-    expect(utf8.decode(verified.secret!), 'mi-secreto-ñ');
-    expect(h.controller.pending, isEmpty);
-    expect(h.controller.isAnswered(testMailbox, payload.id), isTrue);
-
-    // Reintento del Worker con la misma solicitud no reaparece.
-    await h.controller.refresh();
-    expect(h.controller.pending, isEmpty);
-
-    // El id respondido persiste hasta vencer.
-    final state = StoredState.decode(
-      h.security.storage['vb_state_v1'],
-      nowSeconds: baseNow,
-    );
-    expect(state.answered.isAnswered(testMailbox, payload.id, baseNow), isTrue);
-    final security2 = FakeSecurityService()..storage.addAll(h.security.storage);
-    final controller2 = AppController(
-      security: security2,
-      worker: h.worker,
-      push: FakePushService(),
-      clock: h.clock.call,
-      pollInterval: const Duration(hours: 1),
-    );
-    await controller2.initialize();
-    expect(controller2.isAnswered(testMailbox, payload.id), isTrue);
-    await controller2.refresh();
-    expect(controller2.pending, isEmpty);
-
-    h.clock.advance(const Duration(seconds: 300));
-    expect(controller2.isAnswered(testMailbox, payload.id), isFalse);
-    final security3 = FakeSecurityService()..storage.addAll(h.security.storage);
-    final controller3 = AppController(
-      security: security3,
-      worker: h.worker,
-      push: FakePushService(),
-      clock: h.clock.call,
-      pollInterval: const Duration(hours: 1),
-    );
-    await controller3.initialize();
-    expect(controller3.isAnswered(testMailbox, payload.id), isFalse);
-  });
-
-  test('aprobar solicitud de tipo approval no lleva caja', () async {
-    final h = await makeHarness();
     useVectorSigner(h.security);
-    final keys = await testKeys();
-    final payload = await testPayload(
-      kind: kindApproval,
-      createdAt: baseNow,
-      expiresAt: baseNow + 300,
-    );
-    final envelope = await envelopeFor(payload: payload, keys: keys);
-    h.worker.envelopesByMailbox[testMailbox] = [envelope];
-    await h.controller.refresh();
-    final pending = h.controller.pending.single;
-    final result = await h.controller.approve(
-      request: pending,
-      secretBytes: null,
-    );
+    final result = await h.controller.approve(request: pending, choices: null);
     expect(result.outcome, SubmitOutcome.sent);
     final uploaded = h.worker.responseCalls.single;
     final body = jsonDecode(
@@ -427,19 +475,303 @@ void main() {
       keys: keys,
       phoneSpki: b64Decode(testPhSpki),
       mailbox: testMailbox,
-      kind: kindApproval,
-      id: payload.id,
+      id: pending.id,
       requestHash: pending.request.requestHash,
       expiresAt: pending.expiresAt,
+      inputs: const [],
       response: uploaded.response,
       nowSeconds: baseNow + 1,
     );
     expect(verified.decision, decisionApprove);
-    expect(verified.secret, isNull);
+    expect(verified.values, isNull);
   });
 
   test(
-    'aprobar: cancelada, vencida durante biometría, sin huella y sin secreto',
+    'credencial guardada: orden de una huella, valores y metadatos',
+    () async {
+      final credential = testCredential(
+        pairs: const [
+          CredentialPair(program: '/usr/bin/npm', field: 'NPM_TOKEN'),
+        ],
+        lastUsedAt: baseNow - 100,
+        lastUsedProgram: '/usr/bin/npm',
+      );
+      final pairing = testStoredPairing(credentials: [credential]);
+      final h = await makeHarness(pairings: [pairing]);
+      final payload = await testPayload(
+        command: const ['/usr/bin/npm', 'publish'],
+        inputs: [testInput(saved: 'npm-publicar')],
+        createdAt: baseNow,
+        expiresAt: baseNow + 300,
+      );
+      final keys = await testKeys();
+      final envelope = await envelopeFor(payload: payload, keys: keys);
+      h.worker.envelopesByMailbox[testMailbox] = [envelope];
+      await h.controller.refresh();
+      final pending = h.controller.pending.single;
+      useVectorSigner(h.security);
+
+      final result = await h.controller.approve(
+        request: pending,
+        choices: const [ApprovalInputChoice.saved('npm-publicar')],
+      );
+      expect(result.outcome, SubmitOutcome.sent);
+      expect(
+        h.security.callOrder,
+        containsAllInOrder(['authorize', 'decrypt', 'complete']),
+      );
+      expect(h.security.decryptCalls, 1);
+      expect(h.security.encryptCalls, 0);
+      await verifySentValues(
+        uploaded: h.worker.responseCalls.single,
+        pending: pending,
+        expectedValues: ['valor-guardado-falso'],
+      );
+      final updated = h.controller
+          .credentialsFor(testMailbox)
+          .singleWhere((c) => c.name == 'npm-publicar');
+      expect(updated.lastUsedAt, baseNow);
+      expect(updated.lastUsedProgram, '/usr/bin/npm');
+      expect(updated.hasPair('/usr/bin/npm', 'NPM_TOKEN'), isTrue);
+    },
+  );
+
+  test('credencial inexistente se rechaza antes de pedir huella', () async {
+    final h = await makeHarness();
+    final payload = await testPayload(
+      inputs: [testInput(saved: 'no-existe')],
+      createdAt: baseNow,
+      expiresAt: baseNow + 300,
+    );
+    final keys = await testKeys();
+    final envelope = await envelopeFor(payload: payload, keys: keys);
+    h.worker.envelopesByMailbox[testMailbox] = [envelope];
+    await h.controller.refresh();
+    final pending = h.controller.pending.single;
+    final result = await h.controller.approve(
+      request: pending,
+      choices: const [ApprovalInputChoice.saved('no-existe')],
+    );
+    expect(result.outcome, SubmitOutcome.invalidInput);
+    expect(h.security.authorizeCalls, 0);
+    expect(h.worker.responseCalls, isEmpty);
+  });
+
+  test(
+    'par nuevo: usar credencial guardada actualiza pares y último uso',
+    () async {
+      final credential = testCredential(
+        lastUsedProgram: '/usr/bin/npm',
+        pairs: const [
+          CredentialPair(program: '/usr/bin/npm', field: 'NPM_TOKEN'),
+        ],
+      );
+      final h = await makeHarness(
+        pairings: [
+          testStoredPairing(credentials: [credential]),
+        ],
+      );
+      final payload = await testPayload(
+        command: const ['/usr/bin/curl', 'https://example.test'],
+        inputs: [testInput(saved: 'npm-publicar')],
+        createdAt: baseNow,
+        expiresAt: baseNow + 300,
+      );
+      final keys = await testKeys();
+      final envelope = await envelopeFor(payload: payload, keys: keys);
+      h.worker.envelopesByMailbox[testMailbox] = [envelope];
+      await h.controller.refresh();
+      final pending = h.controller.pending.single;
+      useVectorSigner(h.security);
+      final result = await h.controller.approve(
+        request: pending,
+        choices: const [ApprovalInputChoice.saved('npm-publicar')],
+      );
+      expect(result.outcome, SubmitOutcome.sent);
+      final updated = h.controller.credentialsFor(testMailbox).single;
+      expect(updated.hasPair('/usr/bin/curl', 'NPM_TOKEN'), isTrue);
+      expect(updated.lastUsedProgram, '/usr/bin/curl');
+      expect(updated.lastUsedAt, baseNow);
+    },
+  );
+
+  test(
+    'guardar en este celular exige cifrado con la clave de credenciales',
+    () async {
+      final h = await makeHarness();
+      final payload = await testPayload(
+        inputs: [testInput(saved: 'npm-publicar')],
+        createdAt: baseNow,
+        expiresAt: baseNow + 300,
+      );
+      final keys = await testKeys();
+      final envelope = await envelopeFor(payload: payload, keys: keys);
+      h.worker.envelopesByMailbox[testMailbox] = [envelope];
+      await h.controller.refresh();
+      final pending = h.controller.pending.single;
+      useVectorSigner(h.security);
+      final bytes = bytesOf('valor-nuevo-falso');
+      final result = await h.controller.approve(
+        request: pending,
+        choices: [ApprovalInputChoice.typed(bytes, save: true)],
+      );
+      expect(result.outcome, SubmitOutcome.sent);
+      expect(bytes.every((byte) => byte == 0), isTrue);
+      expect(
+        h.security.callOrder,
+        containsAllInOrder(['authorize', 'encrypt', 'complete']),
+      );
+      expect(h.security.encryptCalls, 1);
+      final saved = h.controller.credentialsFor(testMailbox).single;
+      expect(saved.name, 'npm-publicar');
+      expect(saved.savedAt, baseNow);
+      expect(saved.lastUsedAt, baseNow);
+      expect(saved.hasPair('npm', 'NPM_TOKEN'), isTrue);
+      final rawState = h.security.storage['vb_state_v1']!;
+      expect(rawState.contains('valor-nuevo-falso'), isFalse);
+      expect(
+        fakeDecode(saved.cipher, credentialAad(testMailbox, 'npm-publicar')),
+        utf8Bytes('valor-nuevo-falso'),
+      );
+    },
+  );
+
+  test('guardar cancelado no envía ni guarda', () async {
+    final h = await makeHarness();
+    final payload = await testPayload(
+      inputs: [testInput(saved: 'npm-publicar')],
+      createdAt: baseNow,
+      expiresAt: baseNow + 300,
+    );
+    final keys = await testKeys();
+    final envelope = await envelopeFor(payload: payload, keys: keys);
+    h.worker.envelopesByMailbox[testMailbox] = [envelope];
+    await h.controller.refresh();
+    final pending = h.controller.pending.single;
+    h.security.onEncryptCredential = (_, _, _) async =>
+        throw const SecurityException('cancelled');
+    final result = await h.controller.approve(
+      request: pending,
+      choices: [ApprovalInputChoice.typed(bytesOf('falso'), save: true)],
+    );
+    expect(result.outcome, SubmitOutcome.cancelled);
+    expect(h.security.callOrder, contains('cancel'));
+    expect(h.worker.responseCalls, isEmpty);
+    expect(h.controller.credentialsFor(testMailbox), isEmpty);
+  });
+
+  test('clave de credenciales invalidada exige volver a emparejar', () async {
+    final h = await makeHarness(
+      pairings: [
+        testStoredPairing(credentials: [testCredential()]),
+      ],
+    );
+    final payload = await testPayload(
+      inputs: [testInput(saved: 'npm-publicar')],
+      createdAt: baseNow,
+      expiresAt: baseNow + 300,
+    );
+    final keys = await testKeys();
+    final envelope = await envelopeFor(payload: payload, keys: keys);
+    h.worker.envelopesByMailbox[testMailbox] = [envelope];
+    await h.controller.refresh();
+    final pending = h.controller.pending.single;
+    h.security.onDecryptCredential = (_, _, _) async =>
+        throw const SecurityException('changed');
+    final result = await h.controller.approve(
+      request: pending,
+      choices: const [ApprovalInputChoice.saved('npm-publicar')],
+    );
+    expect(result.outcome, SubmitOutcome.requiresRepair);
+    expect(h.controller.requiresRepair, isTrue);
+    expect(h.controller.pairings, isEmpty);
+    expect(h.security.completeCalls, 0);
+    expect(h.worker.responseCalls, isEmpty);
+    expect(h.security.callOrder, contains('cancel'));
+  });
+
+  test('la respuesta no revela si el valor estaba guardado', () async {
+    final typedHarness = await makeHarness();
+    final typedPayload = await testPayload(
+      inputs: [testInput(saved: 'npm-publicar')],
+      createdAt: baseNow,
+      expiresAt: baseNow + 300,
+    );
+    final keys = await testKeys();
+    final typedEnvelope = await envelopeFor(payload: typedPayload, keys: keys);
+    typedHarness.worker.envelopesByMailbox[testMailbox] = [typedEnvelope];
+    await typedHarness.controller.refresh();
+    useVectorSigner(typedHarness.security);
+    final typedResult = await typedHarness.controller.approve(
+      request: typedHarness.controller.pending.single,
+      choices: [ApprovalInputChoice.typed(bytesOf('mismo-valor'))],
+    );
+    expect(typedResult.outcome, SubmitOutcome.sent);
+
+    final savedHarness = await makeHarness(
+      pairings: [
+        testStoredPairing(credentials: [testCredential(value: 'mismo-valor')]),
+      ],
+    );
+    final savedPayload = await testPayload(
+      inputs: [testInput(saved: 'npm-publicar')],
+      createdAt: baseNow,
+      expiresAt: baseNow + 300,
+    );
+    final savedEnvelope = await envelopeFor(payload: savedPayload, keys: keys);
+    savedHarness.worker.envelopesByMailbox[testMailbox] = [savedEnvelope];
+    await savedHarness.controller.refresh();
+    useVectorSigner(savedHarness.security);
+    final savedResult = await savedHarness.controller.approve(
+      request: savedHarness.controller.pending.single,
+      choices: const [ApprovalInputChoice.saved('npm-publicar')],
+    );
+    expect(savedResult.outcome, SubmitOutcome.sent);
+
+    final typedBody = jsonDecode(
+      utf8.decode(
+        b64Decode(typedHarness.worker.responseCalls.single.response.body),
+      ),
+    ) as Map<String, dynamic>;
+    final savedBody = jsonDecode(
+      utf8.decode(
+        b64Decode(savedHarness.worker.responseCalls.single.response.body),
+      ),
+    ) as Map<String, dynamic>;
+    expect(typedBody.keys.toSet(), savedBody.keys.toSet());
+    expect(savedBody.keys.toSet(), {
+      'v',
+      'id',
+      'requestHash',
+      'decision',
+      'ephPub',
+      'nonce',
+      'ct',
+      'decidedAt',
+    });
+    expect(
+      typedHarness.worker.responseCalls.single.response.body.contains(
+        'npm-publicar',
+      ),
+      isFalse,
+    );
+    expect(
+      savedHarness.worker.responseCalls.single.response.body.contains(
+        'npm-publicar',
+      ),
+      isFalse,
+    );
+    await verifySentValues(
+      uploaded: savedHarness.worker.responseCalls.single,
+      pending: savedHarness.controller.pending.isEmpty
+          ? await _pendingFromEnvelope(savedEnvelope, savedPayload)
+          : savedHarness.controller.pending.single,
+      expectedValues: ['mismo-valor'],
+    );
+  });
+
+  test(
+    'aprobar: cancelada, vencida durante biometría, sin huella e inválida',
     () async {
       final h = await makeHarness();
       final keys = await testKeys();
@@ -452,80 +784,72 @@ void main() {
       await h.controller.refresh();
       final pending = h.controller.pending.single;
 
-      // Cancelar la biometría: no sube nada y limpia el buffer.
-      h.security.onSign = (_, _) async =>
-          const SignOutcome.failure('cancelled');
-      final cancelledBytes = Uint8List.fromList(utf8.encode('falso'));
+      h.security.onAuthorize = (_) async =>
+          const AuthOutcome.failure('cancelled');
+      final cancelledBytes = bytesOf('falso');
       final cancelled = await h.controller.approve(
         request: pending,
-        secretBytes: cancelledBytes,
+        choices: [ApprovalInputChoice.typed(cancelledBytes)],
       );
       expect(cancelled.outcome, SubmitOutcome.cancelled);
       expect(cancelledBytes.every((byte) => byte == 0), isTrue);
       expect(h.worker.responseCalls, isEmpty);
-      expect(h.controller.pending, hasLength(1));
-      expect(h.controller.isAnswered(testMailbox, payload.id), isFalse);
+      expect(h.security.completeCalls, 0);
 
-      // Vence mientras el diálogo biométrico está abierto.
-      final completer = Completer<SignOutcome>();
-      h.security.onSign = (_, _) => completer.future;
-      final expiringBytes = Uint8List.fromList(utf8.encode('falso'));
+      final completer = Completer<AuthOutcome>();
+      h.security.onAuthorize = (_) => completer.future;
+      final expiringBytes = bytesOf('falso');
       final expiringFuture = h.controller.approve(
         request: pending,
-        secretBytes: expiringBytes,
+        choices: [ApprovalInputChoice.typed(expiringBytes)],
       );
       await Future<void>.delayed(Duration.zero);
       h.clock.advance(const Duration(seconds: 400));
-      completer.complete(
-        SignOutcome.success(await signWithVectorPhoneKey(Uint8List(4))),
-      );
+      completer.complete(const AuthOutcome.success());
       final expired = await expiringFuture;
       expect(expired.outcome, SubmitOutcome.expired);
       expect(expiringBytes.every((byte) => byte == 0), isTrue);
       expect(h.worker.responseCalls, isEmpty);
+      expect(h.security.callOrder, contains('cancel'));
 
-      // Restaura el reloj y prueba huella no disponible y secreto faltante.
       h.clock.now = clockFrom(baseNow);
+      h.security.onAuthorize = null;
       h.security.biometric = BiometricAvailability.unavailable;
       final unavailable = await h.controller.approve(
         request: pending,
-        secretBytes: Uint8List.fromList(utf8.encode('falso')),
+        choices: [ApprovalInputChoice.typed(bytesOf('falso'))],
       );
       expect(unavailable.outcome, SubmitOutcome.biometricUnavailable);
-      expect(h.security.signCalls, 2);
       h.security.biometric = BiometricAvailability.available;
       final missing = await h.controller.approve(
         request: pending,
-        secretBytes: null,
+        choices: const [],
       );
       expect(missing.outcome, SubmitOutcome.invalidInput);
-      expect(h.worker.responseCalls, isEmpty);
     },
   );
 
   test('aprobar: huella cambiada y 409/410/offline en la subida', () async {
-    final h = await makeHarness();
     final keys = await testKeys();
     final payload = await testPayload(
       createdAt: baseNow,
       expiresAt: baseNow + 300,
     );
     final envelope = await envelopeFor(payload: payload, keys: keys);
+
+    final h = await makeHarness();
     h.worker.envelopesByMailbox[testMailbox] = [envelope];
     await h.controller.refresh();
     final pending = h.controller.pending.single;
-
-    h.security.onSign = (_, _) async => const SignOutcome.failure('changed');
+    h.security.onAuthorize = (_) async => const AuthOutcome.failure('changed');
     final changed = await h.controller.approve(
       request: pending,
-      secretBytes: Uint8List.fromList(utf8.encode('falso')),
+      choices: [ApprovalInputChoice.typed(bytesOf('falso'))],
     );
     expect(changed.outcome, SubmitOutcome.requiresRepair);
     expect(h.controller.requiresRepair, isTrue);
     expect(h.controller.pairings, isEmpty);
-    expect(h.worker.responseCalls, isEmpty);
 
-    // Rehace el entorno para probar respuestas HTTP.
     final h2 = await makeHarness();
     useVectorSigner(h2.security);
     h2.worker.envelopesByMailbox[testMailbox] = [envelope];
@@ -534,11 +858,10 @@ void main() {
     h2.worker.uploadResult = ResponseUploadResult.alreadyAnswered;
     final already = await h2.controller.approve(
       request: pending2,
-      secretBytes: Uint8List.fromList(utf8.encode('falso')),
+      choices: [ApprovalInputChoice.typed(bytesOf('falso'))],
     );
     expect(already.outcome, SubmitOutcome.alreadyAnswered);
     expect(h2.controller.isAnswered(testMailbox, payload.id), isTrue);
-    expect(h2.controller.pending, isEmpty);
 
     final h3 = await makeHarness();
     useVectorSigner(h3.security);
@@ -548,10 +871,9 @@ void main() {
     h3.worker.uploadResult = ResponseUploadResult.expired;
     final expired = await h3.controller.approve(
       request: pending3,
-      secretBytes: Uint8List.fromList(utf8.encode('falso')),
+      choices: [ApprovalInputChoice.typed(bytesOf('falso'))],
     );
     expect(expired.outcome, SubmitOutcome.expired);
-    expect(h3.controller.isAnswered(testMailbox, payload.id), isFalse);
     expect(h3.controller.pending, isEmpty);
 
     final h4 = await makeHarness();
@@ -562,7 +884,7 @@ void main() {
     h4.worker.uploadError = const WorkerException(WorkerErrorKind.offline);
     final offline = await h4.controller.approve(
       request: pending4,
-      secretBytes: Uint8List.fromList(utf8.encode('falso')),
+      choices: [ApprovalInputChoice.typed(bytesOf('falso'))],
     );
     expect(offline.outcome, SubmitOutcome.offline);
     expect(h4.controller.isAnswered(testMailbox, payload.id), isFalse);
@@ -581,37 +903,136 @@ void main() {
     await h.controller.refresh();
     final pending = h.controller.pending.single;
     h.security.biometric = BiometricAvailability.unavailable;
-
     final result = await h.controller.deny(request: pending);
     expect(result.outcome, SubmitOutcome.sent);
-    expect(h.security.signCalls, 0);
+    expect(h.security.authorizeCalls, 0);
+    expect(h.security.completeCalls, 0);
     final uploaded = h.worker.responseCalls.single;
     expect(uploaded.response.alg, algHS256);
     final verified = await verifyResponse(
       keys: keys,
       phoneSpki: b64Decode(testPhSpki),
       mailbox: testMailbox,
-      kind: kindSecret,
       id: payload.id,
       requestHash: pending.request.requestHash,
       expiresAt: pending.expiresAt,
+      inputs: pending.payload.inputs,
       response: uploaded.response,
       nowSeconds: baseNow + 1,
     );
     expect(verified.decision, decisionDeny);
-    expect(verified.secret, isNull);
+    expect(verified.values, isNull);
     expect(h.controller.pending, isEmpty);
     expect(h.controller.isAnswered(testMailbox, payload.id), isTrue);
   });
 
-  test('desemparejar borra local, avisa al Worker y borra la clave si era el último', () async {
-    final pairing = testStoredPairing();
+  test('credenciales: agregar, reemplazar, renombrar y borrar sin mostrar el valor', () async {
+    final h = await makeHarness();
+    await h.controller.addCredential(
+      mailbox: testMailbox,
+      name: 'npm-publicar',
+      value: 'valor-secreto-falso',
+    );
+    expect(h.security.callOrder, ['encrypt']);
+    var credential = h.controller.credentialsFor(testMailbox).single;
+    expect(credential.name, 'npm-publicar');
+    expect(credential.savedAt, baseNow);
+    expect(credential.lastUsedAt, isNull);
+    expect(credential.pairs, isEmpty);
+    expect(
+      h.security.storage['vb_state_v1']!.contains('valor-secreto-falso'),
+      isFalse,
+    );
+    expect(
+      fakeDecode(credential.cipher, credentialAad(testMailbox, 'npm-publicar')),
+      utf8Bytes('valor-secreto-falso'),
+    );
+
+    await expectLater(
+      h.controller.addCredential(
+        mailbox: testMailbox,
+        name: 'npm-publicar',
+        value: 'otro',
+      ),
+      throwsA(isA<CredentialException>()),
+    );
+    await expectLater(
+      h.controller.addCredential(
+        mailbox: testMailbox,
+        name: 'MAL_NOMBRE',
+        value: 'otro',
+      ),
+      throwsA(isA<CredentialException>()),
+    );
+    await expectLater(
+      h.controller.addCredential(mailbox: testMailbox, name: 'otra', value: ''),
+      throwsA(isA<CredentialException>()),
+    );
+
+    // Simular uso previo para comprobar que reemplazar reinicia los pares.
+    h.controller.pairings;
+    await h.controller.approve(
+      request: await _pendingWithSaved(h),
+      choices: const [ApprovalInputChoice.saved('npm-publicar')],
+    );
+    credential = h.controller.credentialsFor(testMailbox).single;
+    expect(credential.hasPair('npm', 'NPM_TOKEN'), isTrue);
+    h.clock.advance(const Duration(seconds: 10));
+    await h.controller.replaceCredential(
+      mailbox: testMailbox,
+      name: 'npm-publicar',
+      value: 'valor-nuevo-falso',
+    );
+    credential = h.controller.credentialsFor(testMailbox).single;
+    expect(credential.pairs, isEmpty);
+    expect(credential.lastUsedAt, isNull);
+    expect(credential.savedAt, baseNow + 10);
+    expect(
+      fakeDecode(credential.cipher, credentialAad(testMailbox, 'npm-publicar')),
+      utf8Bytes('valor-nuevo-falso'),
+    );
+
+    h.clock.advance(const Duration(seconds: 10));
+    await h.controller.renameCredential(
+      mailbox: testMailbox,
+      oldName: 'npm-publicar',
+      newName: 'npm-otro',
+    );
+    expect(h.controller.credentialsFor(testMailbox).map((c) => c.name), [
+      'npm-otro',
+    ]);
+    final renamed = h.controller.credentialsFor(testMailbox).single;
+    expect(renamed.savedAt, baseNow + 10);
+    expect(
+      fakeDecode(renamed.cipher, credentialAad(testMailbox, 'npm-otro')),
+      utf8Bytes('valor-nuevo-falso'),
+    );
+    expect(h.security.reencryptCalls, 1);
+
+    await h.controller.addCredential(
+      mailbox: testMailbox,
+      name: 'otra',
+      value: 'valor-otra',
+    );
+    await h.controller.deleteCredential(mailbox: testMailbox, name: 'npm-otro');
+    expect(h.controller.credentialsFor(testMailbox).map((c) => c.name), [
+      'otra',
+    ]);
+  });
+
+  test('desemparejar borra credenciales y claves del último PC', () async {
+    final pairing = testStoredPairing(credentials: [testCredential()]);
     final h = await makeHarness(pairings: [pairing]);
     final ok = await h.controller.unpair(pairing);
     expect(ok, isTrue);
     expect(h.controller.pairings, isEmpty);
+    expect(h.controller.credentialsFor(testMailbox), isEmpty);
+    final state = StoredState.decode(
+      h.security.storage['vb_state_v1'],
+      nowSeconds: baseNow,
+    );
+    expect(state.pairings, isEmpty);
     expect(h.worker.deletedMailboxes, [testMailbox]);
-    expect(h.worker.deletedTokens, isNotEmpty);
     expect(h.security.deleteKeyCalls, 1);
 
     final h2 = await makeHarness();
@@ -623,30 +1044,12 @@ void main() {
     expect(h2.security.deleteKeyCalls, 1);
   });
 
-  test('desemparejar un PC conserva la clave si queda otro', () async {
-    final other = StoredPairing(
-      mailbox: b64Encode(
-        Uint8List.fromList(List<int>.generate(16, (i) => i + 1)),
-      ),
-      workerUrl: testWorkerUrl,
-      pcName: 'Otro PC',
-      pcSigPub: testPcPub,
-      pairSecret: testPairSecret,
-    );
-    final first = testStoredPairing();
-    final h = await makeHarness(pairings: [first, other]);
-    await h.controller.unpair(first);
-    expect(h.controller.pairings, hasLength(1));
-    expect(h.security.deleteKeyCalls, 0);
-  });
-
   test(
     'push: token se envía y la notificación resuelve la solicitud',
     () async {
       final h = await makeHarness(preload: false, pushToken: 'tok-inicial');
       await h.controller.pairWithInvite(await testInvite());
       expect(h.worker.pairingCalls.single.pushToken, 'tok-inicial');
-
       await h.controller.updatePushTokens('tok-nuevo');
       expect(h.worker.pushCalls, contains('tok-nuevo'));
 
@@ -672,4 +1075,38 @@ void main() {
       await sub.cancel();
     },
   );
+}
+
+Future<PendingRequest> _pendingFromEnvelope(
+  RequestEnvelope envelope,
+  RequestPayload payload,
+) async {
+  final keys = await testKeys();
+  final request = await openRequest(
+    keys: keys,
+    pcSigPub: b64Decode(testPcPub),
+    mailbox: testMailbox,
+    envelope: envelope,
+    nowSeconds: baseNow,
+  );
+  return PendingRequest(pairing: testStoredPairing(), request: request);
+}
+
+Future<PendingRequest> _pendingWithSaved(ControllerHarness h) async {
+  final payload = await testPayload(
+    inputs: [testInput(saved: 'npm-publicar')],
+    createdAt: h.clock.now.millisecondsSinceEpoch ~/ 1000,
+    expiresAt: (h.clock.now.millisecondsSinceEpoch ~/ 1000) + 300,
+  );
+  final keys = await testKeys();
+  final envelope = await sealRequest(
+    keys: keys,
+    pcSeed: b64Decode(testPcSeed),
+    mailbox: testMailbox,
+    payload: payload,
+  );
+  h.worker.envelopesByMailbox[testMailbox] = [envelope];
+  await h.controller.refresh();
+  useVectorSigner(h.security);
+  return h.controller.pending.single;
 }

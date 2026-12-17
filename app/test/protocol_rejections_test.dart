@@ -102,10 +102,9 @@ void main() {
       final payload = RequestPayload(
         v: 2,
         id: base.id,
-        kind: base.kind,
-        label: base.label,
         reason: base.reason,
         command: base.command,
+        inputs: base.inputs,
         cwd: base.cwd,
         host: base.host,
         requester: base.requester,
@@ -239,80 +238,133 @@ void main() {
       expect(answered.isAnswered(testMailbox, first.id, 1800000300), isFalse);
     });
 
-    test('rechaza kind desconocido y approval con campos de secreto', () async {
+    test('rechaza inputs inválidos (reglas del protocolo)', () async {
       final keys = await testKeys();
-      final badKind = RequestPayload(
-        v: 1,
-        id: nextTestId(),
-        kind: 'otro',
-        label: '',
-        reason: 'x',
-        command: const ['true'],
-        cwd: '/',
-        host: 'pc',
-        requester: 'test',
-        createdAt: 1800000000,
-        expiresAt: 1800000300,
-        ephPub: '',
-      );
-      final badKindEnvelope = await testEnvelope(keys: keys, payload: badKind);
-      await expectLater(
-        openValid(envelope: badKindEnvelope, keys: keys),
-        throwsProtocol(),
-      );
+      Future<void> rejectInputs(List<RequestInput> inputs) async {
+        final payload = await testPayload(
+          inputs: inputs,
+          createdAt: 1800000000,
+          expiresAt: 1800000300,
+        );
+        final envelope = await testEnvelope(keys: keys, payload: payload);
+        await expectLater(
+          openValid(envelope: envelope, keys: keys),
+          throwsProtocol(),
+        );
+      }
 
-      final approvalWithLabel = await testPayload(
-        kind: kindApproval,
-        label: 'no debería',
-        createdAt: 1800000000,
-        expiresAt: 1800000300,
-      );
-      final approvalLabelPayload = RequestPayload(
-        v: 1,
-        id: approvalWithLabel.id,
-        kind: kindApproval,
-        label: 'no debería',
-        reason: approvalWithLabel.reason,
-        command: approvalWithLabel.command,
-        cwd: approvalWithLabel.cwd,
-        host: approvalWithLabel.host,
-        requester: approvalWithLabel.requester,
-        createdAt: approvalWithLabel.createdAt,
-        expiresAt: approvalWithLabel.expiresAt,
-        ephPub: '',
-      );
-      final approvalLabelEnvelope = await testEnvelope(
-        keys: keys,
-        payload: approvalLabelPayload,
-      );
-      await expectLater(
-        openValid(envelope: approvalLabelEnvelope, keys: keys),
-        throwsProtocol(),
-      );
+      await rejectInputs(<RequestInput>[testInput(name: 'MAL-NOMBRE')]);
+      await rejectInputs(<RequestInput>[testInput(name: '1MAL')]);
+      await rejectInputs(<RequestInput>[testInput(name: 'A' * 65)]);
+      await rejectInputs(<RequestInput>[testInput(type: 'otro', saved: '')]);
+      await rejectInputs(<RequestInput>[testInput(label: 'ñ' * 81)]);
+      await rejectInputs(<RequestInput>[testInput(saved: 'MAL_MAYUS')]);
+      await rejectInputs(<RequestInput>[
+        testInput(name: 'A'),
+        testInput(name: 'A'),
+      ]);
+      await rejectInputs(<RequestInput>[
+        for (var i = 0; i < 9; i++) testInput(name: 'V$i', saved: ''),
+      ]);
 
-      final approvalWithEph = RequestPayload(
-        v: 1,
-        id: nextTestId(),
-        kind: kindApproval,
-        label: '',
-        reason: 'x',
-        command: const ['true'],
-        cwd: '/',
-        host: 'pc',
-        requester: 'test',
+      final valid81 = testInput(label: 'ñ' * 80);
+      final validPayload = await testPayload(
+        inputs: [valid81],
         createdAt: 1800000000,
         expiresAt: 1800000300,
-        ephPub: testPcEphPub,
       );
-      final approvalEphEnvelope = await testEnvelope(
+      final validEnvelope = await testEnvelope(
         keys: keys,
-        payload: approvalWithEph,
+        payload: validPayload,
       );
-      await expectLater(
-        openValid(envelope: approvalEphEnvelope, keys: keys),
-        throwsProtocol(),
-      );
+      final ok = await openValid(envelope: validEnvelope, keys: keys);
+      expect(ok.payload.inputs.single.label.runes.length, 80);
     });
+
+    test(
+      'rechaza inputs null, ephPub incoherente y command no lista',
+      () async {
+        expect(
+          () => RequestPayload.fromBytes(
+            utf8Bytes(
+              jsonEncode({
+                'v': 1,
+                'id': nextTestId(),
+                'reason': 'x',
+                'command': <String>[],
+                'inputs': null,
+                'cwd': '/',
+                'host': 'pc',
+                'requester': 'test',
+                'createdAt': 1,
+                'expiresAt': 2,
+                'ephPub': '',
+              }),
+            ),
+          ),
+          throwsProtocol(),
+        );
+        expect(
+          () => RequestPayload.fromBytes(
+            utf8Bytes(
+              jsonEncode({
+                'v': 1,
+                'id': nextTestId(),
+                'reason': 'x',
+                'command': 'no-lista',
+                'inputs': <dynamic>[],
+                'cwd': '/',
+                'host': 'pc',
+                'requester': 'test',
+                'createdAt': 1,
+                'expiresAt': 2,
+                'ephPub': '',
+              }),
+            ),
+          ),
+          throwsProtocol(),
+        );
+
+        final keys = await testKeys();
+        final approvalWithEph = RequestPayload(
+          v: 1,
+          id: nextTestId(),
+          reason: 'x',
+          command: const ['true'],
+          inputs: const [],
+          cwd: '/',
+          host: 'pc',
+          requester: 'test',
+          createdAt: 1800000000,
+          expiresAt: 1800000300,
+          ephPub: testPcEphPub,
+        );
+        final env1 = await testEnvelope(keys: keys, payload: approvalWithEph);
+        await expectLater(
+          openValid(envelope: env1, keys: keys),
+          throwsProtocol(),
+        );
+
+        final secretWithoutEph = RequestPayload(
+          v: 1,
+          id: nextTestId(),
+          reason: 'x',
+          command: const ['true'],
+          inputs: [testInput()],
+          cwd: '/',
+          host: 'pc',
+          requester: 'test',
+          createdAt: 1800000000,
+          expiresAt: 1800000300,
+          ephPub: '',
+        );
+        final env2 = await testEnvelope(keys: keys, payload: secretWithoutEph);
+        await expectLater(
+          openValid(envelope: env2, keys: keys),
+          throwsProtocol(),
+        );
+      },
+    );
 
     test(
       'rechaza base64 no estricto, nonce inválido y sobre truncado',
@@ -383,14 +435,14 @@ void main() {
   });
 
   group('rechazo al preparar respuestas', () {
-    test('secreto demasiado largo y falta de secreto', () async {
+    test('lista de valores incorrecta, vacía o demasiado larga', () async {
       final pending = await testPendingRequest(nowSeconds: 1800000000);
       await expectLater(
         prepareApproval(
           mailbox: testMailbox,
           request: pending.request,
           decidedAt: 1800000001,
-          secret: Uint8List(maxSecretBytes + 1),
+          values: null,
         ),
         throwsProtocol(),
       );
@@ -399,93 +451,32 @@ void main() {
           mailbox: testMailbox,
           request: pending.request,
           decidedAt: 1800000001,
-          secret: null,
+          values: const [],
         ),
         throwsProtocol(),
-      );
-    });
-
-    test('rechaza Z todo ceros y ephPub inválido', () async {
-      final payload = await testPayload(
-        createdAt: 1800000000,
-        expiresAt: 1800000300,
-      );
-      final fakeEnvelope = RequestEnvelope(
-        id: payload.id,
-        expiresAt: payload.expiresAt,
-        nonce: b64Encode(Uint8List(12)),
-        box: '',
-      );
-      final fakeRequest = DecryptedRequest(
-        mailbox: testMailbox,
-        envelope: fakeEnvelope,
-        payload: payload,
-        requestHash: Uint8List(32),
-      );
-      // Se sustituye ephPub por la clave pública todo ceros.
-      final zeroPayload = RequestPayload(
-        v: 1,
-        id: payload.id,
-        kind: kindSecret,
-        label: payload.label,
-        reason: payload.reason,
-        command: payload.command,
-        cwd: payload.cwd,
-        host: payload.host,
-        requester: payload.requester,
-        createdAt: payload.createdAt,
-        expiresAt: payload.expiresAt,
-        ephPub: b64Encode(Uint8List(32)),
-      );
-      final zeroRequest = DecryptedRequest(
-        mailbox: testMailbox,
-        envelope: fakeRequest.envelope,
-        payload: zeroPayload,
-        requestHash: Uint8List(32),
       );
       await expectLater(
         prepareApproval(
           mailbox: testMailbox,
-          request: zeroRequest,
+          request: pending.request,
           decidedAt: 1800000001,
-          secret: Uint8List.fromList([1, 2, 3]),
+          values: const ['uno', 'dos'],
         ),
         throwsProtocol(),
-      );
-      final badLengthPayload = RequestPayload(
-        v: 1,
-        id: payload.id,
-        kind: kindSecret,
-        label: payload.label,
-        reason: payload.reason,
-        command: payload.command,
-        cwd: payload.cwd,
-        host: payload.host,
-        requester: payload.requester,
-        createdAt: payload.createdAt,
-        expiresAt: payload.expiresAt,
-        ephPub: b64Encode(Uint8List(31)),
-      );
-      final badLengthRequest = DecryptedRequest(
-        mailbox: testMailbox,
-        envelope: fakeRequest.envelope,
-        payload: badLengthPayload,
-        requestHash: Uint8List(32),
       );
       await expectLater(
         prepareApproval(
           mailbox: testMailbox,
-          request: badLengthRequest,
+          request: pending.request,
           decidedAt: 1800000001,
-          secret: Uint8List.fromList([1, 2, 3]),
+          values: ['a' * (maxValuesBytes + 10)],
         ),
         throwsProtocol(),
       );
-    });
 
-    test('approval no acepta secreto y deny no usa biometría', () async {
       final approvalPayload = await testPayload(
-        kind: kindApproval,
+        inputs: const [],
+        command: const [],
         createdAt: 1800000000,
         expiresAt: 1800000300,
       );
@@ -498,9 +489,88 @@ void main() {
           mailbox: testMailbox,
           request: approvalPending.request,
           decidedAt: 1800000001,
-          secret: Uint8List.fromList([1]),
+          values: const ['no'],
         ),
         throwsProtocol(),
+      );
+    });
+
+    test('rechaza Z todo ceros y ephPub inválido', () async {
+      final payload = await testPayload(
+        createdAt: 1800000000,
+        expiresAt: 1800000300,
+      );
+      final request = await openValid(
+        envelope: await testEnvelope(payload: payload),
+      );
+      final zeroPayload = RequestPayload(
+        v: 1,
+        id: payload.id,
+        reason: payload.reason,
+        command: payload.command,
+        inputs: payload.inputs,
+        cwd: payload.cwd,
+        host: payload.host,
+        requester: payload.requester,
+        createdAt: payload.createdAt,
+        expiresAt: payload.expiresAt,
+        ephPub: b64Encode(Uint8List(32)),
+      );
+      final zeroRequest = DecryptedRequest(
+        mailbox: testMailbox,
+        envelope: request.envelope,
+        payload: zeroPayload,
+        requestHash: Uint8List(32),
+      );
+      await expectLater(
+        prepareApproval(
+          mailbox: testMailbox,
+          request: zeroRequest,
+          decidedAt: 1800000001,
+          values: const ['valor'],
+        ),
+        throwsProtocol(),
+      );
+      final badLengthPayload = RequestPayload(
+        v: 1,
+        id: payload.id,
+        reason: payload.reason,
+        command: payload.command,
+        inputs: payload.inputs,
+        cwd: payload.cwd,
+        host: payload.host,
+        requester: payload.requester,
+        createdAt: payload.createdAt,
+        expiresAt: payload.expiresAt,
+        ephPub: b64Encode(Uint8List(31)),
+      );
+      final badLengthRequest = DecryptedRequest(
+        mailbox: testMailbox,
+        envelope: request.envelope,
+        payload: badLengthPayload,
+        requestHash: Uint8List(32),
+      );
+      await expectLater(
+        prepareApproval(
+          mailbox: testMailbox,
+          request: badLengthRequest,
+          decidedAt: 1800000001,
+          values: const ['valor'],
+        ),
+        throwsProtocol(),
+      );
+    });
+
+    test('solicitud sin campos: caja vacía y deny sin caja', () async {
+      final approvalPayload = await testPayload(
+        inputs: const [],
+        command: const [],
+        createdAt: 1800000000,
+        expiresAt: 1800000300,
+      );
+      final approvalPending = await testPendingRequest(
+        payload: approvalPayload,
+        nowSeconds: 1800000000,
       );
       final prepared = await prepareApproval(
         mailbox: testMailbox,
@@ -527,15 +597,17 @@ void main() {
       expect(denyBody['decision'], decisionDeny);
       expect(denyBody['ephPub'], '');
     });
+  });
 
-    test('verifyResponse rechaza approve con HS256', () async {
+  group('verificación de respuestas', () {
+    test('approve con HS256 siempre se rechaza', () async {
       final keys = await testKeys();
       final pending = await testPendingRequest(nowSeconds: 1800000000);
       final prepared = await prepareApproval(
         mailbox: testMailbox,
         request: pending.request,
         decidedAt: 1800000001,
-        secret: Uint8List.fromList(utf8.encode('falso')),
+        values: const ['falso'],
       );
       final message = responseMessage(
         testMailbox,
@@ -543,23 +615,20 @@ void main() {
         pending.request.requestHash,
         prepared.bodyBytes,
       );
-      final mac = await Hmac.sha256().calculateMac(
-        message,
-        secretKey: SecretKey(keys.kMac),
-      );
+      final mac = await HmacHelper.hmacSha256(keys.kMac, message);
       await expectLater(
         verifyResponse(
           keys: keys,
           phoneSpki: b64Decode(testPhSpki),
           mailbox: testMailbox,
-          kind: kindSecret,
           id: pending.id,
           requestHash: pending.request.requestHash,
           expiresAt: pending.expiresAt,
+          inputs: pending.payload.inputs,
           response: WireResponse(
             body: prepared.bodyB64,
             alg: algHS256,
-            sig: b64Encode(mac.bytes),
+            sig: b64Encode(mac),
           ),
           nowSeconds: 1800000002,
           pcEphemeralPrivateKey: b64Decode(
@@ -570,111 +639,166 @@ void main() {
       );
     });
 
-    test(
-      'verifyResponse rechaza vencida, firma alterada y deny con ES256',
-      () async {
-        final vectors = jsonDecode(
-          File('../protocolo/vectores.json').readAsStringSync(),
-        ) as Map<String, dynamic>;
-        final keys = await testKeys();
-        final approve = vectors['approve'] as Map<String, dynamic>;
-        final deny = vectors['deny'] as Map<String, dynamic>;
-        final request = vectors['request'] as Map<String, dynamic>;
-        final envelope = vectors['envelope'] as Map<String, dynamic>;
-        final now = vectors['now'] as int;
-        final hash = b64Decode(vectors['requestHash'] as String);
-        final spki = b64Decode(vectors['spki'] as String);
-        final pcEph = b64Decode(vectors['pcEphPriv'] as String);
-        final expired = await () async {
-          try {
-            await verifyResponse(
-              keys: keys,
-              phoneSpki: spki,
-              mailbox: vectors['mailbox'] as String,
-              kind: request['kind'] as String,
-              id: request['id'] as String,
-              requestHash: hash,
-              expiresAt: envelope['expiresAt'] as int,
-              response: WireResponse(
-                body: approve['body'] as String,
-                alg: approve['alg'] as String,
-                sig: approve['sig'] as String,
-              ),
-              nowSeconds: envelope['expiresAt'] as int,
-              pcEphemeralPrivateKey: pcEph,
-            );
-            return false;
-          } on ProtocolException {
-            return true;
-          }
-        }();
-        expect(expired, isTrue);
+    test('rechaza vencida, firma/body alterados y deny con ES256', () async {
+      final vectors = jsonDecode(
+        File('../protocolo/vectores.json').readAsStringSync(),
+      ) as Map<String, dynamic>;
+      final keys = await testKeys();
+      final approve = vectors['approve'] as Map<String, dynamic>;
+      final deny = vectors['deny'] as Map<String, dynamic>;
+      final request = vectors['request'] as Map<String, dynamic>;
+      final envelope = vectors['envelope'] as Map<String, dynamic>;
+      final now = vectors['now'] as int;
+      final hash = b64Decode(vectors['requestHash'] as String);
+      final spki = b64Decode(vectors['spki'] as String);
+      final pcEph = b64Decode(vectors['pcEphPriv'] as String);
+      final requestDecrypted = await openValid(
+        envelope: RequestEnvelope.fromJson(envelope),
+        keys: keys,
+        nowSeconds: now,
+      );
+      expect(requestDecrypted.id, request['id']);
+      final inputs = requestDecrypted.payload.inputs;
 
-        final tamperedSig = b64Decode(approve['sig'] as String);
-        tamperedSig[0] ^= 1;
-        await expectLater(
-          verifyResponse(
-            keys: keys,
-            phoneSpki: spki,
-            mailbox: vectors['mailbox'] as String,
-            kind: request['kind'] as String,
-            id: request['id'] as String,
-            requestHash: hash,
-            expiresAt: envelope['expiresAt'] as int,
-            response: WireResponse(
-              body: approve['body'] as String,
-              alg: algES256,
-              sig: b64Encode(tamperedSig),
-            ),
-            nowSeconds: now + 6,
-            pcEphemeralPrivateKey: pcEph,
+      await expectLater(
+        verifyResponse(
+          keys: keys,
+          phoneSpki: spki,
+          mailbox: vectors['mailbox'] as String,
+          id: request['id'] as String,
+          requestHash: hash,
+          expiresAt: envelope['expiresAt'] as int,
+          inputs: inputs,
+          response: WireResponse(
+            body: approve['body'] as String,
+            alg: approve['alg'] as String,
+            sig: approve['sig'] as String,
           ),
-          throwsProtocol(),
-        );
+          nowSeconds: envelope['expiresAt'] as int,
+          pcEphemeralPrivateKey: pcEph,
+        ),
+        throwsProtocol(),
+      );
 
-        final tamperedBody = b64Decode(approve['body'] as String);
-        tamperedBody[tamperedBody.length - 1] ^= 1;
-        await expectLater(
-          verifyResponse(
-            keys: keys,
-            phoneSpki: spki,
-            mailbox: vectors['mailbox'] as String,
-            kind: request['kind'] as String,
-            id: request['id'] as String,
-            requestHash: hash,
-            expiresAt: envelope['expiresAt'] as int,
-            response: WireResponse(
-              body: b64Encode(tamperedBody),
-              alg: algES256,
-              sig: approve['sig'] as String,
-            ),
-            nowSeconds: now + 6,
-            pcEphemeralPrivateKey: pcEph,
+      final tamperedSig = b64Decode(approve['sig'] as String);
+      tamperedSig[0] ^= 1;
+      await expectLater(
+        verifyResponse(
+          keys: keys,
+          phoneSpki: spki,
+          mailbox: vectors['mailbox'] as String,
+          id: request['id'] as String,
+          requestHash: hash,
+          expiresAt: envelope['expiresAt'] as int,
+          inputs: inputs,
+          response: WireResponse(
+            body: approve['body'] as String,
+            alg: algES256,
+            sig: b64Encode(tamperedSig),
           ),
-          throwsProtocol(),
-        );
+          nowSeconds: now + 6,
+          pcEphemeralPrivateKey: pcEph,
+        ),
+        throwsProtocol(),
+      );
 
-        await expectLater(
-          verifyResponse(
-            keys: keys,
-            phoneSpki: spki,
-            mailbox: vectors['mailbox'] as String,
-            kind: request['kind'] as String,
-            id: request['id'] as String,
-            requestHash: hash,
-            expiresAt: envelope['expiresAt'] as int,
-            response: WireResponse(
-              body: deny['body'] as String,
-              alg: algES256,
-              sig: approve['sig'] as String,
-            ),
-            nowSeconds: now + 6,
-            pcEphemeralPrivateKey: pcEph,
+      final tamperedBody = b64Decode(approve['body'] as String);
+      tamperedBody[tamperedBody.length - 1] ^= 1;
+      await expectLater(
+        verifyResponse(
+          keys: keys,
+          phoneSpki: spki,
+          mailbox: vectors['mailbox'] as String,
+          id: request['id'] as String,
+          requestHash: hash,
+          expiresAt: envelope['expiresAt'] as int,
+          inputs: inputs,
+          response: WireResponse(
+            body: b64Encode(tamperedBody),
+            alg: algES256,
+            sig: approve['sig'] as String,
           ),
-          throwsProtocol(),
-        );
-      },
-    );
+          nowSeconds: now + 6,
+          pcEphemeralPrivateKey: pcEph,
+        ),
+        throwsProtocol(),
+      );
+
+      await expectLater(
+        verifyResponse(
+          keys: keys,
+          phoneSpki: spki,
+          mailbox: vectors['mailbox'] as String,
+          id: request['id'] as String,
+          requestHash: hash,
+          expiresAt: envelope['expiresAt'] as int,
+          inputs: inputs,
+          response: WireResponse(
+            body: deny['body'] as String,
+            alg: algES256,
+            sig: approve['sig'] as String,
+          ),
+          nowSeconds: now + 6,
+          pcEphemeralPrivateKey: pcEph,
+        ),
+        throwsProtocol(),
+      );
+
+      // El número de valores descifrados debe coincidir con inputs.
+      await expectLater(
+        verifyResponse(
+          keys: keys,
+          phoneSpki: spki,
+          mailbox: vectors['mailbox'] as String,
+          id: request['id'] as String,
+          requestHash: hash,
+          expiresAt: envelope['expiresAt'] as int,
+          inputs: inputs.sublist(1),
+          response: WireResponse(
+            body: approve['body'] as String,
+            alg: approve['alg'] as String,
+            sig: approve['sig'] as String,
+          ),
+          nowSeconds: now + 6,
+          pcEphemeralPrivateKey: pcEph,
+        ),
+        throwsProtocol(),
+      );
+    });
+
+    test('approval sin campos se verifica sin caja', () async {
+      final keys = await testKeys();
+      final payload = await testPayload(
+        inputs: const [],
+        command: const [],
+        createdAt: 1800000000,
+        expiresAt: 1800000300,
+      );
+      final pending = await testPendingRequest(
+        payload: payload,
+        nowSeconds: 1800000000,
+      );
+      final prepared = await prepareApproval(
+        mailbox: testMailbox,
+        request: pending.request,
+        decidedAt: 1800000001,
+      );
+      final signature = await signWithVectorPhoneKey(prepared.signingMessage);
+      final wire = completeApproval(prepared, signature);
+      final verified = await verifyResponse(
+        keys: keys,
+        phoneSpki: b64Decode(testPhSpki),
+        mailbox: testMailbox,
+        id: pending.id,
+        requestHash: pending.request.requestHash,
+        expiresAt: pending.expiresAt,
+        inputs: const [],
+        response: wire,
+        nowSeconds: 1800000002,
+      );
+      expect(verified.decision, decisionApprove);
+      expect(verified.values, isNull);
+    });
   });
 
   group('emparejamiento y URL', () {
@@ -798,4 +922,14 @@ void main() {
     restored.prune(now + 60);
     expect(restored.toJson(), isEmpty);
   });
+}
+
+class HmacHelper {
+  static Future<Uint8List> hmacSha256(List<int> key, List<int> message) async {
+    final hmac = await Hmac.sha256().calculateMac(
+      message,
+      secretKey: SecretKey(key),
+    );
+    return Uint8List.fromList(hmac.bytes);
+  }
 }
