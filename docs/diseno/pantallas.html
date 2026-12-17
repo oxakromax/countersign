@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>vistobueno: pantallas</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Roboto:wght@400;500;700&family=Roboto+Mono:wght@400;600&display=swap">
+<style>
+body{margin:0;background:var(--background,#fff);color:var(--foreground,#171717);font-family:var(--font-sans,system-ui,sans-serif);font-size:14px;line-height:1.45}
+.bar{display:flex;flex-wrap:wrap;gap:8px 20px;margin-bottom:20px}
+.seg{display:flex;align-items:center;gap:4px}.seg span{color:var(--muted-foreground,#666);margin-right:4px}
+.seg button{font:inherit;min-height:32px;padding:0 12px;border:1px solid var(--border,#ddd);border-radius:var(--radius,8px);background:transparent;color:inherit;cursor:pointer}
+.seg button[aria-pressed=true]{background:var(--primary,#171717);color:var(--primary-foreground,#fff)}
+.seg button:focus-visible{outline:2px solid var(--ring,#888);outline-offset:2px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(272px,1fr));gap:28px 20px}
+figure{margin:0}figcaption{max-width:268px;margin-bottom:10px}figcaption{min-height:5.8em}figcaption b{display:block}figcaption span{color:var(--muted-foreground,#666)}
+
+.ph{--bg:#f7f7f5;--sf:#fff;--ink:#1b1d22;--mut:#5a5e68;--ln:#d3d4d1;--ctl:#7b7f88;--pri:#27407a;--onp:#fff;--tint:#e6eaf4;--wbg:#fdeecb;--wink:#5c3d00;--wln:#a87400;--bad:#9c2b22;
+ zoom:.65;width:412px;height:915px;box-sizing:border-box;border-radius:36px;border:1px solid var(--ln);overflow:hidden;background:var(--bg);color:var(--ink);font-family:Roboto,system-ui,sans-serif;font-size:calc(16px*var(--ts,1));line-height:1.45;display:flex;flex-direction:column}
+.dark .ph{--bg:#121317;--sf:#1c1e24;--ink:#eceef2;--mut:#a9adb8;--ln:#363943;--ctl:#858a96;--pri:#b3c5f5;--onp:#13234d;--tint:#27304a;--wbg:#3d2e0c;--wink:#ffdf9a;--wln:#d09b2c;--bad:#ffb4a9}
+.ph *{box-sizing:border-box}
+.st{height:36px;flex:none}
+.ab{display:flex;flex-wrap:wrap;align-items:center;gap:0 8px;padding:4px 20px 4px 8px;min-height:56px;flex:none}.ab.h{padding-left:20px}
+.ab h2{font-size:1.25em;font-weight:500;margin:0;flex:1 0 auto}.ab .tm{margin-left:12px}
+.ic{min-width:48px;min-height:48px;display:grid;place-items:center;flex:none}
+svg{width:1.5em;height:1.5em;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.tm{font-variant-numeric:tabular-nums;font-weight:500;white-space:nowrap}
+.ct{flex:1;overflow:auto;padding:4px 20px 24px;scrollbar-width:none;min-height:0}
+.who{color:var(--mut);margin:0 0 4px}.who b{color:var(--ink);font-weight:500}
+.why{font-size:1.5em;line-height:1.25;font-weight:500;margin:0 0 4px;text-wrap:balance}
+.src{font-size:.875em;color:var(--mut);margin:0 0 20px}
+.lb{font-size:.875em;font-weight:500;color:var(--mut);margin:0 0 6px}
+.cmd{background:var(--sf);border:1px solid var(--ln);border-radius:12px;margin-bottom:20px;font-family:"Roboto Mono",monospace;font-size:.9375em}
+.cmd>div{padding:12px 14px;overflow-wrap:anywhere}.cmd .p{font-weight:600;font-size:1.07em}
+.cmd ol{list-style:none;margin:0;padding:0 14px 8px}.cmd li{padding:5px 0 5px 12px;border-left:2px solid var(--ln);overflow-wrap:anywhere;margin-bottom:4px}
+.cmd .f{border-top:1px solid var(--ln);color:var(--mut);font-size:.9em}
+.inv{background:var(--wbg);color:var(--wink);border:1px solid var(--wln);border-radius:4px;padding:0 4px;font-weight:600}
+.fd{margin-bottom:20px}.fd>label,.fd>.t{display:block;font-weight:500;margin-bottom:6px}.fd code{font-family:"Roboto Mono",monospace;font-size:.85em;font-weight:400;color:var(--mut)}
+.in{display:flex;align-items:center;min-height:56px;border:1px solid var(--ctl);border-radius:12px;background:var(--sf);padding-left:14px;gap:8px}
+.in span{flex:1;min-width:0;padding:8px 0}.in .e{color:var(--mut)}
+.op{display:flex;gap:12px;align-items:center;min-height:56px;padding:8px 14px;border:1px solid var(--ctl);border-radius:12px;background:var(--sf);margin-bottom:8px}
+.op small,.rw small{display:block;font-size:.875em;color:var(--mut)}.op.on{border:2px solid var(--pri);background:var(--tint);padding:7px 13px}
+.rd{width:20px;height:20px;border-radius:50%;border:2px solid var(--ctl);flex:none}.on .rd{border:6px solid var(--pri)}
+.sw{display:flex;align-items:center;gap:12px;min-height:48px;margin-top:4px}.sw>span{flex:1}
+.sw i{width:52px;height:32px;border-radius:16px;border:2px solid var(--ctl);position:relative;flex:none}.sw i:after{content:"";position:absolute;left:6px;top:6px;width:16px;height:16px;border-radius:50%;background:var(--ctl)}
+.wn{background:var(--wbg);color:var(--wink);border:1px solid var(--wln);border-radius:12px;padding:14px;margin-bottom:12px;display:flex;gap:12px}.wn b{display:block;font-weight:500}.wn p{margin:2px 0 0;overflow-wrap:anywhere}
+.ac{flex:none;border-top:1px solid var(--ln);padding:12px 20px 28px;background:var(--bg)}.ac p{margin:0 0 10px;font-size:.875em;color:var(--mut)}
+.bt{display:grid;grid-template-columns:1fr 1fr;gap:12px}.b{min-height:56px;border-radius:28px;display:flex;align-items:center;justify-content:center;gap:8px;font-weight:500;border:1px solid var(--ctl);padding:6px 12px;text-align:center}
+.b.p{background:var(--pri);color:var(--onp);border-color:var(--pri)}.b.off{background:transparent;color:var(--mut);border:1px dashed var(--ctl)}
+.rw{display:flex;gap:12px;align-items:center;padding:14px 0;min-height:72px;border-bottom:1px solid var(--ln)}.rw>div:first-child{flex:1;min-width:0}.rw b{font-weight:500;overflow-wrap:anywhere}
+.cd{background:var(--sf);border:1px solid var(--ln);border-radius:16px;padding:16px;margin-bottom:12px}.cd .l{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;color:var(--mut);font-size:.875em}.cd .q{font-size:1.125em;font-weight:500;margin:4px 0;line-height:1.3}.cd .m{font-family:"Roboto Mono",monospace;font-size:.875em;color:var(--mut);overflow-wrap:anywhere}
+.mid{flex:1;min-height:0;overflow:auto;display:flex;flex-direction:column;padding:0 28px;scrollbar-width:none}.mid h3{font-size:1.5em;line-height:1.25;font-weight:500;margin:16px 0 8px}.mid p{margin:0 0 12px;color:var(--mut)}.mid svg.g{width:40px;height:40px}.mid:before,.mid:after{content:"";margin:auto}
+.code{font-family:"Roboto Mono",monospace;font-size:min(2.75em,68px);font-weight:600;letter-spacing:.04em;margin:12px 0 20px;white-space:nowrap}
+.off-b{display:flex;gap:10px;align-items:center;background:var(--wbg);color:var(--wink);padding:12px 20px;flex:none}
+.nv{display:flex;border-top:1px solid var(--ln);padding:8px 0 24px;flex:none}.nv div{flex:1;display:flex;flex-direction:column;align-items:center;gap:2px;font-size:min(.8125em,17px);color:var(--mut);min-height:48px;min-width:0}.nv .a{color:var(--ink);font-weight:700}.nv .a svg{background:var(--tint);border-radius:14px;padding:3px 16px;width:56px;height:28px}
+</style></head><body>
+<div class="bar"><div class="seg" id="t"><span>Tema</span><button data-v="" aria-pressed="true">Claro</button><button data-v="dark" aria-pressed="false">Oscuro</button></div>
+<div class="seg" id="s"><span>Texto</span><button data-v="1" aria-pressed="true">100 %</button><button data-v="1.5" aria-pressed="false">150 %</button><button data-v="2" aria-pressed="false">200 %</button></div></div>
+<div class="grid" id="g"></div>
+<script>
+const P={back:'M15 5l-7 7 7 7',fp:'M6 10a6 6 0 0 1 12 0v3M9 20c1-2 1-5 1-9a2 2 0 0 1 4 0c0 4 0 7-1 10M6 14c0 2 0 3-1 4M17.500 17c0 1 0 2-.5 3',eye:'M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12zM12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z',warn:'M12 3L2 20h20zM12 10v4M12 17v.01',more:'M12 5v.01M12 12v.01M12 19v.01',ok:'M5 13l4 4L19 7',x:'M6 6l12 12M18 6L6 18',clock:'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 7v5l3 2',off:'M3 3l18 18M5 12a10 10 0 0 1 4-2M2 8a15 15 0 0 1 4-2M12 19v.01M19 12a10 10 0 0 0-3-2M22 8a15 15 0 0 0-11-3',list:'M4 6h16M4 12h16M4 18h16',key:'M8 11a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM11 12l9-9M16 7l3 3',pc:'M3 5h18v11H3zM8 20h8'};
+const i=(n,c='')=>`<svg class="${c}" viewBox="0 0 24 24" aria-hidden="true"><path d="${P[n]}"/></svg>`;
+const bar=t=>`<div class="st"></div><div class="ab"><div class="ic">${i('back')}</div><h2>Solicitud</h2><span class="tm">Vence en ${t}</span></div>`;
+const head=(v,m)=>`<p class="who"><b>Claude</b> en <b>oxa-pc</b> ${v}</p><p class="why">${m}</p><p class="src">Motivo escrito por Claude, sin verificar</p>`;
+const cmd=(p,a,d)=>`<p class="lb">Si apruebas, se ejecuta</p><div class="cmd"><div class="p">${p}</div><ol>${a.map(x=>`<li>${x}</li>`).join('')}</ol><div class="f">en ${d}</div></div>`;
+const act=(n,ok='Aprobar',off)=>`<div class="ac">${n?`<p>${n}</p>`:''}<div class="bt"><div class="b">Rechazar</div><div class="b ${off?'off':'p'}">${i('fp')}${ok}</div></div></div>`;
+const sec=(l,n,v)=>`<div class="fd"><div class="t">${l} <code>${n}</code></div><div class="in"><span class="${v?'':'e'}">${v||'Escribe o pega el valor'}</span><div class="ic">${i('eye')}</div></div><div class="sw"><span>Guardar en este celular</span><i></i></div></div>`;
+const nav=a=>`<div class="nv">${[['list','Solicitudes'],['key','Credenciales'],['pc','PC']].map((x,k)=>`<div class="${k==a?'a':''}">${i(x[0])}${x[1]}</div>`).join('')}</div>`;
+const S=[
+['Inicio','El motivo manda; el tiempo queda a la vista.',`<div class="st"></div><div class="ab h"><h2>2 solicitudes</h2></div><div class="ct"><div class="cd"><div class="l"><span>Claude en oxa-pc</span><span class="tm">Vence en 4:32</span></div><div class="q">Publicar la versión 1.2.0</div><div class="m">/usr/bin/npm publish --access public</div><div class="l" style="margin-top:8px">Pide 1 secreto</div></div><div class="cd"><div class="l"><span>Claude en oxa-pc</span><span class="tm">Vence en 1:08</span></div><div class="q">¿Borro la rama feature/vieja?</div><div class="l" style="margin-top:8px">Pide permiso, sin comando</div></div></div>${nav(0)}`],
+['Sin solicitudes','Vacío útil: confirma que la conexión funciona.',`<div class="st"></div><div class="ab h"><h2>Solicitudes</h2></div><div class="mid"><h3>Nada por responder</h3><p>Cuando un agente en oxa-pc necesite un dato o un permiso, aparecerá aquí.</p><p>Última conexión: hace 1 minuto</p></div>${nav(0)}`],
+['Un secreto','Quién, por qué, qué se ejecuta y el dato, en ese orden.',bar('4:32')+`<div class="ct">${head('pide un dato','Publicar la versión 1.2.0')}${cmd('/usr/bin/npm',['publish','--access','public'],'/home/oxa/Documentos/Github/demo')}${sec('Token de npm','NPM_TOKEN','••••••••••••')}</div>`+act()],
+['Tres campos','Una huella responde todo. Se ve qué falta.',bar('3:50')+`<div class="ct">${head('pide 3 datos','Subir el respaldo a S3')}${cmd('/usr/bin/aws',['s3','sync','./respaldo','s3://demo-respaldo'],'/home/oxa/demo')}<div class="fd"><div class="t">Clave de AWS <code>AWS_SECRET</code></div><div class="op on"><i class="rd"></i><div>Usar aws-clave<small>Guardada en este celular</small></div></div><div class="op"><i class="rd"></i><div>Escribir otro valor</div></div></div>${sec('Clave de cifrado','CIFRADO')}<div class="fd"><div class="t">Región <code>REGION</code></div><div class="in"><span>sa-east-1</span></div></div></div>`+act('Falta 1 de 3 datos: Clave de cifrado','Aprobar',1)],
+['Permiso simple','Sin comando, la app dice que no puede mostrar qué hará.',bar('1:08')+`<div class="ct">${head('pide permiso','¿Borro la rama feature/vieja?')}<div class="cd">Esta solicitud no incluye un comando. Apruebas solo la pregunta: la app no puede comprobar qué hará Claude después.</div></div>`+act()],
+['Programa nuevo','La credencial no queda elegida: hay que escogerla a propósito.',bar('4:05')+`<div class="ct">${head('pide un dato','Revisar el paquete publicado')}${cmd('/usr/bin/curl',['--variable','%NPM_TOKEN','--expand-header','Authorization: Bearer {{NPM_TOKEN}}','https://registro.example/demo'],'/home/oxa/Documentos/Github/demo')}<div class="wn">${i('warn')}<div><b>Primera vez con este programa</b><p>npm-publicar nunca se ha usado con /usr/bin/curl. Ese programa recibirá el valor completo.</p></div></div><div class="fd"><div class="t">Token de npm <code>NPM_TOKEN</code></div><div class="op"><i class="rd"></i><div>Usar npm-publicar con curl<small>Antes: /usr/bin/npm</small></div></div><div class="op"><i class="rd"></i><div>Escribir otro valor</div></div></div></div>`+act('Elige qué valor enviar','Aprobar',1)],
+['Comando largo','Aprobar se activa al ver el comando completo. Desplázalo.',bar('4:48')+`<div class="ct">${head('pide permiso','Limpiar archivos temporales')}<div class="wn">${i('warn')}<div><b>Hay un carácter invisible</b><p>Está marcado en el argumento 5.</p></div></div>${cmd('/usr/bin/find',['/home/oxa/demo/tmp','-type','f','-name','*.log<span class="inv">[U+202E]</span>gol','-mtime','+30','-not','-path','*/conservar/*','-size','+1M','-print','-delete'],'/home/oxa/demo')}</div>`+act()],
+['Credenciales','Nombre, dónde se usó y cuándo. El valor no se muestra nunca.',`<div class="st"></div><div class="ab h"><h2>Credenciales</h2></div><div class="ct"><p class="who" style="margin-bottom:8px">Solo en este celular. Cada uso pide tu huella.</p>${[['npm-publicar','Usada hoy con npm','Guardada el 2 dic'],['aws-clave','Usada el 14 dic con aws','Guardada el 30 nov'],['cloudflare-demo','Sin usar','Guardada el 12 dic']].map(r=>`<div class="rw"><div><b>${r[0]}</b><small>${r[1]}</small><small>${r[2]}</small></div><div class="ic">${i('more')}</div></div>`).join('')}<div class="b" style="margin-top:20px">Agregar credencial</div></div>${nav(1)}`],
+['Emparejar','Se confirma en el PC, que es donde se fija la llave del celular.',`<div class="st"></div><div class="ab"><div class="ic">${i('back')}</div><h2>Emparejar oxa-pc</h2></div><div class="mid"><h3>Compara este código con el de tu PC</h3><div class="code">482 913</div><p>Si es idéntico, confírmalo en oxa-pc. Si cambia un solo número, cancela: alguien puede estar en medio.</p></div><div class="ac"><div class="b">No coincide, cancelar</div></div>`],
+['Venció mientras escribías','Dice qué pasó con lo escrito y qué hacer.',`<div class="st"></div><div class="ab"><div class="ic">${i('back')}</div><h2>Solicitud</h2></div><div class="mid">${i('clock','g')}<h3>La solicitud venció</h3><p>No se envió nada y el comando no se ejecutó. Lo que escribiste se borró.</p><p>Para seguir, pídele a Claude que la envíe de nuevo.</p></div><div class="ac"><div class="b">Volver a solicitudes</div></div>`],
+['Aprobada','Afirma lo que la app sabe, no que el comando funcionó.',`<div class="st"></div><div class="ab"><div class="ic">${i('back')}</div><h2>Solicitud</h2></div><div class="mid">${i('ok','g')}<h3>Aprobaste la solicitud</h3><p>Tu respuesta se envió a oxa-pc. La app no sabe si el comando funcionó: eso se ve en el PC.</p></div><div class="ac"><div class="b">Volver a solicitudes</div></div>`],
+['Sin conexión','Los botones no se mueven y se explica por qué no sirven.',`<div class="st"></div><div class="off-b">${i('off')}<span>Sin conexión. Reintentando.</span></div><div class="ab"><div class="ic">${i('back')}</div><h2>Solicitud</h2><span class="tm">Vence en 2:10</span></div><div class="ct">${head('pide permiso','¿Borro la rama feature/vieja?')}</div><div class="ac"><p>Podrás responder cuando vuelva la conexión.</p><div class="bt"><div class="b off">Rechazar</div><div class="b off">${i('fp')}Aprobar</div></div></div>`],
+['Huellas cambiadas','Explica la causa y el único camino.',`<div class="st"></div><div class="ab h"><h2>Vuelve a emparejar</h2></div><div class="mid">${i('warn','g')}<h3>Cambiaron las huellas de este celular</h3><p>Por seguridad, Android anuló las llaves de la app. Tus credenciales guardadas ya no se pueden abrir y hay que agregarlas de nuevo.</p><p>Si no agregaste una huella, revisa los ajustes de Android antes de seguir.</p></div><div class="ac"><div class="b p">Emparejar de nuevo</div></div>`]
+];
+document.getElementById('g').innerHTML=S.map(s=>`<figure><figcaption><b>${s[0]}</b><span>${s[1]}</span></figcaption><div class="ph">${s[2]}</div></figure>`).join('');
+document.querySelectorAll('.ph').forEach(p=>{const c=p.querySelector('.cmd'),t=p.querySelector('.ct'),b=p.querySelector('.ac .b.p');if(!c||!b)return;
+const n=document.createElement('p');n.textContent='Desplázate para ver todo el comando';p.querySelector('.ac').prepend(n);let seen=false;
+const up=()=>{if(c.getBoundingClientRect().bottom<=t.getBoundingClientRect().bottom+2)seen=true;n.hidden=seen;b.classList.toggle('p',seen);b.classList.toggle('off',!seen)};
+t.addEventListener('scroll',up);p.reset=()=>{seen=false;t.scrollTop=0;n.hidden=true;up()}});
+const resetAll=()=>document.querySelectorAll('.ph').forEach(p=>p.reset&&p.reset());
+const pick=(id,f)=>document.getElementById(id).addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;document.querySelectorAll('#'+id+' button').forEach(x=>x.setAttribute('aria-pressed',x===b));f(b.dataset.v)});
+const g=document.getElementById('g');pick('t',v=>g.classList.toggle('dark',!!v));pick('s',v=>{g.style.setProperty('--ts',v);resetAll()});
+const q=new URLSearchParams(location.search);if(q.get('d'))g.classList.add('dark');if(q.get('s'))g.style.setProperty('--ts',q.get('s'));resetAll();document.fonts.ready.then(resetAll);
+</script></body></html>
