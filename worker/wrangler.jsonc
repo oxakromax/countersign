@@ -1,6 +1,7 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "vistobueno-worker",
+  "account_id": "cde82f7d9f577b9ca95db2906cfc5b57",
   "main": "src/index.ts",
   "compatibility_date": "2026-08-01",
   "compatibility_flags": ["enable_request_signal"],
