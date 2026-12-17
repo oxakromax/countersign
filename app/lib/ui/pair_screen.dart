@@ -36,8 +36,18 @@ class _PairScreenState extends State<PairScreen> {
   bool _infoWarning = false;
   PairingResult? _result;
   bool _scanning = true;
+  bool _pairingInProgress = false;
+  String? _checkMessage;
 
   AppController get controller => widget.controller;
+
+  @override
+  void dispose() {
+    if (_pairingInProgress) {
+      controller.cancelPairingAttempt();
+    }
+    super.dispose();
+  }
 
   Future<void> _onDetected(String raw) async {
     if (_busy || _result != null || !_scanning) {
@@ -45,9 +55,11 @@ class _PairScreenState extends State<PairScreen> {
     }
     setState(() {
       _busy = true;
+      _pairingInProgress = true;
       _scanning = false;
       _errorMessage = null;
       _infoMessage = null;
+      _checkMessage = null;
     });
     try {
       final invite = await parsePairingQr(
@@ -68,6 +80,7 @@ class _PairScreenState extends State<PairScreen> {
     } catch (_) {
       _setError('No se pudo emparejar. Inténtalo de nuevo.');
     } finally {
+      _pairingInProgress = false;
       if (mounted) {
         setState(() {
           _busy = false;
@@ -91,13 +104,25 @@ class _PairScreenState extends State<PairScreen> {
     return switch (code) {
       'expired' => 'El código QR venció. Genera uno nuevo en el PC.',
       'alreadyPaired' => 'Este código QR ya se usó. Si no fuiste tú, cancela en el PC y genera otro.',
+      'commitMismatch' => 'El PC no coincide con el código QR. Se borró el buzón y no se emparejó.',
+      'invalidReveal' =>
+        'El PC envió una revelación inválida. Se borró el buzón y no se '
+            'emparejó.',
+      'changed' =>
+        'Las huellas de este celular cambiaron. Hay que volver a emparejar '
+            'y crear llaves nuevas.',
+      'unavailable' =>
+        'El teléfono no pudo preparar la llave protegida. Inténtalo de nuevo.',
       'hardware' =>
         'No se pudo crear una clave protegida por hardware en este teléfono. '
             'Por seguridad no se emparejó.',
-      'offline' => 'No hay conexión con el servidor del PC. Revisa la red e inténtalo de nuevo.',
+      'offline' =>
+        'No hay conexión con el servidor del PC. Revisa la red e inténtalo '
+            'de nuevo.',
       'invalidQr' => 'El código QR no es válido o no es de vistobueno.',
       'secureStore' =>
         'No se pudieron guardar los datos cifrados del emparejamiento.',
+      'stateUnavailable' => 'No se pudieron leer los datos guardados. Reintenta antes de emparejar.',
       _ => 'No se pudo emparejar. Inténtalo de nuevo.',
     };
   }
@@ -107,38 +132,105 @@ class _PairScreenState extends State<PairScreen> {
       _errorMessage = null;
       _infoMessage = null;
       _infoWarning = false;
+      _checkMessage = null;
       _scanning = true;
       _busy = false;
     });
   }
 
-  Future<void> _noMatch() async {
+  Future<void> _cancelPairing() async {
     final result = _result;
     if (result == null || _busy) {
       return;
     }
     setState(() {
       _busy = true;
+      _checkMessage = null;
     });
-    final remoteOk = await controller.unpair(result.pairing);
-    if (!mounted) {
+    try {
+      final remoteOk = await controller.unpairPending(result.pending);
+      if (!mounted) {
+        return;
+      }
+      setState(() {
+        _busy = false;
+        _result = null;
+        _scanning = true;
+        _errorMessage = null;
+        _infoWarning = !remoteOk;
+        _infoMessage = remoteOk
+            ? 'Se borró el emparejamiento de este teléfono.'
+            : 'Se borraron los datos en este teléfono, pero no se pudo avisar '
+                  'al servidor. Cancela también el emparejamiento en el PC.';
+      });
+    } on CredentialException catch (error) {
+      if (!mounted) {
+        return;
+      }
+      setState(() {
+        _busy = false;
+        _checkMessage = error.code == 'secureStore'
+            ? 'No se pudo borrar en este teléfono. No se canceló el emparejamiento.'
+            : 'No se pudo cancelar el emparejamiento. Inténtalo de nuevo.';
+      });
+    }
+  }
+
+  Future<void> _checkConfirmed() async {
+    final result = _result;
+    if (result == null || _busy) {
       return;
     }
     setState(() {
-      _busy = false;
-      _result = null;
-      _scanning = true;
-      _errorMessage = null;
-      _infoWarning = !remoteOk;
-      _infoMessage = remoteOk
-          ? 'Se borró el emparejamiento de este teléfono.'
-          : 'Se borraron los datos en este teléfono, pero no se pudo avisar '
-                'al servidor. Cancela también el emparejamiento en el PC.';
+      _busy = true;
+      _checkMessage = null;
     });
-  }
-
-  void _confirmed() {
-    Navigator.of(context).maybePop();
+    try {
+      final outcome = await controller.checkPendingPairing(result.pending);
+      if (!mounted) {
+        return;
+      }
+      switch (outcome) {
+        case PairingCheckOutcome.confirmed:
+          Navigator.of(context).maybePop();
+          return;
+        case PairingCheckOutcome.pending:
+          setState(() {
+            _checkMessage =
+                'El PC todavía no confirma. Revisa que escribiste el código.';
+          });
+        case PairingCheckOutcome.offline:
+          setState(() {
+            _checkMessage = 'No se pudo comprobar. Revisa la conexión e inténtalo de nuevo.';
+          });
+        case PairingCheckOutcome.gone:
+          setState(() {
+            _checkMessage =
+                'El emparejamiento ya no existe en el servidor. Cancela para '
+                'borrarlo de este teléfono.';
+          });
+        case PairingCheckOutcome.failed:
+          setState(() {
+            _checkMessage =
+                'No se pudo comprobar el emparejamiento. Inténtalo de nuevo.';
+          });
+      }
+    } on PairingException catch (error) {
+      if (!mounted) {
+        return;
+      }
+      setState(() {
+        _checkMessage = error.code == 'secureStore'
+            ? 'No se pudo guardar el emparejamiento. Inténtalo de nuevo.'
+            : 'No se pudo comprobar el emparejamiento. Inténtalo de nuevo.';
+      });
+    } finally {
+      if (mounted) {
+        setState(() {
+          _busy = false;
+        });
+      }
+    }
   }
 
   Widget _buildScanner(BuildContext context) {
@@ -219,7 +311,7 @@ class _PairScreenState extends State<PairScreen> {
                   const SizedBox(height: VbSpace.s12),
                   if (_busy)
                     Semantics(
-                      label: 'Emparejando con el PC',
+                      label: 'Conectando con el PC',
                       child: const Padding(
                         padding: EdgeInsets.symmetric(vertical: VbSpace.s24),
                         child: Column(
@@ -264,7 +356,7 @@ class _PairScreenState extends State<PairScreen> {
     final spacedCode = result.sas.length == 6
         ? '${result.sas.substring(0, 3)} ${result.sas.substring(3)}'
         : result.sas;
-    final pcName = escapeUntrusted(result.pcName);
+    final pcName = escapeUntrusted(result.pending.pcName);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -281,13 +373,13 @@ class _PairScreenState extends State<PairScreen> {
                 Semantics(
                   header: true,
                   child: Text(
-                    'Compara este código con el de tu PC',
+                    'Escribe este código en el PC',
                     style: VbType.reason.copyWith(color: colors.text),
                   ),
                 ),
                 const SizedBox(height: VbSpace.s16),
                 Semantics(
-                  label: 'Código de comparación: $spacedDigits',
+                  label: 'Código de emparejamiento: $spacedDigits',
                   child: ExcludeSemantics(
                     child: Text(
                       spacedCode,
@@ -299,10 +391,32 @@ class _PairScreenState extends State<PairScreen> {
                 ),
                 const SizedBox(height: VbSpace.s20),
                 Text(
-                  'Si es idéntico, confírmalo en $pcName. Si cambia un solo '
-                  'número, elige «No coincide»: alguien puede estar en medio.',
+                  'Escríbelo en $pcName para confirmar. Si el PC no lo acepta, '
+                  'revisa que los números coincidan.',
                   style: VbType.body.copyWith(color: colors.secondary),
                 ),
+                const SizedBox(height: VbSpace.s12),
+                Text(
+                  'El emparejamiento queda sin confirmar hasta que el PC lo '
+                  'acepte.',
+                  style: VbType.secondary.copyWith(color: colors.secondary),
+                ),
+                if (_checkMessage != null) ...[
+                  const SizedBox(height: VbSpace.s16),
+                  Semantics(
+                    liveRegion: true,
+                    child: WarningNotice(
+                      key: const ValueKey('pair-check-message'),
+                      icon: Icons.info_outline,
+                      title: 'Emparejamiento sin confirmar',
+                      message: _checkMessage!,
+                    ),
+                  ),
+                ],
+                if (_busy) ...[
+                  const SizedBox(height: VbSpace.s16),
+                  const Center(child: CircularProgressIndicator()),
+                ],
               ],
             ),
           ),
@@ -331,9 +445,9 @@ class _PairScreenState extends State<PairScreen> {
                         vertical: VbSpace.s12,
                       ),
                     ),
-                    onPressed: _busy ? null : () => unawaited(_noMatch()),
+                    onPressed: _busy ? null : () => unawaited(_cancelPairing()),
                     child: const Text(
-                      'No coincide',
+                      'Cancelar',
                       textAlign: TextAlign.center,
                       softWrap: true,
                     ),
@@ -349,9 +463,11 @@ class _PairScreenState extends State<PairScreen> {
                         vertical: VbSpace.s12,
                       ),
                     ),
-                    onPressed: _busy ? null : _confirmed,
+                    onPressed: _busy
+                        ? null
+                        : () => unawaited(_checkConfirmed()),
                     child: const Text(
-                      'Ya confirmé en el PC',
+                      'Ya lo escribí',
                       textAlign: TextAlign.center,
                       softWrap: true,
                     ),

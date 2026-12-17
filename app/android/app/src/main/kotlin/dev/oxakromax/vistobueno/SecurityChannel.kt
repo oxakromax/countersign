@@ -38,7 +38,7 @@ class SecurityChannel(
                 } catch (error: HardwareKeyException) {
                     result.error(error.code, null, null)
                 } catch (_: Exception) {
-                    result.error("noHardware", null, null)
+                    result.error("unavailable", null, null)
                 }
             }
 

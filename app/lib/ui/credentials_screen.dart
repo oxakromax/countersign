@@ -325,6 +325,16 @@ class _CredentialRow extends StatelessWidget {
                 ),
                 const SizedBox(height: VbSpace.s2),
                 Text(
+                  credential.type == inputTypeText
+                      ? 'Tipo: dato visible'
+                      : 'Tipo: secreto (oculto)',
+                  key: ValueKey(
+                    'credential-type-${entry.pairing.mailbox}-${credential.name}',
+                  ),
+                  style: VbType.secondary.copyWith(color: colors.secondary),
+                ),
+                const SizedBox(height: VbSpace.s2),
+                Text(
                   'Guardada el ${formatShortDate(credential.savedAt)}',
                   style: VbType.secondary.copyWith(color: colors.secondary),
                 ),
@@ -363,6 +373,8 @@ String _credentialErrorMessage(String code) {
     'stateUnavailable' =>
       'No se pudieron leer los datos guardados. Reintenta antes de guardar.',
     'invalidType' => 'El tipo de credencial no es válido.',
+    'newValueRequired' =>
+      'Para cambiar a dato visible, escribe un valor nuevo.',
     'noHardware' =>
       'Este teléfono no puede guardar credenciales con protección de hardware.',
     _ => 'No se pudo completar la operación.',
@@ -400,6 +412,7 @@ class _CredentialValueDialogState extends State<_CredentialValueDialog> {
     _selectedMailbox = widget.pairings.first.mailbox;
     if (_replace) {
       _nameController.text = widget.existing!.name;
+      _visible = widget.existing!.type == inputTypeText;
     }
   }
 
@@ -418,13 +431,30 @@ class _CredentialValueDialogState extends State<_CredentialValueDialog> {
     }
     final name = _replace ? widget.existing!.name : _nameController.text.trim();
     final value = _valueController.text;
+    final newType = _visible ? inputTypeText : inputTypeSecret;
     if (!_replace && !isValidCredentialName(name)) {
       setState(() {
         _error = _credentialErrorMessage('invalidName');
       });
       return;
     }
-    if (value.isEmpty) {
+    final existing = widget.existing;
+    final willReplaceValue = value.isNotEmpty;
+    if (_replace && !willReplaceValue) {
+      if (existing!.type != inputTypeText && newType == inputTypeText) {
+        setState(() {
+          _error = _credentialErrorMessage('newValueRequired');
+        });
+        return;
+      }
+      if (existing.type == inputTypeText && newType == inputTypeText) {
+        setState(() {
+          _error = _credentialErrorMessage('empty');
+        });
+        return;
+      }
+    }
+    if (!_replace && !willReplaceValue) {
       setState(() {
         _error = _credentialErrorMessage('empty');
       });
@@ -436,17 +466,27 @@ class _CredentialValueDialogState extends State<_CredentialValueDialog> {
     });
     try {
       if (_replace) {
-        await widget.controller.replaceCredential(
-          mailbox: widget.pairings.first.mailbox,
-          name: name,
-          value: value,
-        );
+        if (willReplaceValue) {
+          await widget.controller.replaceCredential(
+            mailbox: widget.pairings.first.mailbox,
+            name: name,
+            value: value,
+            type: newType,
+          );
+        } else {
+          // Solo se cambia a secreto sin tocar el valor guardado.
+          await widget.controller.setCredentialType(
+            mailbox: widget.pairings.first.mailbox,
+            name: name,
+            type: newType,
+          );
+        }
       } else {
         await widget.controller.addCredential(
           mailbox: _selectedMailbox,
           name: name,
           value: value,
-          type: _visible ? inputTypeText : inputTypeSecret,
+          type: newType,
         );
       }
       if (!mounted) {
@@ -538,47 +578,63 @@ class _CredentialValueDialogState extends State<_CredentialValueDialog> {
               helperText: 'No se mostrará después de guardarlo.',
             ),
           ),
-          if (!_replace) ...[
-            const SizedBox(height: VbSpace.s4),
-            Semantics(
-              toggled: _visible,
-              label: 'Dato visible, como un correo',
-              child: InkWell(
-                key: const ValueKey('credential-visible-toggle'),
-                borderRadius: BorderRadius.circular(VbSpace.radiusField),
-                onTap: _busy
-                    ? null
-                    : () {
-                        setState(() {
-                          _visible = !_visible;
-                        });
-                      },
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(
-                    minHeight: VbSpace.iconTarget,
-                  ),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          'Dato visible, como un correo',
-                          style: VbType.body.copyWith(color: colors.text),
-                        ),
+          const SizedBox(height: VbSpace.s8),
+          Text(
+            _visible ? 'Tipo: dato visible' : 'Tipo: secreto (oculto)',
+            key: const ValueKey('credential-type-label'),
+            style: VbType.secondary.copyWith(
+              color: colors.secondary,
+              fontWeight: FontWeight.w500,
+            ),
+          ),
+          const SizedBox(height: VbSpace.s4),
+          Semantics(
+            toggled: _visible,
+            label: 'Dato visible, como un correo',
+            child: InkWell(
+              key: const ValueKey('credential-visible-toggle'),
+              borderRadius: BorderRadius.circular(VbSpace.radiusField),
+              onTap: _busy
+                  ? null
+                  : () {
+                      setState(() {
+                        _visible = !_visible;
+                      });
+                    },
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(
+                  minHeight: VbSpace.iconTarget,
+                ),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        'Dato visible, como un correo',
+                        style: VbType.body.copyWith(color: colors.text),
                       ),
-                      Switch(
-                        value: _visible,
-                        onChanged: _busy
-                            ? null
-                            : (value) {
-                                setState(() {
-                                  _visible = value;
-                                });
-                              },
-                      ),
-                    ],
-                  ),
+                    ),
+                    Switch(
+                      value: _visible,
+                      onChanged: _busy
+                          ? null
+                          : (value) {
+                              setState(() {
+                                _visible = value;
+                              });
+                            },
+                    ),
+                  ],
                 ),
               ),
+            ),
+          ),
+          if (_replace &&
+              widget.existing!.type != inputTypeText &&
+              _visible) ...[
+            const SizedBox(height: VbSpace.s4),
+            Text(
+              'Escribe un valor nuevo para guardarlo como visible.',
+              style: VbType.secondary.copyWith(color: colors.secondary),
             ),
           ],
           if (_error != null) ...[

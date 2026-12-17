@@ -441,8 +441,7 @@ class _RequestScreenState extends State<RequestScreen>
       } else if (missing.length == 1) {
         fieldsHint = 'Falta 1 de ${_entries.length} datos: ${missing.single}';
       } else {
-        fieldsHint =
-            'Faltan ${missing.length} de ${_entries.length} datos: ${missing.join(', ')}';
+        fieldsHint = 'Faltan ${missing.length} datos';
       }
     }
     if (!commandReady) {
@@ -453,7 +452,7 @@ class _RequestScreenState extends State<RequestScreen>
   }
 
   Future<void> _approve() async {
-    if (_busy || _state != _RequestState.active || _isRetrying) {
+    if (_busy || _state != _RequestState.active || _responsePending) {
       return;
     }
     final offline = _offline || controller.offline;
@@ -524,7 +523,7 @@ class _RequestScreenState extends State<RequestScreen>
   }
 
   Future<void> _deny() async {
-    if (_busy || _state != _RequestState.active || _isRetrying) {
+    if (_busy || _state != _RequestState.active || _responsePending) {
       return;
     }
     final offline = _offline || controller.offline;
@@ -575,8 +574,6 @@ class _RequestScreenState extends State<RequestScreen>
   bool get _responsePending =>
       controller.isResponsePending(request.mailbox, request.id);
 
-  bool get _isRetrying => controller.isRetrying(request.mailbox, request.id);
-
   void _finishTerminal(_RequestState state, {String? doneLabel}) {
     _ticker?.cancel();
     _ticker = null;
@@ -620,6 +617,11 @@ class _RequestScreenState extends State<RequestScreen>
         setState(() {
           _message = null;
           _messageIsError = false;
+        });
+      case SubmitOutcome.pendingResponse:
+        setState(() {
+          _message = 'Ya hay una respuesta en camino para esta solicitud.';
+          _messageIsError = true;
         });
       case SubmitOutcome.cancelled:
         setState(() {
@@ -667,7 +669,7 @@ class _RequestScreenState extends State<RequestScreen>
   }
 
   void _selectOption(_InputEntry entry, String? credentialName) {
-    if (_busy || _isRetrying) {
+    if (_busy || _responsePending) {
       return;
     }
     setState(() {
@@ -686,6 +688,29 @@ class _RequestScreenState extends State<RequestScreen>
         entry.save = false;
       }
     });
+  }
+
+  bool get _hostMismatch => payload.host != request.pairing.pcName;
+
+  List<String> _nonLatinFields() {
+    final fields = <String>[];
+    if (payload.command.any(hasNonLatinLetters)) {
+      fields.add('el comando');
+    }
+    if (hasNonLatinLetters(payload.cwd)) {
+      fields.add('la carpeta');
+    }
+    if (hasNonLatinLetters(payload.requester)) {
+      fields.add('el solicitante');
+    }
+    return fields;
+  }
+
+  String _nonLatinMessage(List<String> fields) {
+    if (fields.length == 1) {
+      return 'Hay letras que no son latinas en ${fields.single}.';
+    }
+    return 'Hay letras que no son latinas en ${fields.join(', ')}.';
   }
 
   List<String> _invisibleArgumentLabels() {
@@ -765,7 +790,7 @@ class _RequestScreenState extends State<RequestScreen>
         }
         final remaining = request.expiresAt - now;
         final offline = _offline || controller.offline;
-        final uncertain = _isRetrying;
+        final uncertain = _responsePending;
         final unavailable = controller.biometricUnavailable;
         final commandReady = payload.command.isEmpty || _commandSeen;
         final fieldsReady = _entries.every(_entryComplete);
@@ -778,6 +803,7 @@ class _RequestScreenState extends State<RequestScreen>
           uncertain: uncertain,
         );
         final invisibleLabels = _invisibleArgumentLabels();
+        final nonLatin = _nonLatinFields();
         final largeText = MediaQuery.textScalerOf(context).scale(14) > 18;
         final countdown = Semantics(
           label: 'Tiempo restante: ${spokenRemaining(remaining)}',
@@ -861,6 +887,19 @@ class _RequestScreenState extends State<RequestScreen>
                             child: countdown,
                           ),
                         ),
+                      if (_hostMismatch) ...[
+                        WarningNotice(
+                          key: const ValueKey('host-mismatch-warning'),
+                          icon: Icons.warning_amber_rounded,
+                          title: 'El equipo no coincide',
+                          message:
+                              'La solicitud dice venir de '
+                              '${escapeUntrusted(payload.host)}, pero llegó del '
+                              'PC emparejado '
+                              '${escapeUntrusted(request.pairing.pcName)}.',
+                        ),
+                        const SizedBox(height: VbSpace.s12),
+                      ],
                       _buildWhoAndReason(context),
                       if (payload.command.isEmpty)
                         _buildNoCommand(context)
@@ -875,6 +914,15 @@ class _RequestScreenState extends State<RequestScreen>
                             message: _invisibleMessage(
                               List<String>.of(invisibleLabels),
                             ),
+                          ),
+                          const SizedBox(height: VbSpace.s12),
+                        ],
+                        if (nonLatin.isNotEmpty) ...[
+                          WarningNotice(
+                            key: const ValueKey('non-latin-warning'),
+                            icon: Icons.warning_amber_rounded,
+                            title: 'Hay letras que no son latinas',
+                            message: _nonLatinMessage(nonLatin),
                           ),
                           const SizedBox(height: VbSpace.s12),
                         ],
@@ -921,7 +969,7 @@ class _RequestScreenState extends State<RequestScreen>
   Widget _buildTerminal(BuildContext context) {
     final colors = VbColors.of(context);
     final requester = escapeUntrusted(payload.requester);
-    final host = escapeUntrusted(payload.host);
+    final pcName = escapeUntrusted(request.pairing.pcName);
     Widget body;
     switch (_state) {
       case _RequestState.approved:
@@ -929,7 +977,7 @@ class _RequestScreenState extends State<RequestScreen>
           icon: Icons.check,
           title: 'Aprobaste la solicitud',
           paragraphs: [
-            'Tu respuesta se envió a $host. La app no sabe si el comando '
+            'Tu respuesta se envió a $pcName. La app no sabe si el comando '
                 'funcionó: eso se ve en el PC.',
           ],
           onBack: () => Navigator.of(context).maybePop(),
@@ -939,7 +987,7 @@ class _RequestScreenState extends State<RequestScreen>
           icon: Icons.close,
           title: 'Rechazaste la solicitud',
           paragraphs: [
-            'Tu respuesta se envió a $host. No se ejecutó el comando.',
+            'Tu respuesta se envió a $pcName. No se ejecutó el comando.',
           ],
           onBack: () => Navigator.of(context).maybePop(),
         );
@@ -949,7 +997,7 @@ class _RequestScreenState extends State<RequestScreen>
           title: 'La solicitud venció',
           paragraphs: [
             'No se envió nada y el comando no se ejecutó. Lo que escribiste se borró.',
-            'Para seguir, pídele a $requester que la envíe de nuevo.',
+            'Para seguir, pídele a quien dice ser $requester en $pcName que la envíe de nuevo.',
           ],
           onBack: () => Navigator.of(context).maybePop(),
         );
@@ -959,8 +1007,8 @@ class _RequestScreenState extends State<RequestScreen>
           title: 'Esta solicitud ya fue respondida',
           paragraphs: [
             _doneLabel == null
-                ? 'Ya respondiste esta solicitud; no se envió nada más.'
-                : 'Ya respondiste esta solicitud: $_doneLabel.',
+                ? 'Ya respondiste esta solicitud de $pcName; no se envió nada más.'
+                : 'Ya respondiste esta solicitud de $pcName: $_doneLabel.',
           ],
           onBack: () => Navigator.of(context).maybePop(),
         );
@@ -968,8 +1016,9 @@ class _RequestScreenState extends State<RequestScreen>
         body = TerminalStateView(
           icon: Icons.cancel_outlined,
           title: 'El PC canceló la solicitud',
-          paragraphs: const [
+          paragraphs: [
             'La solicitud ya no existe en el PC. No se envió nada.',
+            'El PC emparejado es $pcName.',
           ],
           onBack: () => Navigator.of(context).maybePop(),
         );
@@ -996,7 +1045,10 @@ class _RequestScreenState extends State<RequestScreen>
         body = TerminalStateView(
           icon: Icons.help_outline,
           title: 'No sabemos si llegó tu respuesta',
-          paragraphs: [message],
+          paragraphs: [
+            message,
+            'El PC emparejado es $pcName. Revisa directamente en ese PC.',
+          ],
           onBack: () => Navigator.of(context).maybePop(),
         );
       case _RequestState.active:
@@ -1022,13 +1074,24 @@ class _RequestScreenState extends State<RequestScreen>
   Widget _buildWhoAndReason(BuildContext context) {
     final colors = VbColors.of(context);
     final requester = payload.requester;
-    final host = payload.host;
+    final pcName = request.pairing.pcName;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text.rich(
           TextSpan(
             children: [
+              TextSpan(
+                text: escapeUntrusted(pcName),
+                style: VbType.secondary.copyWith(
+                  color: colors.text,
+                  fontWeight: FontWeight.w500,
+                ),
+              ),
+              TextSpan(
+                text: ' · dice ser ',
+                style: VbType.secondary.copyWith(color: colors.secondary),
+              ),
               TextSpan(
                 text: escapeUntrusted(requester),
                 style: VbType.secondary.copyWith(
@@ -1037,18 +1100,7 @@ class _RequestScreenState extends State<RequestScreen>
                 ),
               ),
               TextSpan(
-                text: ' en ',
-                style: VbType.secondary.copyWith(color: colors.secondary),
-              ),
-              TextSpan(
-                text: escapeUntrusted(host),
-                style: VbType.secondary.copyWith(
-                  color: colors.text,
-                  fontWeight: FontWeight.w500,
-                ),
-              ),
-              TextSpan(
-                text: ' ${_inputModeLabel(request)}',
+                text: ' · ${_inputModeLabel(request)}',
                 style: VbType.secondary.copyWith(color: colors.secondary),
               ),
             ],
@@ -1078,7 +1130,7 @@ class _RequestScreenState extends State<RequestScreen>
         key: const ValueKey('no-command-note'),
         child: Text(
           'Esta solicitud no incluye un comando. Apruebas solo la pregunta: '
-          'la app no puede comprobar qué hará $requester después.',
+          'la app no puede comprobar qué hará quien dice ser $requester después.',
           style: VbType.body.copyWith(color: colors.text),
         ),
       ),
@@ -1230,7 +1282,7 @@ class _RequestScreenState extends State<RequestScreen>
     final saveLabel = existingNamed
         ? 'Reemplazar ${escapeUntrusted(input.saved)} guardada'
         : 'Guardar como ${escapeUntrusted(input.saved)}';
-    final locked = _busy || _isRetrying || _offline || controller.offline;
+    final locked = _busy || _responsePending || _offline || controller.offline;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
