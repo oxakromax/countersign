@@ -56,9 +56,11 @@ vb desemparejar
 - Se requieren de 1 a 8 campos y nombres únicos.
 
 `emparejar` exige una terminal interactiva real para confirmar el código de 6
-dígitos que debe coincidir con el del celular. Si ya hay un emparejamiento, sale
-con `2` e indica usar `vb desemparejar`. Si se rechaza, falla o se interrumpe,
-borra el buzón en el Worker.
+dígitos que debe coincidir con el del celular. Consulta el emparejamiento cada
+2 s y respeta `Retry-After` si el Worker responde `429`, sin abandonar mientras
+no venza. Si ya hay un emparejamiento, sale con `2` e indica usar
+`vb desemparejar`. Si se rechaza, falla o se interrumpe, borra el buzón en el
+Worker.
 
 `--vence` acepta entre `30s` y `15m` (por omisión `5m`). El comando se ejecuta
 directo, sin shell, y su ruta se resuelve antes de molestar a la persona.
@@ -107,7 +109,8 @@ Si la entrada de `vb` es una tubería o un archivo, se avisa por stderr.
   repetir. Durante la espera de la respuesta, los fallos transitorios de red,
   tiempos agotados y `429`/`5xx` se reintentan con espera creciente (máximo
   10 s) hasta que venza la solicitud; `401`, `404`, `410` y las respuestas no
-  verificables terminan de inmediato.
+  verificables terminan de inmediato. Un `429` con `Retry-After` respeta esa
+  espera tanto al emparejar como al esperar la respuesta.
 
 ## Códigos de salida
 

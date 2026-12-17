@@ -59,7 +59,7 @@ func DefaultDeps() *Deps {
 		Getenv:       os.Getenv,
 		Now:          time.Now,
 		ProcRoot:     "/proc",
-		PollInterval: time.Second,
+		PollInterval: 2 * time.Second,
 		PendingDelay: 50 * time.Millisecond,
 		RetryBase:    200 * time.Millisecond,
 	}
@@ -84,7 +84,7 @@ func (a *app) fillDefaults() {
 		a.deps.ProcRoot = "/proc"
 	}
 	if a.deps.PollInterval <= 0 {
-		a.deps.PollInterval = time.Second
+		a.deps.PollInterval = 2 * time.Second
 	}
 	if a.deps.PendingDelay <= 0 {
 		a.deps.PendingDelay = 50 * time.Millisecond

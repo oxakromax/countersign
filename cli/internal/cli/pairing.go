@@ -254,6 +254,26 @@ func (a *app) runPair(args []string) int {
 				if apiErr.Status == http.StatusUnauthorized {
 					return a.fail(ExitNetwork, "El Worker rechazó el token del buzón.")
 				}
+				if apiErr.Status == http.StatusTooManyRequests {
+					wait := apiErr.RetryAfter
+					if wait <= 0 {
+						wait = a.deps.PollInterval
+					}
+					remaining := deadline.Sub(a.deps.Now())
+					if remaining <= 0 {
+						return a.fail(ExitExpired, "El emparejamiento venció.")
+					}
+					if wait > remaining {
+						wait = remaining
+					}
+					if err := a.sleep(ctx, wait); err != nil {
+						if sig := watcher.Pending(); sig != nil {
+							return sigwatch.ExitCodeForSignal(sig)
+						}
+						return a.fail(ExitNetwork, "No se pudo esperar el emparejamiento.")
+					}
+					continue
+				}
 				return a.fail(ExitNetwork, "El Worker respondió con un error al consultar el emparejamiento.")
 			}
 			if errors.Is(err, worker.ErrBadPayload) {

@@ -222,6 +222,53 @@ func TestBadPayloadAndAPIError(t *testing.T) {
 	}
 }
 
+func TestParseRetryAfter(t *testing.T) {
+	now := time.Unix(1800000000, 0).UTC()
+	if got := parseRetryAfter("7", now); got != 7*time.Second {
+		t.Fatalf("segundos: %v", got)
+	}
+	if got := parseRetryAfter("0", now); got != 0 {
+		t.Fatalf("cero: %v", got)
+	}
+	if got := parseRetryAfter("-3", now); got != 0 {
+		t.Fatalf("negativo: %v", got)
+	}
+	future := now.Add(12 * time.Second).Format(http.TimeFormat)
+	if got := parseRetryAfter(future, now); got != 12*time.Second {
+		t.Fatalf("fecha futura: %v", got)
+	}
+	past := now.Add(-5 * time.Second).Format(http.TimeFormat)
+	if got := parseRetryAfter(past, now); got != 0 {
+		t.Fatalf("fecha pasada: %v", got)
+	}
+	if got := parseRetryAfter("basura", now); got != 0 {
+		t.Fatalf("basura: %v", got)
+	}
+}
+
+func TestGetPairing429ReturnsRetryAfterWithoutInternalRetry(t *testing.T) {
+	var hits atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		w.Header().Set("Retry-After", "7")
+		w.WriteHeader(http.StatusTooManyRequests)
+		_, _ = w.Write([]byte(`{"error":"rate_limited"}`))
+	}))
+	defer server.Close()
+	c, err := NewClient(server.URL, Options{RetryBase: time.Millisecond, Sleep: noSleep})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _, err = c.GetPairing(context.Background(), "tok", "mb")
+	var apiErr *APIError
+	if !errors.As(err, &apiErr) || apiErr.Status != http.StatusTooManyRequests || apiErr.RetryAfter != 7*time.Second {
+		t.Fatalf("error inesperado: %v", err)
+	}
+	if hits.Load() != 1 {
+		t.Fatalf("reintentó internamente un 429: %d", hits.Load())
+	}
+}
+
 func TestGetResponseParses(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")

@@ -1041,6 +1041,53 @@ func TestWaitRetriesTransientUntilResponse(t *testing.T) {
 	}
 }
 
+func TestWaitRespects429RetryAfter(t *testing.T) {
+	fx := newFixture(t)
+	witness := filepath.Join(t.TempDir(), "witness")
+	var attempts atomic.Int32
+	var firstNanos, secondNanos atomic.Int64
+	fx.fake.SetHook(func(w http.ResponseWriter, r *http.Request) bool {
+		if r.Method != http.MethodGet || !strings.HasSuffix(r.URL.Path, "/response") {
+			return false
+		}
+		switch attempts.Add(1) {
+		case 1:
+			firstNanos.Store(time.Now().UnixNano())
+			w.Header().Set("Retry-After", "1")
+			w.WriteHeader(http.StatusTooManyRequests)
+			_, _ = w.Write([]byte(`{"error":"rate_limited"}`))
+			return true
+		case 2:
+			secondNanos.Store(time.Now().UnixNano())
+		}
+		return false
+	})
+	args := []string{"pedir", "--motivo", "retry-after", "--env", "TOKEN", "--", "sh", "-c", `touch "$1"`, "sh", witness}
+	done, _, _ := startCLI(t, args, &mockTerminal{}, defaultTestDeps())
+	env, err := fx.fake.WaitForPendingRequest(fx.mailbox, 3*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, res := approveOne(t, fx, env, []byte("secreto-retry-after-123"))
+	if err := fx.fake.PhonePutResponse(fx.phone, fx.mailbox, env.ID, res); err != nil {
+		t.Fatal(err)
+	}
+	out := awaitResult(t, done, 5*time.Second)
+	if out.code != ExitOK {
+		t.Fatalf("código %d, err=%q", out.code, out.err)
+	}
+	if _, err := os.Stat(witness); err != nil {
+		t.Fatalf("el comando no se ejecutó: %v", err)
+	}
+	first, second := firstNanos.Load(), secondNanos.Load()
+	if first == 0 || second == 0 {
+		t.Fatalf("no hubo dos consultas: first=%d second=%d", first, second)
+	}
+	if elapsed := time.Duration(second - first); elapsed < 900*time.Millisecond {
+		t.Fatalf("no respetó Retry-After: esperó %v", elapsed)
+	}
+}
+
 func TestWaitFatalStatusesNotRetried(t *testing.T) {
 	cases := []struct {
 		status int

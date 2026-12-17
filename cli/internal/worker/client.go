@@ -34,8 +34,9 @@ var (
 
 // APIError is a non-success HTTP status returned by the Worker.
 type APIError struct {
-	Status int
-	Code   string
+	Status     int
+	Code       string
+	RetryAfter time.Duration
 }
 
 func (e *APIError) Error() string {
@@ -192,8 +193,28 @@ func parseErrorCode(body []byte) string {
 	return code
 }
 
-func apiError(status int, body []byte) error {
-	return &APIError{Status: status, Code: parseErrorCode(body)}
+func apiError(status int, body []byte, retryAfter time.Duration) error {
+	return &APIError{Status: status, Code: parseErrorCode(body), RetryAfter: retryAfter}
+}
+
+func parseRetryAfter(value string, now time.Time) time.Duration {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return 0
+	}
+	if secs, err := strconv.Atoi(value); err == nil {
+		if secs <= 0 {
+			return 0
+		}
+		return time.Duration(secs) * time.Second
+	}
+	if t, err := http.ParseTime(value); err == nil {
+		d := t.Sub(now)
+		if d > 0 {
+			return d
+		}
+	}
+	return 0
 }
 
 func isRetryableStatus(status int) bool {
@@ -241,7 +262,7 @@ func (c *Client) backoff(attempt int) time.Duration {
 	return d
 }
 
-func (c *Client) do(ctx context.Context, method, path, query, token string, body []byte, timeout time.Duration, retry bool) (int, []byte, error) {
+func (c *Client) do(ctx context.Context, method, path, query, token string, body []byte, timeout time.Duration, retry bool) (int, []byte, time.Duration, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -255,7 +276,7 @@ func (c *Client) do(ctx context.Context, method, path, query, token string, body
 	var lastErr error
 	for attempt := 0; attempt < attempts; attempt++ {
 		if err := ctx.Err(); err != nil {
-			return 0, nil, err
+			return 0, nil, 0, err
 		}
 		attemptCtx, cancel := context.WithTimeout(ctx, timeout)
 		u := c.buildURL(path, query)
@@ -266,7 +287,7 @@ func (c *Client) do(ctx context.Context, method, path, query, token string, body
 		req, err := http.NewRequestWithContext(attemptCtx, method, u.String(), rdr)
 		if err != nil {
 			cancel()
-			return 0, nil, fmt.Errorf("%w: no se pudo preparar la petición", ErrNetwork)
+			return 0, nil, 0, fmt.Errorf("%w: no se pudo preparar la petición", ErrNetwork)
 		}
 		if body != nil {
 			req.Header.Set("Content-Type", "application/json")
@@ -279,53 +300,54 @@ func (c *Client) do(ctx context.Context, method, path, query, token string, body
 			timedOut := attemptCtx.Err() == context.DeadlineExceeded
 			cancel()
 			if ctx.Err() != nil {
-				return 0, nil, ctx.Err()
+				return 0, nil, 0, ctx.Err()
 			}
 			lastErr = fmt.Errorf("%w: %v", ErrNetwork, err)
 			if retry && !timedOut && attempt+1 < attempts {
 				if serr := c.sleep(ctx, c.backoff(attempt)); serr != nil {
-					return 0, nil, serr
+					return 0, nil, 0, serr
 				}
 				continue
 			}
-			return 0, nil, lastErr
+			return 0, nil, 0, lastErr
 		}
 		data, readErr := io.ReadAll(io.LimitReader(resp.Body, maxResponseBody+1))
+		retryAfter := parseRetryAfter(resp.Header.Get("Retry-After"), time.Now())
 		closeErr := resp.Body.Close()
 		status := resp.StatusCode
 		cancel()
 		if ctx.Err() != nil {
-			return 0, nil, ctx.Err()
+			return 0, nil, 0, ctx.Err()
 		}
 		if readErr != nil {
 			lastErr = fmt.Errorf("%w: error leyendo respuesta", ErrNetwork)
 			if retry && attempt+1 < attempts {
 				if serr := c.sleep(ctx, c.backoff(attempt)); serr != nil {
-					return 0, nil, serr
+					return 0, nil, 0, serr
 				}
 				continue
 			}
-			return 0, nil, lastErr
+			return 0, nil, 0, lastErr
 		}
 		if len(data) > maxResponseBody {
-			return 0, nil, fmt.Errorf("%w: respuesta del Worker demasiado grande", ErrNetwork)
+			return 0, nil, 0, fmt.Errorf("%w: respuesta del Worker demasiado grande", ErrNetwork)
 		}
 		if closeErr != nil {
-			return 0, nil, fmt.Errorf("%w: error cerrando respuesta", ErrNetwork)
+			return 0, nil, 0, fmt.Errorf("%w: error cerrando respuesta", ErrNetwork)
 		}
-		if retry && isRetryableStatus(status) && attempt+1 < attempts {
-			lastErr = apiError(status, data)
+		if retry && status != http.StatusTooManyRequests && isRetryableStatus(status) && attempt+1 < attempts {
+			lastErr = apiError(status, data, retryAfter)
 			if serr := c.sleep(ctx, c.backoff(attempt)); serr != nil {
-				return 0, nil, serr
+				return 0, nil, 0, serr
 			}
 			continue
 		}
-		return status, data, nil
+		return status, data, retryAfter, nil
 	}
 	if lastErr == nil {
 		lastErr = ErrNetwork
 	}
-	return 0, nil, lastErr
+	return 0, nil, 0, lastErr
 }
 
 // Pairing is the phone's pairing submission as returned to the PC.
@@ -345,12 +367,12 @@ func (c *Client) CreateMailbox(ctx context.Context, enrollToken, mailbox, pcToke
 	if err != nil {
 		return 0, err
 	}
-	status, data, err := c.do(ctx, http.MethodPost, "/v1/mailboxes", "", enrollToken, body, c.opts.RequestTimeout, false)
+	status, data, retryAfter, err := c.do(ctx, http.MethodPost, "/v1/mailboxes", "", enrollToken, body, c.opts.RequestTimeout, false)
 	if err != nil {
 		return 0, err
 	}
 	if status != http.StatusCreated {
-		return 0, apiError(status, data)
+		return 0, apiError(status, data, retryAfter)
 	}
 	var out struct {
 		PairingExpiresAt int64 `json:"pairingExpiresAt"`
@@ -364,7 +386,7 @@ func (c *Client) CreateMailbox(ctx context.Context, enrollToken, mailbox, pcToke
 // GetPairing polls the pairing submission. pending is true on 404.
 func (c *Client) GetPairing(ctx context.Context, pcToken, mailbox string) (p *Pairing, pending bool, err error) {
 	path := "/v1/mailboxes/" + mailbox + "/pairing"
-	status, data, err := c.do(ctx, http.MethodGet, path, "", pcToken, nil, c.opts.RequestTimeout, true)
+	status, data, retryAfter, err := c.do(ctx, http.MethodGet, path, "", pcToken, nil, c.opts.RequestTimeout, true)
 	if err != nil {
 		return nil, false, err
 	}
@@ -378,19 +400,19 @@ func (c *Client) GetPairing(ctx context.Context, pcToken, mailbox string) (p *Pa
 	case http.StatusNotFound:
 		return nil, true, nil
 	default:
-		return nil, false, apiError(status, data)
+		return nil, false, apiError(status, data, retryAfter)
 	}
 }
 
 // ConfirmPairing confirms that the person verified the SAS code.
 func (c *Client) ConfirmPairing(ctx context.Context, pcToken, mailbox string) error {
 	path := "/v1/mailboxes/" + mailbox + "/pairing/confirm"
-	status, data, err := c.do(ctx, http.MethodPost, path, "", pcToken, nil, c.opts.RequestTimeout, false)
+	status, data, retryAfter, err := c.do(ctx, http.MethodPost, path, "", pcToken, nil, c.opts.RequestTimeout, false)
 	if err != nil {
 		return err
 	}
 	if status != http.StatusNoContent {
-		return apiError(status, data)
+		return apiError(status, data, retryAfter)
 	}
 	return nil
 }
@@ -398,12 +420,12 @@ func (c *Client) ConfirmPairing(ctx context.Context, pcToken, mailbox string) er
 // DeleteMailbox deletes the mailbox and everything in it.
 func (c *Client) DeleteMailbox(ctx context.Context, token, mailbox string) error {
 	path := "/v1/mailboxes/" + mailbox
-	status, data, err := c.do(ctx, http.MethodDelete, path, "", token, nil, c.opts.DeleteTimeout, false)
+	status, data, retryAfter, err := c.do(ctx, http.MethodDelete, path, "", token, nil, c.opts.DeleteTimeout, false)
 	if err != nil {
 		return err
 	}
 	if status != http.StatusNoContent {
-		return apiError(status, data)
+		return apiError(status, data, retryAfter)
 	}
 	return nil
 }
@@ -416,12 +438,12 @@ func (c *Client) CreateRequest(ctx context.Context, pcToken, mailbox string, env
 		return false, err
 	}
 	path := "/v1/mailboxes/" + mailbox + "/requests"
-	status, data, err := c.do(ctx, http.MethodPost, path, "", pcToken, body, c.opts.RequestTimeout, false)
+	status, data, retryAfter, err := c.do(ctx, http.MethodPost, path, "", pcToken, body, c.opts.RequestTimeout, false)
 	if err != nil {
 		return false, err
 	}
 	if status != http.StatusCreated {
-		return false, apiError(status, data)
+		return false, apiError(status, data, retryAfter)
 	}
 	var out struct {
 		Pushed bool `json:"pushed"`
@@ -438,7 +460,7 @@ func (c *Client) CreateRequest(ctx context.Context, pcToken, mailbox string, env
 func (c *Client) GetResponse(ctx context.Context, pcToken, mailbox, id string) (*protocol.Response, bool, error) {
 	path := "/v1/mailboxes/" + mailbox + "/requests/" + id + "/response"
 	query := "wait=" + strconv.Itoa(c.opts.LongPollWait)
-	status, data, err := c.do(ctx, http.MethodGet, path, query, pcToken, nil, c.longTimeout, false)
+	status, data, retryAfter, err := c.do(ctx, http.MethodGet, path, query, pcToken, nil, c.longTimeout, false)
 	if err != nil {
 		return nil, false, err
 	}
@@ -452,19 +474,19 @@ func (c *Client) GetResponse(ctx context.Context, pcToken, mailbox, id string) (
 	case http.StatusNoContent:
 		return nil, true, nil
 	default:
-		return nil, false, apiError(status, data)
+		return nil, false, apiError(status, data, retryAfter)
 	}
 }
 
 // DeleteRequest confirms reception of a response or cancels a pending request.
 func (c *Client) DeleteRequest(ctx context.Context, pcToken, mailbox, id string) error {
 	path := "/v1/mailboxes/" + mailbox + "/requests/" + id
-	status, data, err := c.do(ctx, http.MethodDelete, path, "", pcToken, nil, c.opts.DeleteTimeout, false)
+	status, data, retryAfter, err := c.do(ctx, http.MethodDelete, path, "", pcToken, nil, c.opts.DeleteTimeout, false)
 	if err != nil {
 		return err
 	}
 	if status != http.StatusNoContent {
-		return apiError(status, data)
+		return apiError(status, data, retryAfter)
 	}
 	return nil
 }

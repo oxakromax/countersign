@@ -645,6 +645,10 @@ func (a *app) executeRequest(opts requestOptions) int {
 					}
 				}
 				sleepDur := waitBackoff
+				var apiErr *worker.APIError
+				if errors.As(err, &apiErr) && apiErr.Status == http.StatusTooManyRequests && apiErr.RetryAfter > sleepDur {
+					sleepDur = apiErr.RetryAfter
+				}
 				remaining := time.Duration(pending.Expires-a.deps.Now().Unix()) * time.Second
 				if remaining > 0 && remaining < sleepDur {
 					sleepDur = remaining

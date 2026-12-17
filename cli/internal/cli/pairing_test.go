@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -329,6 +330,62 @@ func TestPairingCtrlCDuringConfirmationDeletesMailbox(t *testing.T) {
 	}
 	if _, err := config.LoadConfig(); !errors.Is(err, config.ErrNotPaired) {
 		t.Fatalf("config tras Ctrl+C: %v", err)
+	}
+}
+
+func TestDefaultPollIntervalIsTwoSeconds(t *testing.T) {
+	if got := DefaultDeps().PollInterval; got != 2*time.Second {
+		t.Fatalf("PollInterval por omisión %v, quiero 2s", got)
+	}
+	a := &app{deps: &Deps{}}
+	a.fillDefaults()
+	if a.deps.PollInterval != 2*time.Second {
+		t.Fatalf("PollInterval tras defaults %v, quiero 2s", a.deps.PollInterval)
+	}
+}
+
+func TestPairingRespects429RetryAfter(t *testing.T) {
+	fake, deps, term, qrCh := pairingSetup(t)
+	t.Setenv("VB_ENROLL_TOKEN", testEnrollToken)
+	term.lines = []string{"si"}
+	var calls atomic.Int32
+	var firstNanos, secondNanos atomic.Int64
+	fake.SetHook(func(w http.ResponseWriter, r *http.Request) bool {
+		if r.Method != http.MethodGet || !strings.HasSuffix(r.URL.Path, "/pairing") {
+			return false
+		}
+		switch calls.Add(1) {
+		case 1:
+			firstNanos.Store(time.Now().UnixNano())
+			w.Header().Set("Retry-After", "1")
+			w.WriteHeader(http.StatusTooManyRequests)
+			_, _ = w.Write([]byte(`{"error":"rate_limited"}`))
+			return true
+		case 2:
+			secondNanos.Store(time.Now().UnixNano())
+		}
+		return false
+	})
+	done, _, _ := startCLI(t, []string{"emparejar", "--url", fake.URL()}, term, deps)
+	uri := awaitQR(t, qrCh)
+	p := parsePairingURI(t, uri)
+	phone, _ := makePhoneFromPayload(t, p)
+	if err := fake.PairPhone(phone, p.M, "POCO falso"); err != nil {
+		t.Fatal(err)
+	}
+	res := awaitResult(t, done, 5*time.Second)
+	if res.code != ExitOK {
+		t.Fatalf("código %d, err=%q", res.code, res.err)
+	}
+	first, second := firstNanos.Load(), secondNanos.Load()
+	if first == 0 || second == 0 {
+		t.Fatalf("no hubo dos consultas: first=%d second=%d", first, second)
+	}
+	if elapsed := time.Duration(second - first); elapsed < 900*time.Millisecond {
+		t.Fatalf("no respetó Retry-After: esperó %v", elapsed)
+	}
+	if !fake.MailboxExists(p.M) {
+		t.Fatal("el buzón se perdió tras el 429")
 	}
 }
 
