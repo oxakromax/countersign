@@ -48,6 +48,12 @@ responde desde el celular con su huella. Se usa de pie, con una mano y en pocos 
   el PC" (vuelve al inicio). No afirma que el PC confirmó, porque no lo sabe.
 - **Después de aprobar:** "Tu respuesta se envió". La app no sabe si el comando funcionó y no lo insinúa.
 - **Al vencer:** se borra lo escrito y se dice que no se envió nada.
+- **Salir un momento:** lo escrito se conserva hasta 60 s fuera de la app, para poder copiar otro valor del gestor de
+  contraseñas. Perder el foco (diálogo de huella, panel de avisos) no borra nada.
+- **Guardar:** el interruptor dice con qué nombre se guarda ("Guardar como npm-publicar") o que reemplaza la existente.
+- **Envío sin confirmar:** si la red falla al responder, se reenvía la misma respuesta hasta que venza. Mientras tanto se
+  dice que no se sabe si llegó; no se pide otra huella.
+- **Cancelada por el PC:** si la solicitud ya no existe, se dice así y no se invita a reintentar.
 - **Sin conexión:** los botones quedan en su lugar, desactivados, con la razón.
 
 ## Colores
