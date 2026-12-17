@@ -52,7 +52,10 @@ responde desde el celular con su huella. Se usa de pie, con una mano y en pocos 
   contraseñas. Perder el foco (diálogo de huella, panel de avisos) no borra nada.
 - **Guardar:** el interruptor dice con qué nombre se guarda ("Guardar como npm-publicar") o que reemplaza la existente.
 - **Envío sin confirmar:** si la red falla al responder, se reenvía la misma respuesta hasta que venza. Mientras tanto se
-  dice que no se sabe si llegó; no se pide otra huella.
+  dice que no se sabe si llegó; no se pide otra huella. Cuenta como sin confirmar todo fallo que no sea una respuesta
+  definitiva del Worker: sin red, tiempo agotado, 429 y 5xx. El PC borra la solicitud en cuanto lee la respuesta, así que
+  un 404 o un vencimiento después de un envío sin confirmar no prueba que no llegara: la app dice "No sabemos si llegó tu
+  respuesta" y manda a mirar el PC, nunca "El PC canceló" ni "No se envió nada".
 - **Cancelada por el PC:** si la solicitud ya no existe, se dice así y no se invita a reintentar.
 - **Sin conexión:** los botones quedan en su lugar, desactivados, con la razón.
 
