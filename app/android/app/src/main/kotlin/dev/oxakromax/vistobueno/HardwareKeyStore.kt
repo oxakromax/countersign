@@ -216,8 +216,11 @@ class HardwareKeyStore(private val activity: FragmentActivity) {
 
     fun deletePhoneKey() {
         cancelApproval()
-        deleteKey(ALIAS)
-        deleteCredentialKey()
+        val phoneDeleted = deleteKey(ALIAS)
+        val credentialDeleted = deleteKey(CREDENTIAL_ALIAS)
+        if (!phoneDeleted || !credentialDeleted) {
+            throw HardwareKeyException("keyDeleteFailed")
+        }
     }
 
     fun deviceName(): String {
@@ -236,7 +239,12 @@ class HardwareKeyStore(private val activity: FragmentActivity) {
      * CryptoObject(Signature). Deja la firma autorizada en memoria hasta que
      * Dart descifre credenciales, cifre la respuesta y pida completeApproval.
      */
-    fun beginApproval(summary: String, result: MethodChannel.Result) {
+    fun beginApproval(
+        title: String,
+        subtitle: String,
+        description: String,
+        result: MethodChannel.Result,
+    ) {
         val once = OnceResult(result)
         if (stateSaved()) {
             activeSignature = null
@@ -333,14 +341,15 @@ class HardwareKeyStore(private val activity: FragmentActivity) {
         }
 
         val prompt = BiometricPrompt(activity, mainExecutor, callback)
-        val summaryLine = summary.replace('\n', ' ').trim()
-            .ifEmpty { "Confirma con tu huella" }
-        val info = BiometricPrompt.PromptInfo.Builder()
-            .setTitle("Aprobar solicitud")
-            .setSubtitle(summaryLine)
+        val infoBuilder = BiometricPrompt.PromptInfo.Builder()
+            .setTitle(title.ifBlank { "Aprobar en el PC" })
+            .setSubtitle(subtitle.ifBlank { "Sin comando" })
             .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG)
             .setNegativeButtonText("Cancelar")
-            .build()
+        if (description.isNotBlank()) {
+            infoBuilder.setDescription(description)
+        }
+        val info = infoBuilder.build()
         try {
             mainHandler.post {
                 if (stateSaved()) {
@@ -665,9 +674,7 @@ class HardwareKeyStore(private val activity: FragmentActivity) {
         return keyInfo.securityLevel
     }
 
-    private fun deleteCredentialKey() {
-        deleteKey(CREDENTIAL_ALIAS)
-    }
+    private fun deleteCredentialKey(): Boolean = deleteKey(CREDENTIAL_ALIAS)
 
     private fun generateKey(strongBox: Boolean): Map<String, Any> {
         val generator = KeyPairGenerator.getInstance(
@@ -707,14 +714,15 @@ class HardwareKeyStore(private val activity: FragmentActivity) {
         )
     }
 
-    private fun deleteKey(alias: String) {
-        try {
+    private fun deleteKey(alias: String): Boolean {
+        return try {
             val store = keyStore()
             if (store.containsAlias(alias)) {
                 store.deleteEntry(alias)
             }
+            !store.containsAlias(alias)
         } catch (_: Exception) {
-            // Nada que borrar.
+            false
         }
     }
 

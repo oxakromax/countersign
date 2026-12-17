@@ -170,9 +170,11 @@ class _PairScreenState extends State<PairScreen> {
       }
       setState(() {
         _busy = false;
-        _checkMessage = error.code == 'secureStore'
-            ? 'No se pudo borrar en este teléfono. No se canceló el emparejamiento.'
-            : 'No se pudo cancelar el emparejamiento. Inténtalo de nuevo.';
+        _checkMessage = switch (error.code) {
+          'secureStore' => 'No se pudo borrar en este teléfono. No se canceló el emparejamiento.',
+          'keyDeleteFailed' => 'No se pudieron borrar las llaves del teléfono. No se canceló el emparejamiento.',
+          _ => 'No se pudo cancelar el emparejamiento. Inténtalo de nuevo.',
+        };
       });
     }
   }
@@ -199,6 +201,10 @@ class _PairScreenState extends State<PairScreen> {
           setState(() {
             _checkMessage =
                 'El PC todavía no confirma. Revisa que escribiste el código.';
+          });
+        case PairingCheckOutcome.expired:
+          setState(() {
+            _checkMessage = 'El emparejamiento venció. Bórralo y genera otro código en el PC.';
           });
         case PairingCheckOutcome.offline:
           setState(() {

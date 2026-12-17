@@ -7,7 +7,10 @@ bool needsVisibleEscape(int rune) {
   if (rune >= 0xd800 && rune <= 0xdfff) {
     return true;
   }
-  if (rune == 0x00ad || rune == 0x0338 || rune == 0x034f || rune == 0x061c) {
+  if (rune == 0x00ad ||
+      (rune >= 0x0334 && rune <= 0x0338) ||
+      rune == 0x034f ||
+      rune == 0x061c) {
     return true;
   }
   if (rune == 0xfffd) {
@@ -20,6 +23,9 @@ bool needsVisibleEscape(int rune) {
     return true;
   }
   if (rune == 0x2800 || rune == 0x3164 || rune == 0xffa0) {
+    return true;
+  }
+  if (rune == 0x2044 || rune == 0x2215 || rune == 0x29f8 || rune == 0xff0f) {
     return true;
   }
   if (rune >= 0x180b && rune <= 0x180f) {
@@ -126,14 +132,19 @@ String escapeUntrusted(String input) {
 }
 
 final RegExp _letterPattern = RegExp(r'\p{L}', unicode: true);
-final RegExp _latinLetterPattern = RegExp(r'\p{Script=Latin}', unicode: true);
 
-/// Avisa si hay letras de alfabetos que no son latinos. Las tildes, la ñ y
-/// los emojis no cuentan.
+bool _isCommonLetter(int rune) {
+  return (rune >= 0x41 && rune <= 0x5a) ||
+      (rune >= 0x61 && rune <= 0x7a) ||
+      (rune >= 0x00c0 && rune <= 0x017f);
+}
+
+/// Avisa si hay letras poco comunes: solo ASCII y U+00C0–U+017F cuentan como
+/// comunes. Las tildes, la ñ y los emojis no cuentan.
 bool hasNonLatinLetters(String input) {
   for (final rune in input.runes) {
     final char = String.fromCharCode(rune);
-    if (_letterPattern.hasMatch(char) && !_latinLetterPattern.hasMatch(char)) {
+    if (_letterPattern.hasMatch(char) && !_isCommonLetter(rune)) {
       return true;
     }
   }

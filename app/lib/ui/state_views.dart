@@ -184,6 +184,7 @@ class _RepairViewState extends State<RepairView> {
     final colors = VbColors.of(context);
     final active = controller.pairings;
     final pending = controller.pendingPairings;
+    final missingKey = controller.repairReason == RepairReason.missingKey;
     final credentials = active.fold<int>(
       0,
       (sum, pairing) => sum + pairing.credentials.length,
@@ -210,14 +211,22 @@ class _RepairViewState extends State<RepairView> {
                 Semantics(
                   header: true,
                   child: Text(
-                    'Cambiaron las huellas de este celular',
+                    missingKey
+                        ? 'No encontramos la llave de este celular'
+                        : 'Cambiaron las huellas de este celular',
                     style: VbType.reason.copyWith(color: colors.text),
                   ),
                 ),
                 const SizedBox(height: VbSpace.s12),
                 Text(
-                  'Por seguridad, Android anuló las llaves de la app. Para '
-                  'seguir hay que emparejar de nuevo y crear llaves nuevas.',
+                  missingKey
+                      ? 'Android no encontró la llave protegida que usan tus '
+                            'PCs emparejados. Antes de borrar nada, reinicia el '
+                            'celular y vuelve a intentarlo. Si sigue igual, hay '
+                            'que emparejar de nuevo y crear llaves nuevas.'
+                      : 'Por seguridad, Android anuló las llaves de la app. '
+                            'Para seguir hay que emparejar de nuevo y crear '
+                            'llaves nuevas.',
                   style: VbType.body.copyWith(color: colors.secondary),
                 ),
                 const SizedBox(height: VbSpace.s12),
@@ -262,12 +271,14 @@ class _RepairViewState extends State<RepairView> {
                     style: VbType.body.copyWith(color: colors.secondary),
                   ),
                 ],
-                const SizedBox(height: VbSpace.s12),
-                Text(
-                  'Si no agregaste una huella, revisa los ajustes de Android '
-                  'antes de seguir.',
-                  style: VbType.body.copyWith(color: colors.secondary),
-                ),
+                if (!missingKey) ...[
+                  const SizedBox(height: VbSpace.s12),
+                  Text(
+                    'Si no agregaste una huella, revisa los ajustes de Android '
+                    'antes de seguir.',
+                    style: VbType.body.copyWith(color: colors.secondary),
+                  ),
+                ],
                 if (_error != null) ...[
                   const SizedBox(height: VbSpace.s12),
                   Semantics(

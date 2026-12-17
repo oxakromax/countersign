@@ -251,6 +251,7 @@ class PendingPairing {
     required this.pcSigPub,
     required this.root,
     required this.pairToken,
+    required this.createdAt,
   });
 
   final String mailbox;
@@ -259,6 +260,9 @@ class PendingPairing {
   final String pcSigPub;
   final String root;
   final String pairToken;
+
+  /// Hora en segundos en que se inició el intento; a los 5 minutos venció.
+  final int createdAt;
 
   Uri get baseUrl => Uri.parse(workerUrl);
 
@@ -283,6 +287,7 @@ class PendingPairing {
     'pcSigPub': pcSigPub,
     'root': root,
     'pairToken': pairToken,
+    'createdAt': createdAt,
   };
 
   static PendingPairing fromJson(Map<String, dynamic> map) {
@@ -292,13 +297,16 @@ class PendingPairing {
     final pcSigPub = map['pcSigPub'];
     final root = map['root'];
     final pairToken = map['pairToken'];
+    final createdAt = map['createdAt'];
     if (mailbox is! String ||
         workerUrl is! String ||
         pcName is! String ||
         !isValidDeviceName(pcName) ||
         pcSigPub is! String ||
         root is! String ||
-        pairToken is! String) {
+        pairToken is! String ||
+        createdAt is! int ||
+        createdAt < 0) {
       throw const ProtocolException();
     }
     if (b64Decode(mailbox).length != 16 ||
@@ -318,6 +326,52 @@ class PendingPairing {
       pcSigPub: pcSigPub,
       root: root,
       pairToken: pairToken,
+      createdAt: createdAt,
+    );
+  }
+}
+
+/// Respuesta firmada que se guardó antes de enviarla y aún no tuvo un 204.
+class StoredPendingResponse {
+  const StoredPendingResponse({
+    required this.mailbox,
+    required this.id,
+    required this.expiresAt,
+    required this.decision,
+  });
+
+  final String mailbox;
+  final String id;
+  final int expiresAt;
+  final String decision;
+
+  Map<String, dynamic> toJson() => <String, dynamic>{
+    'mailbox': mailbox,
+    'id': id,
+    'expiresAt': expiresAt,
+    'decision': decision,
+  };
+
+  static StoredPendingResponse fromJson(Map<String, dynamic> map) {
+    final mailbox = map['mailbox'];
+    final id = map['id'];
+    final expiresAt = map['expiresAt'];
+    final decision = map['decision'];
+    if (mailbox is! String ||
+        id is! String ||
+        expiresAt is! int ||
+        decision is! String ||
+        (decision != decisionApprove && decision != decisionDeny)) {
+      throw const ProtocolException();
+    }
+    if (b64Decode(mailbox).length != 16 || b64Decode(id).length != 16) {
+      throw const ProtocolException();
+    }
+    return StoredPendingResponse(
+      mailbox: mailbox,
+      id: id,
+      expiresAt: expiresAt,
+      decision: decision,
     );
   }
 }
@@ -335,11 +389,14 @@ class StoredState {
   StoredState({
     required this.pairings,
     List<PendingPairing>? pendingPairings,
+    List<StoredPendingResponse>? pendingResponses,
     required this.answered,
-  }) : pendingPairings = pendingPairings ?? const <PendingPairing>[];
+  }) : pendingPairings = pendingPairings ?? const <PendingPairing>[],
+       pendingResponses = pendingResponses ?? const <StoredPendingResponse>[];
 
   final List<StoredPairing> pairings;
   final List<PendingPairing> pendingPairings;
+  final List<StoredPendingResponse> pendingResponses;
   final AnsweredIds answered;
 
   Map<String, dynamic> toJson() => <String, dynamic>{
@@ -348,12 +405,16 @@ class StoredState {
     'pendingPairings': pendingPairings
         .map((pairing) => pairing.toJson())
         .toList(),
+    'pendingResponses': pendingResponses
+        .map((response) => response.toJson())
+        .toList(),
     'answered': answered.toJson(),
   };
 
   static StoredState empty() => StoredState(
     pairings: <StoredPairing>[],
     pendingPairings: <PendingPairing>[],
+    pendingResponses: <StoredPendingResponse>[],
     answered: AnsweredIds(),
   );
 
@@ -378,9 +439,11 @@ class StoredState {
       }
       final rawPairings = map['pairings'];
       final rawPendingPairings = map['pendingPairings'];
+      final rawPendingResponses = map['pendingResponses'];
       final rawAnswered = map['answered'];
       if (rawPairings is! List ||
           rawPendingPairings is! List ||
+          rawPendingResponses is! List ||
           rawAnswered is! Map) {
         throw const StoredStateCorruptException();
       }
@@ -421,6 +484,25 @@ class StoredState {
         }
         pendingPairings.add(pending);
       }
+      final pendingResponses = <StoredPendingResponse>[];
+      final responseKeys = <String>{};
+      for (final item in rawPendingResponses) {
+        if (item is! Map) {
+          throw const StoredStateCorruptException();
+        }
+        final itemMap = <String, dynamic>{};
+        for (final entry in item.entries) {
+          if (entry.key is! String) {
+            throw const StoredStateCorruptException();
+          }
+          itemMap[entry.key as String] = entry.value;
+        }
+        final response = StoredPendingResponse.fromJson(itemMap);
+        if (!responseKeys.add('${response.mailbox}/${response.id}')) {
+          throw const StoredStateCorruptException();
+        }
+        pendingResponses.add(response);
+      }
       final answeredMap = <String, dynamic>{};
       for (final entry in rawAnswered.entries) {
         if (entry.key is! String) {
@@ -432,6 +514,7 @@ class StoredState {
       return StoredState(
         pairings: pairings,
         pendingPairings: pendingPairings,
+        pendingResponses: pendingResponses,
         answered: answered,
       );
     } catch (_) {

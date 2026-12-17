@@ -5,10 +5,14 @@ import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
 import java.security.KeyStore
+import java.security.UnrecoverableKeyException
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
+
+/** Error permanente del almacén: falta la llave o los datos no se pueden abrir. */
+class SecureStorePermanentException(message: String) : Exception(message)
 
 /**
  * Guarda valores cifrados con AES-GCM usando una clave no exportable de
@@ -18,10 +22,14 @@ class SecureStore(context: Context) {
     private val prefs =
         context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
-    private fun getOrCreateKey(): SecretKey {
+    private fun existingKeyOrNull(): SecretKey? {
         val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
-        val existing = keyStore.getKey(AES_ALIAS, null)
-        if (existing is SecretKey) {
+        return keyStore.getKey(AES_ALIAS, null) as? SecretKey
+    }
+
+    private fun getOrCreateKey(): SecretKey {
+        val existing = existingKeyOrNull()
+        if (existing != null) {
             return existing
         }
         val generator = KeyGenerator.getInstance(
@@ -46,22 +54,41 @@ class SecureStore(context: Context) {
         val stored = prefs.getString(prefKey(key), null) ?: return null
         val parts = stored.split(".")
         if (parts.size != 2) {
-            throw IllegalStateException("secure store corrupt")
+            throw SecureStorePermanentException("secure store corrupt")
         }
-        val iv = Base64.decode(parts[0], Base64.NO_WRAP)
-        val cipherText = Base64.decode(parts[1], Base64.NO_WRAP)
+        val iv = try {
+            Base64.decode(parts[0], Base64.NO_WRAP)
+        } catch (_: IllegalArgumentException) {
+            throw SecureStorePermanentException("secure store corrupt")
+        }
+        val cipherText = try {
+            Base64.decode(parts[1], Base64.NO_WRAP)
+        } catch (_: IllegalArgumentException) {
+            throw SecureStorePermanentException("secure store corrupt")
+        }
         if (iv.size != 12 || cipherText.isEmpty()) {
-            throw IllegalStateException("secure store corrupt")
+            throw SecureStorePermanentException("secure store corrupt")
         }
-        val cipher = Cipher.getInstance(TRANSFORMATION)
-        cipher.init(
-            Cipher.DECRYPT_MODE,
-            getOrCreateKey(),
-            GCMParameterSpec(128, iv),
-        )
-        cipher.updateAAD(key.toByteArray(Charsets.UTF_8))
-        val clear = cipher.doFinal(cipherText)
-        return String(clear, Charsets.UTF_8)
+        // Leer nunca crea una llave: si hay datos cifrados y falta la llave,
+        // es un error permanente distinto de un fallo pasajero.
+        val secretKey = try {
+            existingKeyOrNull()
+        } catch (_: UnrecoverableKeyException) {
+            throw SecureStorePermanentException("secure store key unusable")
+        } ?: throw SecureStorePermanentException("secure store key missing")
+        return try {
+            val cipher = Cipher.getInstance(TRANSFORMATION)
+            cipher.init(
+                Cipher.DECRYPT_MODE,
+                secretKey,
+                GCMParameterSpec(128, iv),
+            )
+            cipher.updateAAD(key.toByteArray(Charsets.UTF_8))
+            val clear = cipher.doFinal(cipherText)
+            String(clear, Charsets.UTF_8)
+        } catch (_: Exception) {
+            throw SecureStorePermanentException("secure store undecryptable")
+        }
     }
 
     fun write(key: String, value: String) {
