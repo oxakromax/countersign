@@ -1854,6 +1854,91 @@ void main() {
     },
   );
 
+  testWidgets(
+    'si vence mientras se reintenta, no afirma que no se envió nada',
+    (tester) async {
+      setViewport(tester, const Size(412, 915));
+      final payload = await testPayload(
+        inputs: const [],
+        createdAt: baseNow,
+        expiresAt: baseNow + 300,
+      );
+      final h = await makeHarness(
+        envelopes: [await makeEnvelope(payload: payload)],
+        retryBaseDelay: const Duration(seconds: 30),
+        retryMaxDelay: const Duration(seconds: 30),
+      );
+      useVectorSigner(h.security);
+      h.worker.onUpload = (_) async =>
+          throw const WorkerException(WorkerErrorKind.offline);
+      await pumpRequest(tester, h);
+      await tester.tap(find.byKey(const ValueKey('approve-button')));
+      for (
+        var i = 0;
+        i < 50 && !h.controller.isRetrying(testMailbox, payload.id);
+        i++
+      ) {
+        await tester.pump(const Duration(milliseconds: 1));
+      }
+      expect(h.controller.isRetrying(testMailbox, payload.id), isTrue);
+      // El reloj avanza antes de que salte el temporizador del reintento.
+      h.clock.advance(const Duration(seconds: 301));
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump();
+      expect(find.text('La solicitud venció'), findsNothing);
+      expect(find.text('No sabemos si llegó tu respuesta'), findsOneWidget);
+      await cleanup(tester, h.controller);
+    },
+  );
+
+  testWidgets('si vence con el envío en camino, espera el resultado', (
+    tester,
+  ) async {
+    setViewport(tester, const Size(412, 915));
+    for (final llega in <bool>[true, false]) {
+      final payload = await testPayload(
+        inputs: const [],
+        createdAt: baseNow,
+        expiresAt: baseNow + 300,
+      );
+      final h = await makeHarness(
+        envelopes: [await makeEnvelope(payload: payload)],
+      );
+      useVectorSigner(h.security);
+      final envio = Completer<ResponseUploadResult>();
+      var enviando = false;
+      h.worker.onUpload = (_) {
+        enviando = true;
+        return envio.future;
+      };
+      await pumpRequest(tester, h);
+      await tester.tap(find.byKey(const ValueKey('approve-button')));
+      for (var i = 0; i < 50 && !enviando; i++) {
+        await tester.pump(const Duration(milliseconds: 1));
+      }
+      expect(enviando, isTrue);
+      h.clock.advance(const Duration(seconds: 301));
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump();
+      expect(find.text('La solicitud venció'), findsNothing);
+      if (llega) {
+        envio.complete(ResponseUploadResult.sent);
+      } else {
+        envio.completeError(const WorkerException(WorkerErrorKind.offline));
+      }
+      for (var i = 0; i < 20; i++) {
+        await tester.pump(const Duration(milliseconds: 1));
+      }
+      expect(
+        find.text(
+          llega ? 'Aprobaste la solicitud' : 'No sabemos si llegó tu respuesta',
+        ),
+        findsOneWidget,
+      );
+      await cleanup(tester, h.controller);
+    }
+  });
+
   testWidgets('404 al responder y solicitud cancelada por el PC', (
     tester,
   ) async {

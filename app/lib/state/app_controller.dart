@@ -160,6 +160,8 @@ class _PendingUpload {
 }
 
 class AppController extends ChangeNotifier {
+  static const int _finalRetentionSeconds = 24 * 60 * 60;
+
   AppController({
     required this.security,
     required this.worker,
@@ -235,6 +237,12 @@ class AppController extends ChangeNotifier {
 
   bool isRetrying(String mailbox, String id) =>
       _pendingUploads.containsKey('$mailbox/$id');
+
+  /// Hay una respuesta firmada en camino o esperando reintento: aunque el plazo
+  /// venza, todavía no se puede afirmar que no se envió nada.
+  bool isResponsePending(String mailbox, String id) =>
+      _pendingUploads.containsKey('$mailbox/$id') ||
+      _inFlightKeys.contains('$mailbox/$id');
 
   RequestFinalState? finalStateFor(String mailbox, String id) =>
       _requestFinals['$mailbox/$id'];
@@ -469,18 +477,27 @@ class AppController extends ChangeNotifier {
         .toList(growable: false);
   }
 
+  /// Cierra como «sin confirmar» los reintentos cuyo plazo venció. Los que van
+  /// en camino se dejan terminar: su resultado dice más que el reloj.
+  void settleExpiredUploads() {
+    final now = nowSeconds();
+    for (final key in List<String>.of(_pendingUploads.keys)) {
+      final pending = _pendingUploads[key];
+      if (pending != null &&
+          !pending.sending &&
+          now >= pending.request.expiresAt) {
+        unawaited(_finishPendingUpload(key, RequestFinalState.unconfirmed));
+      }
+    }
+  }
+
   /// Quita solicitudes vencidas de la lista visible y recuerda los vencimientos.
   void expireLocally() {
     final before = _pending.length;
     final now = nowSeconds();
     _answered.prune(now);
     _pruneSignals(now);
-    for (final key in List<String>.of(_pendingUploads.keys)) {
-      final pending = _pendingUploads[key];
-      if (pending != null && now >= pending.request.expiresAt) {
-        unawaited(_finishPendingUpload(key, RequestFinalState.unconfirmed));
-      }
-    }
+    settleExpiredUploads();
     _pending = _pending
         .where((pending) => now < pending.expiresAt)
         .toList(growable: false);
@@ -775,7 +792,9 @@ class AppController extends ChangeNotifier {
 
   void _pruneSignals(int now) {
     _requestFinalExpiry.removeWhere((key, expiry) {
-      if (now >= expiry) {
+      // Se conservan un rato después de vencer para que una pantalla abierta
+      // alcance a mostrar el resultado real y no solo «venció».
+      if (now >= expiry + _finalRetentionSeconds) {
         _requestFinals.remove(key);
         _requestFinalApproving.remove(key);
         return true;

@@ -318,8 +318,13 @@ class _RequestScreenState extends State<RequestScreen>
       _clearInputFields();
     }
     if (_state == _RequestState.active) {
+      if (now >= request.expiresAt) {
+        controller.settleExpiredUploads();
+      }
       if (_applyControllerFinalState()) {
         // Estado final resuelto.
+      } else if (_responsePending) {
+        // La respuesta va en camino: se espera su resultado aunque venza.
       } else if (!_expiredFlag && now >= request.expiresAt) {
         _expiredFlag = true;
         _state = _RequestState.expired;
@@ -567,6 +572,9 @@ class _RequestScreenState extends State<RequestScreen>
     }
   }
 
+  bool get _responsePending =>
+      controller.isResponsePending(request.mailbox, request.id);
+
   bool get _isRetrying => controller.isRetrying(request.mailbox, request.id);
 
   void _finishTerminal(_RequestState state, {String? doneLabel}) {
@@ -736,6 +744,8 @@ class _RequestScreenState extends State<RequestScreen>
         if (_state == _RequestState.active) {
           if (_applyControllerFinalState()) {
             // Estado final resuelto por el controlador (reenvío o cancelación).
+          } else if (_responsePending) {
+            // La respuesta va en camino: se espera su resultado aunque venza.
           } else if (now >= request.expiresAt) {
             _state = _RequestState.expired;
             _expiredFlag = true;
