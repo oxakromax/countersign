@@ -174,16 +174,117 @@ func TestRequestRejections(t *testing.T) {
 
 func TestPairing(t *testing.T) {
 	f := setup(t)
-	mac := PairMAC(f.k.Mac, f.mailbox, f.spki, "POCO")
-	if err := VerifyPairing(f.k.Mac, f.mailbox, f.spki, "POCO", mac); err != nil {
+	pub := f.pc.Public().(ed25519.PublicKey)
+	start := func() (*PCPairing, *SimulatedPairing) {
+		t.Helper()
+		pc, err := NewPCPairing(f.mailbox, pub, "pc-oxa")
+		if err != nil {
+			t.Fatal(err)
+		}
+		ph, err := NewSimulatedPairing(f.mailbox, pc.Secret(), pc.Commit(), f.phone.Key, "POCO ñ")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return pc, ph
+	}
+	pc, ph := start()
+	if _, err := pc.Reveal(); err != ErrInvalid {
+		t.Fatal("reveló antes de fijar el celular")
+	}
+	a, err := pc.Accept(ph.Offer)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if VerifyPairing(f.k.Mac, f.mailbox, setup(t).spki, "POCO", mac) == nil || VerifyPairing(f.k.Mac, f.mailbox, f.spki, "otro", mac) == nil {
-		t.Fatal("emparejamiento alterado aceptado")
+	rev, err := pc.Reveal()
+	if err != nil {
+		t.Fatal(err)
 	}
-	bad := []byte("no es una clave")
-	if VerifyPairing(f.k.Mac, f.mailbox, bad, "x", PairMAC(f.k.Mac, f.mailbox, bad, "x")) == nil {
-		t.Fatal("clave inválida aceptada")
+	b, err := ph.Finish(rev)
+	if err != nil || !bytes.Equal(a.Root, b.Root) || a.SAS != b.SAS || len(a.SAS) != 6 {
+		t.Fatal("los dos lados no coinciden", err)
+	}
+	if bytes.Equal(a.Root, pc.Secret()) {
+		t.Fatal("la raíz es el secreto del QR")
+	}
+	if _, err := pc.Accept(ph.Offer); err != ErrInvalid {
+		t.Fatal("aceptó una segunda oferta")
+	}
+
+	other := setup(t)
+	otherSPKI := B64(other.spki)
+	for name, alter := range map[string]func(*PairOffer){
+		"otra llave":      func(o *PairOffer) { o.SPKI = otherSPKI },
+		"otro efímero":    func(o *PairOffer) { o.EphPub = B64(randomBytes(32)) },
+		"otro nombre":     func(o *PairOffer) { o.Name = "otro" },
+		"nombre hostil":   func(o *PairOffer) { o.Name = "x\x1b[8m" },
+		"MAC alterado":    func(o *PairOffer) { o.MAC = B64(randomBytes(32)) },
+		"base64 inválido": func(o *PairOffer) { o.SPKI = "***" },
+	} {
+		pc, ph := start()
+		o := ph.Offer
+		alter(&o)
+		if _, err := pc.Accept(o); err != ErrInvalid {
+			t.Errorf("%s: aceptado", name)
+		}
+	}
+	for name, alter := range map[string]func(*PairReveal){
+		"otra firma":   func(r *PairReveal) { r.SigPub = B64(other.pc.Public().(ed25519.PublicKey)) },
+		"otro efímero": func(r *PairReveal) { r.EphPub = B64(randomBytes(32)) },
+		"otro nonce":   func(r *PairReveal) { r.Nonce = B64(randomBytes(32)) },
+		"otro nombre":  func(r *PairReveal) { r.Name = "otro" },
+	} {
+		r := rev
+		alter(&r)
+		if _, err := ph.Finish(r); err != ErrInvalid {
+			t.Errorf("revelación con %s: aceptada", name)
+		}
+	}
+	// Con un efímero de orden bajo el secreto compartido sería cero.
+	pc, _ = start()
+	low, err := NewSimulatedPairing(f.mailbox, pc.Secret(), pc.Commit(), f.phone.Key, "x")
+	if err != nil {
+		t.Fatal(err)
+	}
+	zero := make([]byte, 32)
+	kPair, _, _ := DerivePairKeys(pc.Secret(), f.mailbox)
+	low.Offer.EphPub = B64(zero)
+	low.Offer.MAC = B64(sum(kPair, pairTranscript(f.mailbox, pc.Commit(), f.spki, zero, "x")))
+	if _, err := pc.Accept(low.Offer); err != ErrInvalid {
+		t.Error("aceptó un efímero de orden bajo")
+	}
+}
+
+// Quien tiene una foto del QR y controla el Worker puede poner su propia llave, pero los códigos no calzan
+// y no puede ajustarlos: fija su oferta antes de conocer el nonce y no puede cambiar lo que se revela.
+func TestPairingPhotoAndHostileWorker(t *testing.T) {
+	f, attacker := setup(t), setup(t)
+	pc, _ := NewPCPairing(f.mailbox, f.pc.Public().(ed25519.PublicKey), "pc")
+	real, _ := NewSimulatedPairing(f.mailbox, pc.Secret(), pc.Commit(), f.phone.Key, "POCO")
+	evil, _ := NewSimulatedPairing(f.mailbox, pc.Secret(), pc.Commit(), attacker.phone.Key, "POCO")
+	a, err := pc.Accept(evil.Offer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rev, _ := pc.Reveal()
+	b, err := real.Finish(rev)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Equal(a.Root, b.Root) || a.SAS == b.SAS { // 1 en un millón por azar
+		t.Fatal("el PC y el celular real quedaron de acuerdo pese al cambio")
+	}
+}
+
+func TestDeviceName(t *testing.T) {
+	for _, s := range []string{"", "a\nb", "\x1b[8m", "a\u202eb", "\xff", strings.Repeat("ñ", 65)} {
+		if ValidDeviceName(s) {
+			t.Errorf("aceptó %q", s)
+		}
+	}
+	for _, s := range []string{"POCO F8 Ultra", strings.Repeat("ñ", 64)} {
+		if !ValidDeviceName(s) {
+			t.Errorf("rechazó %q", s)
+		}
 	}
 }
 
@@ -200,48 +301,77 @@ func TestUnpad(t *testing.T) {
 	}
 }
 
+type pairingVectors struct {
+	Secret    string     `json:"secret"`
+	Nonce     string     `json:"nonce"`
+	PcPriv    string     `json:"pcEphPriv"`
+	PhonePriv string     `json:"phoneEphPriv"`
+	Commit    string     `json:"commit"`
+	KPair     string     `json:"kPair"`
+	PairToken string     `json:"pairToken"`
+	TokenHash string     `json:"pairTokenHash"`
+	Offer     PairOffer  `json:"offer"`
+	Reveal    PairReveal `json:"reveal"`
+	SAS       string     `json:"sas"`
+}
+
 type vectors struct {
-	Nota       string   `json:"nota"`
-	Now        int64    `json:"now"`
-	Mailbox    string   `json:"mailbox"`
-	PairSecret string   `json:"pairSecret"`
-	KMeta      string   `json:"kMeta"`
-	KMac       string   `json:"kMac"`
-	PhoneToken string   `json:"phoneToken"`
-	TokenHash  string   `json:"phoneTokenHash"`
-	PcSeed     string   `json:"pcSigSeed"`
-	PcPub      string   `json:"pcSigPub"`
-	PhoneD     string   `json:"phoneSigD"`
-	SPKI       string   `json:"spki"`
-	Name       string   `json:"name"`
-	PairMAC    string   `json:"pairMac"`
-	SAS        string   `json:"sas"`
-	PcEphPriv  string   `json:"pcEphPriv"`
-	PhEphPriv  string   `json:"phoneEphPriv"`
-	Values     []string `json:"values"`
-	Request    Request  `json:"request"`
-	Envelope   Envelope `json:"envelope"`
-	ReqHash    string   `json:"requestHash"`
-	Approve    Response `json:"approve"`
-	Deny       Response `json:"deny"`
+	Nota       string         `json:"nota"`
+	Now        int64          `json:"now"`
+	Mailbox    string         `json:"mailbox"`
+	Pairing    pairingVectors `json:"pairing"`
+	Root       string         `json:"root"`
+	KMeta      string         `json:"kMeta"`
+	KMac       string         `json:"kMac"`
+	PhoneToken string         `json:"phoneToken"`
+	TokenHash  string         `json:"phoneTokenHash"`
+	PcSeed     string         `json:"pcSigSeed"`
+	PcPub      string         `json:"pcSigPub"`
+	PhoneD     string         `json:"phoneSigD"`
+	SPKI       string         `json:"spki"`
+	PcEphPriv  string         `json:"pcEphPriv"`
+	PhEphPriv  string         `json:"phoneEphPriv"`
+	Values     []string       `json:"values"`
+	Request    Request        `json:"request"`
+	Envelope   Envelope       `json:"envelope"`
+	ReqHash    string         `json:"requestHash"`
+	Approve    Response       `json:"approve"`
+	Deny       Response       `json:"deny"`
 }
 
 func TestVectors(t *testing.T) {
 	if *update {
 		v := vectors{Nota: "Claves de prueba, públicas a propósito. No usarlas nunca.", Now: 1800000000,
-			Mailbox: B64(seq(0x10, 16)), PairSecret: B64(seq(0x20, 32)), PcSeed: B64(seq(0x40, 32)), PhoneD: B64(seq(0x60, 32)),
-			PcEphPriv: B64(seq(0x80, 32)), PhEphPriv: B64(seq(0xa0, 32)), Name: "POCO de prueba ñ", Values: []string{"valor-falso-ñ-123", "usuario <de> prueba & ñ"}}
-		ps, _ := UnB64(v.PairSecret)
-		k, _ := DeriveKeys(ps, v.Mailbox)
+			Mailbox: B64(seq(0x10, 16)), PcSeed: B64(seq(0x40, 32)), PhoneD: B64(seq(0x60, 32)),
+			PcEphPriv: B64(seq(0x80, 32)), PhEphPriv: B64(seq(0xa0, 32)), Values: []string{"valor-falso-ñ-123", "usuario <de> prueba & ñ"}}
 		pc := ed25519.NewKeyFromSeed(seq(0x40, 32))
 		ec, err := ecdsa.ParseRawPrivateKey(elliptic.P256(), seq(0x60, 32))
 		if err != nil {
 			t.Fatal(err)
 		}
 		spki, _ := x509.MarshalPKIXPublicKey(&ec.PublicKey)
+		pubSig := pc.Public().(ed25519.PublicKey)
+		p1, _ := ecdh.X25519().NewPrivateKey(seq(0x01, 32))
+		p2, _ := ecdh.X25519().NewPrivateKey(seq(0xe0, 32))
+		pp, err := newPCPairing(v.Mailbox, seq(0x20, 32), pubSig, p1, seq(0x70, 32), "pc de prueba ñ")
+		if err != nil {
+			t.Fatal(err)
+		}
+		sp, err := newSimulatedPairing(v.Mailbox, pp.secret, pp.Commit(), spki, p2, "POCO de prueba ñ")
+		if err != nil {
+			t.Fatal(err)
+		}
+		done, err := pp.Accept(sp.Offer)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rev, _ := pp.Reveal()
+		kPair, tok, _ := DerivePairKeys(pp.secret, v.Mailbox)
+		v.Pairing = pairingVectors{B64(pp.secret), B64(pp.nonce), B64(seq(0x01, 32)), B64(seq(0xe0, 32)), B64(pp.Commit()), B64(kPair), tok, TokenHash(tok), sp.Offer, rev, done.SAS}
+		v.Root = B64(done.Root)
+		k, _ := DeriveKeys(done.Root, v.Mailbox)
 		v.KMeta, v.KMac, v.PhoneToken, v.TokenHash = B64(k.Meta), B64(k.Mac), k.PhoneToken, TokenHash(k.PhoneToken)
 		v.PcPub, v.SPKI = B64(pc.Public().(ed25519.PublicKey)), B64(spki)
-		v.PairMAC, v.SAS = B64(PairMAC(k.Mac, v.Mailbox, spki, v.Name)), SAS(v.Mailbox, pc.Public().(ed25519.PublicKey), spki)
 		e1, _ := ecdh.X25519().NewPrivateKey(seq(0x80, 32))
 		e2, _ := ecdh.X25519().NewPrivateKey(seq(0xa0, 32))
 		env, _, err := sealRequest(k, pc, v.Mailbox, Request{ID: B64(seq(0x30, 16)), Inputs: []Input{{"NPM_TOKEN", "Token de npm", TypeSecret, "npm-publicar"}, {"NPM_USER", "", TypeText, ""}}, Reason: "publicar <paquete> & probar ñ",
@@ -277,12 +407,27 @@ func TestVectors(t *testing.T) {
 		}
 		return b
 	}
-	k, _ := DeriveKeys(un(v.PairSecret), v.Mailbox)
+	k, _ := DeriveKeys(un(v.Root), v.Mailbox)
 	if B64(k.Meta) != v.KMeta || B64(k.Mac) != v.KMac || k.PhoneToken != v.PhoneToken || TokenHash(k.PhoneToken) != v.TokenHash {
 		t.Fatal("claves derivadas distintas")
 	}
-	if VerifyPairing(k.Mac, v.Mailbox, un(v.SPKI), v.Name, un(v.PairMAC)) != nil || SAS(v.Mailbox, un(v.PcPub), un(v.SPKI)) != v.SAS {
-		t.Fatal("emparejamiento distinto")
+	w := v.Pairing
+	p1, _ := ecdh.X25519().NewPrivateKey(un(w.PcPriv))
+	p2, _ := ecdh.X25519().NewPrivateKey(un(w.PhonePriv))
+	pp, err := newPCPairing(v.Mailbox, un(w.Secret), un(v.PcPub), p1, un(w.Nonce), w.Reveal.Name)
+	if err != nil || B64(pp.Commit()) != w.Commit {
+		t.Fatal("compromiso distinto", err)
+	}
+	kPair, tok, _ := DerivePairKeys(un(w.Secret), v.Mailbox)
+	if B64(kPair) != w.KPair || tok != w.PairToken || TokenHash(tok) != w.TokenHash {
+		t.Fatal("claves de emparejamiento distintas")
+	}
+	sp, _ := newSimulatedPairing(v.Mailbox, un(w.Secret), un(w.Commit), un(v.SPKI), p2, w.Offer.Name)
+	onPC, err1 := pp.Accept(w.Offer)
+	onPhone, err2 := sp.Finish(w.Reveal)
+	if err1 != nil || err2 != nil || sp.Offer != w.Offer || B64(onPC.Root) != v.Root || B64(onPhone.Root) != v.Root ||
+		onPC.SAS != w.SAS || onPhone.SAS != w.SAS {
+		t.Fatal("emparejamiento distinto", err1, err2)
 	}
 	_, h, err := OpenRequest(k, un(v.PcPub), v.Mailbox, v.Envelope, time.Unix(v.Now, 0))
 	if err != nil || B64(h) != v.ReqHash {

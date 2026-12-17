@@ -25,7 +25,7 @@ responde desde el celular con su huella. Se usa de pie, con una mano y en pocos 
 5. **Advertencia:** la credencial `npm-publicar` nunca se ha usado con `/usr/bin/curl`. Debe frenar sin bloquear.
 6. **Comando largo** con muchos argumentos y un carácter invisible señalado.
 7. **Credenciales guardadas:** lista con nombre, fecha y último uso. Los valores nunca se muestran.
-8. **Emparejar:** código de 6 dígitos para comparar con el PC.
+8. **Emparejar:** código de 6 dígitos para escribirlo en el PC.
 9. **Estados:** aprobada, rechazada, vencida mientras escribías, sin conexión y huellas cambiadas (hay que volver a emparejar).
 
 ## Restricciones
@@ -44,8 +44,15 @@ responde desde el celular con su huella. Se usa de pie, con una mano y en pocos 
   viene elegido**: la persona escoge "Usar <credencial> con <programa>" o "Escribir otro valor".
 - **Sin comando:** se explica que la app no puede comprobar qué hará el agente después.
 - **Rechazar** tiene el mismo tamaño que Aprobar, no pide huella ni confirmación y nunca espera a que se vea el comando.
-- **Emparejar:** se confirma en el PC. El celular muestra el código con "No coincide" (borra el buzón y las llaves) y "Ya confirmé en
-  el PC" (vuelve al inicio). No afirma que el PC confirmó, porque no lo sabe.
+- **Emparejar:** tras leer el QR dice "Conectando con el PC…" y luego muestra el código con "Escribe este código en el PC". Hay
+  dos salidas: "Cancelar" (borra el buzón y lo creado) y "Ya lo escribí", que comprueba si el PC confirmó. Si todavía no, lo
+  dice y deja seguir en la pantalla; solo vuelve al inicio cuando el PC confirmó.
+- **De qué PC viene:** la lista, la solicitud, el diálogo de huella y las pantallas finales muestran el nombre del PC emparejado,
+  que está verificado. El solicitante aparece como dicho por ese PC ("dice ser claude"). Si la solicitud declara otro equipo,
+  se avisa.
+- **Diálogo de huella:** PC y comando primero. El motivo no aparece ahí: es texto libre y podría imitar un comando.
+- **Muchos datos pendientes:** sobre los botones va solo la cantidad cuando falta más de uno. Los botones nunca salen de la pantalla.
+- **Texto engañoso:** además de los invisibles, se avisa si el comando o la carpeta tienen letras que no son latinas.
 - **Después de aprobar:** "Tu respuesta se envió". La app no sabe si el comando funcionó y no lo insinúa.
 - **Al vencer:** se borra lo escrito y se dice que no se envió nada.
 - **Salir un momento:** lo escrito se conserva hasta 60 s fuera de la app, para poder copiar otro valor del gestor de

@@ -3,8 +3,10 @@ package protocol
 import (
 	"crypto/ecdh"
 	"crypto/ecdsa"
+	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/x509"
 	"encoding/json"
 	"time"
 )
@@ -62,4 +64,49 @@ func (s SimulatedPhone) approve(r Request, hash []byte, values []string, at int6
 func (s SimulatedPhone) Deny(r Request, hash []byte, now time.Time) (Response, error) {
 	body, err := json.Marshal(ResponseBody{V: Version, ID: r.ID, RequestHash: B64(hash), Decision: Deny, DecidedAt: now.Unix()})
 	return Response{Body: B64(body), Alg: AlgHS256, Sig: B64(sum(s.Keys.Mac, ResponseMsg(s.Mailbox, r.ID, hash, body)))}, err
+}
+
+// SimulatedPairing is the phone side of a pairing, for tests.
+type SimulatedPairing struct {
+	Offer      PairOffer
+	mailbox    string
+	secret     []byte
+	commit     []byte
+	eph        *ecdh.PrivateKey
+	transcript []byte
+}
+
+func NewSimulatedPairing(mailbox string, secret, commit []byte, key *ecdsa.PrivateKey, name string) (*SimulatedPairing, error) {
+	eph, err := ecdh.X25519().GenerateKey(rand.Reader)
+	if err != nil {
+		return nil, err
+	}
+	spki, err := x509.MarshalPKIXPublicKey(&key.PublicKey)
+	if err != nil {
+		return nil, err
+	}
+	return newSimulatedPairing(mailbox, secret, commit, spki, eph, name)
+}
+
+func newSimulatedPairing(mailbox string, secret, commit, spki []byte, eph *ecdh.PrivateKey, name string) (*SimulatedPairing, error) {
+	kPair, _, err := DerivePairKeys(secret, mailbox)
+	if err != nil {
+		return nil, err
+	}
+	mine := eph.PublicKey().Bytes()
+	t := pairTranscript(mailbox, commit, spki, mine, name)
+	return &SimulatedPairing{Offer: PairOffer{SPKI: B64(spki), EphPub: B64(mine), Name: name, MAC: B64(sum(kPair, t))},
+		mailbox: mailbox, secret: secret, commit: commit, eph: eph, transcript: t}, nil
+}
+
+// Finish checks the reveal against the commitment scanned from the QR code.
+func (s *SimulatedPairing) Finish(r PairReveal) (Paired, error) {
+	sigPub, err1 := UnB64(r.SigPub)
+	ephPub, err2 := UnB64(r.EphPub)
+	nonce, err3 := UnB64(r.Nonce)
+	if err1 != nil || err2 != nil || err3 != nil || len(sigPub) != 32 || len(ephPub) != 32 || len(nonce) != 32 ||
+		!ValidDeviceName(r.Name) || !hmac.Equal(s.commit, pairCommit(sigPub, ephPub, nonce, r.Name)) {
+		return Paired{}, ErrInvalid
+	}
+	return finishPairing(s.secret, s.eph, ephPub, s.transcript, nonce)
 }

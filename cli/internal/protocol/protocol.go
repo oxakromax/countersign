@@ -8,17 +8,14 @@ import (
 	"crypto/ecdh"
 	"crypto/ecdsa"
 	"crypto/ed25519"
-	"crypto/elliptic"
 	"crypto/hkdf"
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
-	"crypto/x509"
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"regexp"
 	"strconv"
 	"time"
@@ -69,18 +66,18 @@ func TokenHash(token string) string {
 	return B64(h[:])
 }
 
-// Keys are derived from the pairing secret carried by the QR code.
+// Keys are derived from the root secret agreed while pairing.
 type Keys struct {
 	Meta, Mac  []byte
 	PhoneToken string
 }
 
-func DeriveKeys(pairSecret []byte, mailbox string) (Keys, error) {
-	if len(pairSecret) != 32 {
+func DeriveKeys(root []byte, mailbox string) (Keys, error) {
+	if len(root) != 32 {
 		return Keys{}, ErrInvalid
 	}
 	d := func(name string) ([]byte, error) {
-		return hkdf.Key(sha256.New, pairSecret, []byte(mailbox), prefix+name, 32)
+		return hkdf.Key(sha256.New, root, []byte(mailbox), prefix+name, 32)
 	}
 	meta, err := d("meta")
 	if err != nil {
@@ -101,40 +98,6 @@ func sum(key, msg []byte) []byte {
 	m := hmac.New(sha256.New, key)
 	m.Write(msg)
 	return m.Sum(nil)
-}
-
-func pairMsg(mailbox string, spki []byte, name string) []byte {
-	return LP([]byte(prefix+"pair"), []byte(mailbox), spki, []byte(name))
-}
-
-func PairMAC(kMac []byte, mailbox string, spki []byte, name string) []byte {
-	return sum(kMac, pairMsg(mailbox, spki, name))
-}
-
-// VerifyPairing checks the MAC and that the key is a valid P-256 public key.
-func VerifyPairing(kMac []byte, mailbox string, spki []byte, name string, mac []byte) error {
-	if !hmac.Equal(mac, PairMAC(kMac, mailbox, spki, name)) {
-		return ErrInvalid
-	}
-	_, err := parseP256(spki)
-	return err
-}
-
-func SAS(mailbox string, pcPub ed25519.PublicKey, spki []byte) string {
-	h := sha256.Sum256(LP([]byte(prefix+"sas"), []byte(mailbox), pcPub, spki))
-	return fmt.Sprintf("%06d", binary.BigEndian.Uint32(h[:4])%1000000)
-}
-
-func parseP256(spki []byte) (*ecdsa.PublicKey, error) {
-	k, err := x509.ParsePKIXPublicKey(spki)
-	if err != nil {
-		return nil, ErrInvalid
-	}
-	p, ok := k.(*ecdsa.PublicKey)
-	if !ok || p.Curve != elliptic.P256() {
-		return nil, ErrInvalid
-	}
-	return p, nil
 }
 
 // Input is one value the person is asked for. Saved names a credential kept on the phone, if any.
