@@ -1,5 +1,10 @@
 import { constantTimeEqual, hashToken, randomToken, sha256Bytes } from "./crypto";
-import { MAX_BODY_BYTES, MAX_WAIT_SECONDS } from "./limits";
+import {
+  IP_RATE_LIMIT_PERIOD_SECONDS,
+  MAX_BODY_BYTES,
+  MAX_WAIT_SECONDS,
+  MIN_ENROLL_TOKEN_LENGTH,
+} from "./limits";
 import { EnrollLimiter, Mailbox, type Env } from "./mailbox";
 import { getSharedNotifier } from "./notifier";
 import type { DoResult, RequestEnvelope } from "./types";
@@ -8,11 +13,13 @@ import {
   isValidId,
   isValidMailbox,
   readJsonBody,
+  validateConfirmBody,
   validateCreateMailboxBody,
   validateCreateRequestBody,
   validatePairingBody,
   validatePushBody,
   validateResponseBody,
+  validateRevealBody,
 } from "./validation";
 
 export { EnrollLimiter, Mailbox };
@@ -73,6 +80,8 @@ type Route =
   | { name: "createMailbox" }
   | { name: "getPairing"; mailbox: string }
   | { name: "putPairing"; mailbox: string }
+  | { name: "putReveal"; mailbox: string }
+  | { name: "getReveal"; mailbox: string }
   | { name: "confirmPairing"; mailbox: string }
   | { name: "putPush"; mailbox: string }
   | { name: "deleteMailbox"; mailbox: string }
@@ -148,6 +157,11 @@ function matchRoute(method: string, pathname: string): RouteMatch {
       if (method !== "POST") return methodNotAllowed("POST");
       return { ok: true, route: { name: "confirmPairing", mailbox } };
     }
+    if (resource === "pairing" && fourth === "reveal") {
+      if (method === "PUT") return { ok: true, route: { name: "putReveal", mailbox } };
+      if (method === "GET") return { ok: true, route: { name: "getReveal", mailbox } };
+      return methodNotAllowed("GET, PUT");
+    }
     if (resource === "requests") {
       if (!isValidId(fourth)) return { ok: false, status: 400 };
       if (method !== "DELETE") return methodNotAllowed("DELETE");
@@ -198,12 +212,19 @@ function parseWait(url: URL): { ok: true; wait: number } | { ok: false } {
 }
 
 async function handleCreateMailbox(request: Request, env: Env): Promise<Response> {
-  if (env.ENROLL_TOKEN === undefined || env.ENROLL_TOKEN.length === 0) {
-    return errorResponse(503, "service_unavailable");
+  const enrollToken = env.ENROLL_TOKEN;
+  if (
+    enrollToken === undefined ||
+    Array.from(enrollToken).length < MIN_ENROLL_TOKEN_LENGTH
+  ) {
+    console.warn(
+      "ENROLL_TOKEN ausente o con menos de 32 caracteres; creación de buzones deshabilitada",
+    );
+    return unauthorizedResponse();
   }
   const token = extractBearer(request);
   if (token === null) return unauthorizedResponse();
-  if (!(await matchesEnrollToken(token, env.ENROLL_TOKEN))) {
+  if (!(await matchesEnrollToken(token, enrollToken))) {
     return unauthorizedResponse();
   }
 
@@ -221,9 +242,8 @@ async function handleCreateMailbox(request: Request, env: Env): Promise<Response
   if (input === null) return badRequestResponse();
   const stub = mailboxStub(env, input.mailbox);
   const result = await stub.create({
-    mailbox: input.mailbox,
     pcTokenHash: input.pcTokenHash,
-    phoneTokenHash: input.phoneTokenHash,
+    pairTokenHash: input.pairTokenHash,
   });
   return mapDoResult(result);
 }
@@ -254,6 +274,21 @@ async function sendPush(
   }
 }
 
+async function allowByIp(
+  request: Request,
+  env: Env,
+): Promise<boolean> {
+  const limiter = env.IP_RATE_LIMITER;
+  if (limiter === undefined) return true;
+  const ip = request.headers.get("cf-connecting-ip")?.trim() || "unknown";
+  try {
+    const outcome = await limiter.limit({ key: ip });
+    return outcome.success !== false;
+  } catch {
+    return true;
+  }
+}
+
 async function handleRoute(request: Request, env: Env, route: Route): Promise<Response> {
   if (route.name === "createMailbox") {
     return handleCreateMailbox(request, env);
@@ -275,12 +310,34 @@ async function handleRoute(request: Request, env: Env, route: Route): Promise<Re
       const input = await validatePairingBody(bodyResult.value);
       if (input === null) return badRequestResponse();
       const stub = mailboxStub(env, route.mailbox);
-      const result = await stub.putPairing({ tokenHash, role: "phone", ...input });
+      const result = await stub.putPairing({ tokenHash, role: "pair", ...input });
+      return mapDoResult(result);
+    }
+    case "putReveal": {
+      const bodyResult = await readJsonBody(request);
+      if (!bodyResult.ok) return errorResponse(bodyResult.status, bodyResult.error);
+      const input = validateRevealBody(bodyResult.value);
+      if (input === null) return badRequestResponse();
+      const stub = mailboxStub(env, route.mailbox);
+      const result = await stub.putReveal({ tokenHash, role: "pc", ...input });
+      return mapDoResult(result);
+    }
+    case "getReveal": {
+      const stub = mailboxStub(env, route.mailbox);
+      const result = await stub.getReveal({ tokenHash, role: "pair" });
       return mapDoResult(result);
     }
     case "confirmPairing": {
+      const bodyResult = await readJsonBody(request);
+      if (!bodyResult.ok) return errorResponse(bodyResult.status, bodyResult.error);
+      const input = validateConfirmBody(bodyResult.value);
+      if (input === null) return badRequestResponse();
       const stub = mailboxStub(env, route.mailbox);
-      const result = await stub.confirmPairing({ tokenHash, role: "pc" });
+      const result = await stub.confirmPairing({
+        tokenHash,
+        role: "pc",
+        phoneTokenHash: input.phoneTokenHash,
+      });
       return mapDoResult(result);
     }
     case "putPush": {
@@ -294,7 +351,7 @@ async function handleRoute(request: Request, env: Env, route: Route): Promise<Re
     }
     case "deleteMailbox": {
       const stub = mailboxStub(env, route.mailbox);
-      const result = await stub.deleteMailbox({ tokenHash, role: "any" });
+      const result = await stub.deleteMailbox({ tokenHash, role: "delete" });
       return mapDoResult(result);
     }
     case "createRequest": {
@@ -380,6 +437,8 @@ async function handleRoute(request: Request, env: Env, route: Route): Promise<Re
 const BODY_ROUTES = new Set<Route["name"]>([
   "createMailbox",
   "putPairing",
+  "putReveal",
+  "confirmPairing",
   "putPush",
   "createRequest",
   "putResponse",
@@ -415,6 +474,11 @@ export async function handleFetch(request: Request, env: Env): Promise<Response>
       return errorResponse(404, "not_found");
     }
     routeName = match.route.name;
+    if (!(await allowByIp(request, env))) {
+      return errorResponse(429, "rate_limited", {
+        "retry-after": String(IP_RATE_LIMIT_PERIOD_SECONDS),
+      });
+    }
     if (!BODY_ROUTES.has(match.route.name)) {
       if (!(await bodyWithinLimit(request))) {
         return errorResponse(413, "payload_too_large");

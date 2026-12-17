@@ -2,7 +2,7 @@
 
 Intermediario de vistobueno v1, implementado como Cloudflare Worker en TypeScript estricto. Expone la sección
 «API del Worker» de [`../docs/PROTOCOLO.md`](../docs/PROTOCOLO.md) sobre un Durable Object SQLite por buzón
-(`idFromName(mailbox)`), con un limitador global para la creación de buzones.
+(`idFromName(mailbox)`), con un limitador global para la creación de buzones y un binding de rate limiting por IP.
 
 ## Desarrollo local
 
@@ -13,7 +13,7 @@ cd worker
 npm ci
 npm run typecheck
 npm test
-npx wrangler deploy --dry-run
+npm run deploy:dry-run
 ```
 
 Para levantar el Worker en local:
@@ -31,7 +31,9 @@ de token y los cuerpos de ejemplo. No usan secretos reales.
 Los secretos no viven en `wrangler.jsonc`. En producción se cargan con `wrangler secret put` (no ejecutar desde
 este repositorio sin autorización):
 
-- `ENROLL_TOKEN`: bearer necesario para `POST /v1/mailboxes`. Si falta, esa ruta responde `503`.
+- `ENROLL_TOKEN`: bearer necesario para `POST /v1/mailboxes`, de al menos 32 caracteres. Si falta o es más corto,
+  nadie puede crear buzones: la ruta responde `401 unauthorized` igual que con un token inválido y se registra un
+  aviso sin el valor.
 - `FCM_SERVICE_ACCOUNT`: JSON de una cuenta de servicio de Firebase con `project_id`, `client_email`,
   `private_key` y, opcionalmente, `token_uri`. Si falta, las solicitudes se guardan igual y responden
   `{"pushed":false}`. El envío push tiene un plazo total de 4 s; si FCM responde `UNREGISTERED`, el Worker
@@ -40,32 +42,52 @@ este repositorio sin autorización):
 Para desarrollo local, crea `worker/.dev.vars` (está en `.gitignore`) con valores falsos:
 
 ```dotenv
-ENROLL_TOKEN=token-falso-solo-para-local
+ENROLL_TOKEN=token-falso-solo-para-local-con-32-o-mas
 ```
 
 Si quieres probar push contra un FCM simulado, añade `FCM_SERVICE_ACCOUNT` con una clave falsa. No uses
 credenciales reales en el repositorio.
 
+## Límite por IP
+
+`wrangler.jsonc` define el binding `IP_RATE_LIMITER` con `namespace_id: "1001"`, límite de 300 llamadas por minuto
+y período de 60 s, según la API de rate limiting de Workers
+(<https://developers.cloudflare.com/workers/runtime-apis/bindings/rate-limit/>). La clave es la IP del cliente
+(`cf-connecting-ip`). Se aplica antes de llegar al Durable Object y responde `429` con `Retry-After`. Si el binding
+no existe en local o falla, la petición continúa. El margen de 300/minuto permite un PC que espera con `wait=25`,
+el sondeo de emparejamiento cada dos segundos y varios celulares consultando cada pocos segundos desde la misma IP.
+
 ## Comportamiento resumido
 
 - Todas las respuestas llevan `cache-control: no-store` y `x-content-type-options: nosniff`; no hay CORS.
 - Cuerpo máximo: 64 KiB, contando bytes en streaming aunque no venga `Content-Length`.
+- Emparejamiento: el alta lleva `pcTokenHash` y `pairTokenHash`. La oferta del celular (`PUT /pairing`) incluye
+  `ephPub` y solo acepta una; la revelación del PC (`PUT /pairing/reveal`) se acepta una sola vez y solo si ya hay
+  oferta; el celular la consulta con `pairToken` (`GET /pairing/reveal`). `confirm` exige `phoneTokenHash` y que ya
+  se haya revelado, guarda el hash nuevo, invalida `pairToken` y borra oferta y revelación conservando el
+  `pushToken`. Antes de confirmar, `pairToken` solo vale para `PUT /pairing`, `GET /pairing/reveal` y `DELETE` del
+  buzón; `phoneToken` devuelve `401` hasta confirmar y `pairToken` devuelve `401` después.
+- Los nombres de dispositivo admiten de 1 a 64 caracteres imprimibles, sin controles C0/C1, saltos de línea ni
+  marcas de dirección.
 - Límites: vigencia de solicitudes 30–900 s, 10 pendientes por buzón, `wait` de 0 a 25 s, y emparejamiento sin
   confirmar de 5 minutos.
-- Frecuencia: 60 peticiones autenticadas por buzón y minuto para cada rol por separado (PC y celular no
-  comparten cupo); 20 creaciones de buzón por minuto. Al excederlas responde `429` con `Retry-After`.
+- Frecuencia por buzón: 60 peticiones autenticadas por minuto para cada rol por separado (PC y celular no
+  comparten cupo), más 20 creaciones de buzón por minuto. Al excederlas responde `429` con `Retry-After`.
 - Los errores son `{"error":"codigo"}`. Token inválido y buzón inexistente comparten el mismo `401`
   `unauthorized`; un buzón inexistente no crea tablas ni alarma.
 - Una alarma borra lo vencido y reprograma la siguiente; leer también vence lo vencido aunque la alarma se atrase.
+- Un buzón confirmado sin peticiones autenticadas durante 180 días se borra por alarma. La marca de último uso se
+  actualiza como mucho una vez al día, no en cada petición.
 - La espera de respuesta usa promesas en memoria del Durable Object: despierta al llegar la respuesta, al vencer
   el plazo, al vencer la solicitud o al cancelarse; no sondea el almacenamiento.
 - La observabilidad no registra cuerpos, tokens ni URLs con IDs: no hay logs de invocación y el código no emite
-  logs con datos de peticiones.
+  logs con datos de peticiones; un error 500 solo registra el nombre de la ruta y la clase del error.
 
 ## Estructura
 
 - `src/index.ts`: enrutador y manejadores HTTP.
-- `src/mailbox.ts`: Durable Objects `Mailbox` (buzón, solicitudes, alarma, esperas) y `EnrollLimiter`.
+- `src/mailbox.ts`: Durable Objects `Mailbox` (buzón, emparejamiento, solicitudes, alarma, esperas) y
+  `EnrollLimiter`.
 - `src/notifier.ts`: interfaz `Notifier`, `NoopNotifier` y `FcmNotifier` (JWT RS256 y OAuth en memoria).
 - `src/validation.ts`, `src/crypto.ts`, `src/limits.ts`, `src/types.ts`: validación, base64url/hashes en tiempo
   constante, límites y tipos compartidos.
