@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Visto Bueno
+Comment=Bóveda y aprobaciones del agente local de Visto Bueno
+Exec=@HOME@/.local/share/vistobueno/escritorio/vb_escritorio
+Icon=@HOME@/.local/share/vistobueno/escritorio/data/flutter_assets/assets/icons/app_icon.png
+Terminal=false
+Categories=Utility;Security;
+StartupNotify=false
+StartupWMClass=cl.vistobueno.vb_escritorio

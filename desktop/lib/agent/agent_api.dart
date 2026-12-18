@@ -1,0 +1,31 @@
+import 'models.dart';
+
+/// Órdenes puntuales que entiende `vb agente`. Cada una abre su propia
+/// conexión al socket Unix.
+abstract interface class AgentApi {
+  Future<AgentStatus> status();
+
+  Future<void> unlock(String pin);
+
+  Future<void> lock();
+
+  Future<void> forget();
+
+  Future<void> vaultCreate(String pin);
+
+  Future<List<VaultEntry>> vaultList();
+
+  Future<void> vaultAdd({
+    required String name,
+    required String type,
+    required String value,
+  });
+
+  Future<void> vaultRemove(String name);
+
+  Future<void> guiDecide({
+    required String id,
+    required bool approved,
+    required List<String> values,
+  });
+}

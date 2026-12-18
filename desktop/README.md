@@ -1,0 +1,33 @@
+# Visto Bueno para escritorio (Linux)
+
+Cara de escritorio de `vb agente`: muestra el estado del agente local, abre la
+bóveda con PIN, lista y administra sus entradas y permite aprobar o rechazar
+solicitudes de este PC. Vive en la bandeja del sistema; cerrar la ventana la
+esconde y «Salir» termina la app.
+
+## Ejecutar en desarrollo
+
+```sh
+~/development/flutter/bin/flutter run -d linux
+# o solo en la bandeja:
+~/development/flutter/bin/flutter run -d linux -- --oculta
+```
+
+## Instalar
+
+```sh
+./instalar.sh
+```
+
+Compila en release, copia el paquete a `~/.local/share/vistobueno/escritorio/`
+e instala el acceso en el menú y el inicio automático (`--oculta`).
+
+## Pruebas
+
+```sh
+~/development/flutter/bin/flutter analyze
+~/development/flutter/bin/flutter test
+```
+
+La app no guarda PIN ni valores en disco; solo habla con el socket Unix de
+`vb agente` (`$XDG_RUNTIME_DIR/vistobueno/agente.sock`).
