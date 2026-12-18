@@ -1,3 +1,5 @@
+//go:build unix
+
 package cli
 
 import (
@@ -66,11 +68,12 @@ func helperEnv(home string, kr helperKeyring, args []string) []string {
 		if i := strings.IndexByte(kv, '='); i >= 0 {
 			key = kv[:i]
 		}
-		if key == "HOME" || strings.HasPrefix(key, "VB_TEST_") || key == "VB_ENROLL_TOKEN" {
+		if key == "HOME" || strings.HasPrefix(key, "VB_TEST_") || key == "VB_ENROLL_TOKEN" || isSessionVar(key) {
 			continue
 		}
 		env = append(env, kv)
 	}
+	env = append(env, isolatedSessionEnv(home)...)
 	env = append(env,
 		"HOME="+home,
 		"VB_TEST_HELPER=1",
@@ -295,5 +298,35 @@ func TestSignalPropagatedToChild(t *testing.T) {
 			assertNoSecret(t, "helper stdout", out.String(), secret)
 			assertNoSecret(t, "helper stderr", errb.String(), secret)
 		})
+	}
+}
+
+// sessionVars point a process at the user's real desktop session: the agent
+// socket under XDG_RUNTIME_DIR, desktop notifications over D-Bus and the
+// display. Helper subprocesses run Main with production dependencies, so they
+// must never inherit them or tests would pop windows and notifications on the
+// developer's screen.
+var sessionVars = []string{
+	"XDG_RUNTIME_DIR",
+	"DBUS_SESSION_BUS_ADDRESS",
+	"DISPLAY",
+	"WAYLAND_DISPLAY",
+}
+
+func isSessionVar(key string) bool {
+	for _, v := range sessionVars {
+		if key == v {
+			return true
+		}
+	}
+	return false
+}
+
+// isolatedSessionEnv gives the helper an empty runtime dir (no agent socket)
+// and a session bus address that cannot connect.
+func isolatedSessionEnv(home string) []string {
+	return []string{
+		"XDG_RUNTIME_DIR=" + filepath.Join(home, "run"),
+		"DBUS_SESSION_BUS_ADDRESS=unix:path=" + filepath.Join(home, "no-bus"),
 	}
 }

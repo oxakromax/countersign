@@ -8,7 +8,6 @@ import (
 	"io"
 	"os/exec"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/oxakromax/vistobueno/cli/internal/protocol"
@@ -88,13 +87,7 @@ func runZenity(ctx context.Context, zenity string, args []string) ([]byte, int, 
 	cmd.Stdout = &stdout
 	cmd.Stderr = io.Discard
 	cmd.WaitDelay = 2 * time.Second
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	cmd.Cancel = func() error {
-		if cmd.Process != nil {
-			_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
-		}
-		return nil
-	}
+	ownProcessGroup(cmd)
 	err := cmd.Run()
 	if ctx.Err() != nil {
 		return nil, 0, ctx.Err()
