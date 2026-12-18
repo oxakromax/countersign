@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Visto Bueno
+Comment=Inicia Visto Bueno en la bandeja del escritorio
+Exec=%h/.local/share/vistobueno/escritorio/vb_escritorio --oculta
+Icon=%h/.local/share/vistobueno/escritorio/data/flutter_assets/assets/icons/app_icon.png
+Terminal=false
+Categories=Utility;Security;
+StartupNotify=false
+X-GNOME-Autostart-enabled=true
