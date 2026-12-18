@@ -1,0 +1,168 @@
+// Package agent implements the local, same-user process behind `vb agente`:
+// a small in-memory store of remembered values, a PIN-protected desktop vault
+// and a local approval window. It only listens on a 0600 Unix socket and
+// verifies the peer UID.
+package agent
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"time"
+
+	"github.com/oxakromax/vistobueno/cli/internal/protocol"
+)
+
+// Sentinel errors returned locally and mapped from the socket protocol.
+var (
+	// ErrUnavailable means the vault is closed (or the requested operation is
+	// not available until it is unlocked).
+	ErrUnavailable = errors.New("la bóveda está cerrada")
+	// ErrInvalid means a request, input, value or name is not valid.
+	ErrInvalid = errors.New("solicitud inválida")
+	// ErrInvalidPIN means the PIN does not meet the 6..64 character rule.
+	ErrInvalidPIN = errors.New("el PIN debe tener entre 6 y 64 caracteres")
+	// ErrWrongPIN means the PIN failed or the vault file was tampered with.
+	ErrWrongPIN = errors.New("PIN incorrecto o bóveda alterada")
+	// ErrRateLimited means five wrong PINs in a row block attempts for 30 s.
+	ErrRateLimited = errors.New("demasiados PIN incorrectos; espera 30 segundos")
+	// ErrNoVault means there is no vault file yet.
+	ErrNoVault = errors.New("no hay bóveda; créala con 'vb boveda crear'")
+	// ErrVaultExists means creating would overwrite an existing vault.
+	ErrVaultExists = errors.New("la bóveda ya existe")
+	// ErrNotFound means the requested vault entry does not exist.
+	ErrNotFound = errors.New("no se encontró el valor en la bóveda")
+	// ErrExpired means the request or remembered value has expired.
+	ErrExpired = errors.New("vencido")
+	// ErrVaultPermissions means the vault file has unsafe permissions.
+	ErrVaultPermissions = errors.New("los permisos de la bóveda no son seguros")
+	// ErrCorruptVault means the vault container or its contents are malformed.
+	ErrCorruptVault = errors.New("la bóveda está dañada o fue alterada")
+	// ErrEntryExists means adding a vault name that already exists.
+	ErrEntryExists = errors.New("ya existe un valor con ese nombre en la bóveda")
+	// ErrAlreadyRunning means another agent answers on the socket.
+	ErrAlreadyRunning = errors.New("el agente ya está en ejecución")
+	// ErrNotRunning means no agent answers on the socket.
+	ErrNotRunning = errors.New("el agente no está en ejecución; inicia 'vb agente iniciar'")
+)
+
+// maxRemember is the maximum time a value may stay in memory.
+const maxRemember = 8 * time.Hour
+
+// Local copies of the wire field types and limits keep this package decoupled
+// from the protocol package (only protocol.Input is imported).
+const (
+	typeSecret = "secret"
+	typeText   = "text"
+	maxInputs  = 8
+)
+
+// Options controls the agent server. Zero values use the XDG defaults and real
+// system clock, zenity and session bus.
+type Options struct {
+	// RuntimeDir is the private directory that holds agente.sock. By default
+	// it is $XDG_RUNTIME_DIR/vistobueno.
+	RuntimeDir string
+	// DataDir is the private directory that holds the vault file "boveda". By
+	// default it is $XDG_DATA_HOME/vistobueno or ~/.local/share/vistobueno.
+	DataDir string
+	// Now returns the current time. Nil uses time.Now.
+	Now func() time.Time
+	// Zenity is the zenity executable (name or path). Empty uses "zenity".
+	Zenity string
+	// Session watches for desktop session lock signals. Nil uses the D-Bus
+	// session bus (org.freedesktop.ScreenSaver and org.freedesktop.login1).
+	Session SessionWatcher
+}
+
+// SessionWatcher receives desktop lock notifications. Watch must block until
+// ctx is done and call onLock every time the session is locked.
+type SessionWatcher interface {
+	Watch(ctx context.Context, onLock func()) error
+}
+
+// Status is the non-secret summary reported by the agent.
+type Status struct {
+	VaultOpen  bool     `json:"vaultOpen"`
+	Remembered int      `json:"remembered"`
+	Saved      []string `json:"saved,omitempty"`
+}
+
+// LocalRequest describes a same-PC request shown in the local approval window.
+type LocalRequest struct {
+	Mailbox   string           `json:"mailbox"`
+	Reason    string           `json:"reason"`
+	Requester string           `json:"requester"`
+	Command   []string         `json:"command"`
+	Cwd       string           `json:"cwd"`
+	Inputs    []protocol.Input `json:"inputs"`
+	Expires   time.Time        `json:"expires"`
+}
+
+// LocalDecision is the result of the local approval window. Values has the
+// same length and order as LocalRequest.Inputs when Approved is true.
+type LocalDecision struct {
+	Approved bool     `json:"approved"`
+	Values   []string `json:"values"`
+}
+
+// VaultEntry is the public metadata of a vault item, without its value.
+type VaultEntry struct {
+	Name string `json:"name"`
+	Type string `json:"type"`
+}
+
+func resolveRuntimeDir(opts Options) (string, error) {
+	if opts.RuntimeDir != "" {
+		return opts.RuntimeDir, nil
+	}
+	xdg := os.Getenv("XDG_RUNTIME_DIR")
+	if xdg == "" {
+		return "", errors.New("XDG_RUNTIME_DIR no está definido; no se puede ubicar el socket del agente")
+	}
+	if !filepath.IsAbs(xdg) {
+		return "", errors.New("XDG_RUNTIME_DIR debe ser una ruta absoluta")
+	}
+	return filepath.Join(xdg, "vistobueno"), nil
+}
+
+func resolveDataDir(opts Options) (string, error) {
+	if opts.DataDir != "" {
+		return opts.DataDir, nil
+	}
+	if xdg := os.Getenv("XDG_DATA_HOME"); xdg != "" {
+		if !filepath.IsAbs(xdg) {
+			return "", errors.New("XDG_DATA_HOME debe ser una ruta absoluta")
+		}
+		return filepath.Join(xdg, "vistobueno"), nil
+	}
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		if err == nil {
+			err = errors.New("HOME vacío")
+		}
+		return "", errors.New("no se pudo ubicar el directorio personal: " + err.Error())
+	}
+	return filepath.Join(home, ".local", "share", "vistobueno"), nil
+}
+
+func defaultSocketPath() (string, error) {
+	dir, err := resolveRuntimeDir(Options{})
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(dir, "agente.sock"), nil
+}
+
+func typeCompatible(storedType, requestedType string) bool {
+	if storedType == requestedType {
+		return true
+	}
+	// A visible value may fill a hidden field; never the other way around.
+	return storedType == typeText && requestedType == typeSecret
+}
+
+func validValueType(t string) bool {
+	return t == typeSecret || t == typeText
+}
