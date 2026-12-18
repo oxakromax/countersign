@@ -176,45 +176,86 @@ String adaptDeviceName(String raw) {
   return adapted.isEmpty ? 'Celular Android' : adapted;
 }
 
+const List<int> _p256SpkiPrefix = <int>[
+  0x30,
+  0x59,
+  0x30,
+  0x13,
+  0x06,
+  0x07,
+  0x2a,
+  0x86,
+  0x48,
+  0xce,
+  0x3d,
+  0x02,
+  0x01,
+  0x06,
+  0x08,
+  0x2a,
+  0x86,
+  0x48,
+  0xce,
+  0x3d,
+  0x03,
+  0x01,
+  0x07,
+  0x03,
+  0x42,
+  0x00,
+  0x04,
+];
+
 bool _hasP256Prefix(List<int> spki) {
-  const prefix = <int>[
-    0x30,
-    0x59,
-    0x30,
-    0x13,
-    0x06,
-    0x07,
-    0x2a,
-    0x86,
-    0x48,
-    0xce,
-    0x3d,
-    0x02,
-    0x01,
-    0x06,
-    0x08,
-    0x2a,
-    0x86,
-    0x48,
-    0xce,
-    0x3d,
-    0x03,
-    0x01,
-    0x07,
-    0x03,
-    0x42,
-    0x00,
-    0x04,
-  ];
   if (spki.length != 91) {
     return false;
   }
-  for (var i = 0; i < prefix.length; i++) {
-    if (spki[i] != prefix[i]) {
+  for (var i = 0; i < _p256SpkiPrefix.length; i++) {
+    if (spki[i] != _p256SpkiPrefix[i]) {
       return false;
     }
   }
   return true;
+}
+
+/// SPKI DER de una clave pública ECDSA P-256 válida (punto en la curva).
+bool isValidP256Spki(List<int> spki) {
+  if (!_hasP256Prefix(spki)) {
+    return false;
+  }
+  try {
+    final domain = ECCurve_prime256v1();
+    final x = _bytesToBigInt(spki.sublist(27, 59));
+    final y = _bytesToBigInt(spki.sublist(59, 91));
+    final point = domain.curve.createPoint(x, y, false);
+    if (point.isInfinity || point.x == null || point.y == null) {
+      return false;
+    }
+    return _isOnCurve(domain, point);
+  } catch (_) {
+    return false;
+  }
+}
+
+bool isValidP256SpkiB64(String raw) {
+  if (raw.isEmpty) {
+    return false;
+  }
+  try {
+    return isValidP256Spki(b64Decode(raw));
+  } on ProtocolException {
+    return false;
+  }
+}
+
+bool isValidRequestVersion(int version) =>
+    version == requestVersionV1 || version == requestVersionV2;
+
+bool _validateAutoKey(String autoKey) {
+  if (autoKey.isEmpty) {
+    return true;
+  }
+  return isValidP256SpkiB64(autoKey);
 }
 
 /// Compromiso del PC que viaja en el QR.
@@ -758,7 +799,7 @@ class RequestPayload {
     final createdAt = _requireInt(map, 'createdAt');
     final expiresAt = _requireInt(map, 'expiresAt');
     final ephPub = _requireString(map, 'ephPub');
-    if (parseValidInputs(inputs) == null) {
+    if (!isValidRequestVersion(v) || parseValidInputs(inputs) == null) {
       throw const ProtocolException();
     }
     if (inputs.isEmpty) {
@@ -1029,7 +1070,7 @@ Future<DecryptedRequest> openRequest({
       throw const ProtocolException();
     }
     final payload = RequestPayload.fromBytes(pBytes);
-    if (payload.v != protocolVersion ||
+    if (!isValidRequestVersion(payload.v) ||
         payload.id != envelope.id ||
         payload.expiresAt != envelope.expiresAt) {
       throw const ProtocolException();
@@ -1100,12 +1141,24 @@ class PreparedApproval {
     required this.bodyB64,
     required this.signingMessage,
     required this.alg,
+    this.requestVersion = requestVersionV1,
+    this.remember = 0,
+    this.autoKey = '',
+    this.hasInputs = false,
+    this.allInputsSaved = false,
+    this.decision = decisionApprove,
   });
 
   final Uint8List bodyBytes;
   final String bodyB64;
   final Uint8List signingMessage;
   final String alg;
+  final int requestVersion;
+  final int remember;
+  final String autoKey;
+  final bool hasInputs;
+  final bool allInputsSaved;
+  final String decision;
 }
 
 class WireResponse {
@@ -1145,8 +1198,30 @@ Future<PreparedApproval> prepareApproval({
   List<String>? values,
   Uint8List? ephemeralSeed,
   Uint8List? nonce,
+  int remember = 0,
+  String autoKey = '',
 }) async {
   final payload = request.payload;
+  final version = payload.v;
+  if (!isValidRequestVersion(version)) {
+    throw const ProtocolException();
+  }
+  if (version == requestVersionV1) {
+    if (remember != 0 || autoKey.isNotEmpty) {
+      throw const ProtocolException();
+    }
+  } else {
+    if (remember < 0 || remember > maxRememberSeconds) {
+      throw const ProtocolException();
+    }
+    if (remember != 0 &&
+        payload.inputs.every((input) => input.saved.isEmpty)) {
+      throw const ProtocolException();
+    }
+    if (!_validateAutoKey(autoKey)) {
+      throw const ProtocolException();
+    }
+  }
   final String ephPubField;
   final String nonceField;
   final String ctField;
@@ -1222,18 +1297,21 @@ Future<PreparedApproval> prepareApproval({
       zeroBytes(padded);
     }
   }
-  final bodyBytes = utf8Bytes(
-    jsonEncode(<String, dynamic>{
-      'v': protocolVersion,
-      'id': payload.id,
-      'requestHash': b64Encode(request.requestHash),
-      'decision': decisionApprove,
-      'ephPub': ephPubField,
-      'nonce': nonceField,
-      'ct': ctField,
-      'decidedAt': decidedAt,
-    }),
-  );
+  final body = <String, dynamic>{
+    'v': version,
+    'id': payload.id,
+    'requestHash': b64Encode(request.requestHash),
+    'decision': decisionApprove,
+    'ephPub': ephPubField,
+    'nonce': nonceField,
+    'ct': ctField,
+    'decidedAt': decidedAt,
+    if (version == requestVersionV2) ...<String, dynamic>{
+      'remember': remember,
+      'autoKey': autoKey,
+    },
+  };
+  final bodyBytes = utf8Bytes(jsonEncode(body));
   return PreparedApproval(
     bodyBytes: bodyBytes,
     bodyB64: b64Encode(bodyBytes),
@@ -1244,19 +1322,41 @@ Future<PreparedApproval> prepareApproval({
       bodyBytes,
     ),
     alg: algES256,
+    requestVersion: version,
+    remember: remember,
+    autoKey: autoKey,
+    hasInputs: payload.inputs.isNotEmpty,
+    allInputsSaved:
+        payload.inputs.isNotEmpty &&
+        payload.inputs.every((input) => input.saved.isNotEmpty),
+    decision: decisionApprove,
   );
 }
 
 WireResponse completeApproval(
   PreparedApproval prepared,
-  Uint8List signatureBytes,
-) {
+  Uint8List signatureBytes, {
+  String alg = algES256,
+}) {
   if (signatureBytes.isEmpty) {
     throw const ProtocolException();
   }
+  if (alg != algES256 && alg != algES256A) {
+    throw const ProtocolException();
+  }
+  if (alg == algES256A) {
+    if (prepared.decision != decisionApprove ||
+        prepared.requestVersion != requestVersionV2 ||
+        prepared.remember != 0 ||
+        prepared.autoKey.isNotEmpty ||
+        !prepared.hasInputs ||
+        !prepared.allInputsSaved) {
+      throw const ProtocolException();
+    }
+  }
   return WireResponse(
     body: prepared.bodyB64,
-    alg: algES256,
+    alg: alg,
     sig: b64Encode(signatureBytes),
   );
 }
@@ -1269,9 +1369,13 @@ Future<WireResponse> buildDeny({
   required int decidedAt,
 }) async {
   final payload = request.payload;
+  final version = payload.v;
+  if (!isValidRequestVersion(version)) {
+    throw const ProtocolException();
+  }
   final bodyBytes = utf8Bytes(
     jsonEncode(<String, dynamic>{
-      'v': protocolVersion,
+      'v': version,
       'id': payload.id,
       'requestHash': b64Encode(request.requestHash),
       'decision': decisionDeny,
@@ -1279,6 +1383,10 @@ Future<WireResponse> buildDeny({
       'nonce': '',
       'ct': '',
       'decidedAt': decidedAt,
+      if (version == requestVersionV2) ...<String, dynamic>{
+        'remember': 0,
+        'autoKey': '',
+      },
     }),
   );
   final message = responseMessage(
@@ -1296,10 +1404,17 @@ Future<WireResponse> buildDeny({
 }
 
 class VerifiedResponse {
-  const VerifiedResponse({required this.decision, required this.values});
+  const VerifiedResponse({
+    required this.decision,
+    required this.values,
+    this.remember = 0,
+    this.autoKey = '',
+  });
 
   final String decision;
   final List<String>? values;
+  final int remember;
+  final String autoKey;
 }
 
 Future<bool> _verifyP256DerSignature({
@@ -1461,8 +1576,12 @@ Future<VerifiedResponse> verifyResponse({
   required WireResponse response,
   required int nowSeconds,
   Uint8List? pcEphemeralPrivateKey,
+  int requestVersion = requestVersionV1,
+  Uint8List? autoKeySpki,
 }) async {
-  if (parseValidInputs(inputs) == null || nowSeconds >= expiresAt) {
+  if (!isValidRequestVersion(requestVersion) ||
+      parseValidInputs(inputs) == null ||
+      nowSeconds >= expiresAt) {
     throw const ProtocolException();
   }
   final bodyBytes = b64Decode(response.body);
@@ -1473,6 +1592,20 @@ Future<VerifiedResponse> verifyResponse({
     case algES256:
       if (!await _verifyP256DerSignature(
         spki: phoneSpki,
+        message: message,
+        signatureDer: signatureBytes,
+      )) {
+        throw const ProtocolException();
+      }
+      allowedDecision = decisionApprove;
+    case algES256A:
+      if (requestVersion != requestVersionV2 ||
+          autoKeySpki == null ||
+          !isValidP256Spki(autoKeySpki)) {
+        throw const ProtocolException();
+      }
+      if (!await _verifyP256DerSignature(
+        spki: autoKeySpki,
         message: message,
         signatureDer: signatureBytes,
       )) {
@@ -1497,17 +1630,60 @@ Future<VerifiedResponse> verifyResponse({
   final nonce = _requireString(bodyMap, 'nonce');
   final ct = _requireString(bodyMap, 'ct');
   _requireInt(bodyMap, 'decidedAt');
-  if (v != protocolVersion ||
+  final int remember;
+  final String autoKey;
+  if (requestVersion == requestVersionV2) {
+    remember = _requireInt(bodyMap, 'remember');
+    autoKey = _requireString(bodyMap, 'autoKey');
+  } else {
+    if (bodyMap.containsKey('remember') || bodyMap.containsKey('autoKey')) {
+      throw const ProtocolException();
+    }
+    remember = 0;
+    autoKey = '';
+  }
+  if (v != requestVersion ||
       bodyId != id ||
       bodyHash != b64Encode(requestHash) ||
       decision != allowedDecision) {
     throw const ProtocolException();
   }
+  if (remember < 0 || remember > maxRememberSeconds) {
+    throw const ProtocolException();
+  }
+  if (remember != 0) {
+    if (decision != decisionApprove ||
+        response.alg != algES256 ||
+        inputs.every((input) => input.saved.isEmpty)) {
+      throw const ProtocolException();
+    }
+  }
+  if (!_validateAutoKey(autoKey)) {
+    throw const ProtocolException();
+  }
+  if (autoKey.isNotEmpty &&
+      (decision != decisionApprove || response.alg != algES256)) {
+    throw const ProtocolException();
+  }
+  if (response.alg == algES256A) {
+    if (decision != decisionApprove ||
+        inputs.isEmpty ||
+        inputs.any((input) => input.saved.isEmpty) ||
+        remember != 0 ||
+        autoKey.isNotEmpty) {
+      throw const ProtocolException();
+    }
+  }
   if (decision == decisionDeny || inputs.isEmpty) {
     if (ephPub.isNotEmpty || nonce.isNotEmpty || ct.isNotEmpty) {
       throw const ProtocolException();
     }
-    return VerifiedResponse(decision: decision, values: null);
+    return VerifiedResponse(
+      decision: decision,
+      values: null,
+      remember: remember,
+      autoKey: autoKey,
+    );
   }
   final phoneEph = b64Decode(ephPub);
   final nonceBytes = b64Decode(nonce);
@@ -1560,6 +1736,8 @@ Future<VerifiedResponse> verifyResponse({
       return VerifiedResponse(
         decision: decision,
         values: List<String>.unmodifiable(values),
+        remember: remember,
+        autoKey: autoKey,
       );
     } finally {
       zeroBytes(raw);

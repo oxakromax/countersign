@@ -1,0 +1,19 @@
+name: vistobueno_security
+description: Canal nativo de seguridad de vistobueno (Keystore, biometría y credenciales).
+version: 0.1.0
+publish_to: 'none'
+
+environment:
+  sdk: ^3.13.5
+  flutter: '>=3.3.0'
+
+dependencies:
+  flutter:
+    sdk: flutter
+
+flutter:
+  plugin:
+    platforms:
+      android:
+        package: dev.oxakromax.vistobueno.security
+        pluginClass: VistobuenoSecurityPlugin

@@ -5,6 +5,7 @@ import '../protocol/protocol.dart'
 import '../state/app_controller.dart';
 import '../state/stored_state.dart';
 import 'common.dart';
+import 'credential_detail_screen.dart';
 import 'state_views.dart';
 import 'theme.dart';
 
@@ -93,6 +94,18 @@ class _CredentialsScreenState extends State<CredentialsScreen> {
     );
   }
 
+  Future<void> _openDetail(_CredentialEntry entry) async {
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (_) => CredentialDetailScreen(
+          controller: controller,
+          mailbox: entry.pairing.mailbox,
+          credentialName: entry.credential.name,
+        ),
+      ),
+    );
+  }
+
   Future<void> _openDelete(_CredentialEntry entry) async {
     final confirmed = await showDialog<bool>(
       context: context,
@@ -149,6 +162,20 @@ class _CredentialsScreenState extends State<CredentialsScreen> {
               child: Align(
                 alignment: Alignment.centerLeft,
                 child: Text('Renombrar'),
+              ),
+            ),
+          ),
+          SimpleDialogOption(
+            key: const ValueKey('credential-auto-option'),
+            onPressed: () {
+              Navigator.of(dialogContext).pop();
+              _openDetail(entry);
+            },
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: VbSpace.iconTarget),
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: Text('Entregar sin preguntar'),
               ),
             ),
           ),
@@ -261,6 +288,7 @@ class _CredentialsScreenState extends State<CredentialsScreen> {
                         _CredentialRow(
                           entry: entry,
                           lastUse: _lastUseText(entry.credential, now),
+                          onTap: () => _openDetail(entry),
                           onMenu: () => _openMenu(entry),
                         ),
                     if (controller.pairings.isNotEmpty) ...[
@@ -287,11 +315,13 @@ class _CredentialRow extends StatelessWidget {
   const _CredentialRow({
     required this.entry,
     required this.lastUse,
+    required this.onTap,
     required this.onMenu,
   });
 
   final _CredentialEntry entry;
   final String lastUse;
+  final VoidCallback onTap;
   final VoidCallback onMenu;
 
   @override
@@ -300,56 +330,73 @@ class _CredentialRow extends StatelessWidget {
     final credential = entry.credential;
     return Container(
       constraints: const BoxConstraints(minHeight: VbSpace.rowMinHeight),
-      padding: const EdgeInsets.symmetric(vertical: VbSpace.s12),
       decoration: BoxDecoration(
         border: Border(bottom: BorderSide(color: colors.line)),
       ),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.center,
-        children: [
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          key: ValueKey(
+            'credential-row-${entry.pairing.mailbox}-${credential.name}',
+          ),
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: VbSpace.s12),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.center,
               children: [
-                UntrustedText(
-                  credential.name,
-                  style: VbType.body.copyWith(
-                    color: colors.text,
-                    fontWeight: FontWeight.w700,
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      UntrustedText(
+                        credential.name,
+                        style: VbType.body.copyWith(
+                          color: colors.text,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      const SizedBox(height: VbSpace.s2),
+                      Text(
+                        lastUse,
+                        style: VbType.secondary.copyWith(
+                          color: colors.secondary,
+                        ),
+                      ),
+                      const SizedBox(height: VbSpace.s2),
+                      Text(
+                        credential.type == inputTypeText
+                            ? 'Tipo: dato visible'
+                            : 'Tipo: secreto (oculto)',
+                        key: ValueKey(
+                          'credential-type-${entry.pairing.mailbox}-${credential.name}',
+                        ),
+                        style: VbType.secondary.copyWith(
+                          color: colors.secondary,
+                        ),
+                      ),
+                      const SizedBox(height: VbSpace.s2),
+                      Text(
+                        'Guardada el ${formatShortDate(credential.savedAt)}',
+                        style: VbType.secondary.copyWith(
+                          color: colors.secondary,
+                        ),
+                      ),
+                    ],
                   ),
                 ),
-                const SizedBox(height: VbSpace.s2),
-                Text(
-                  lastUse,
-                  style: VbType.secondary.copyWith(color: colors.secondary),
-                ),
-                const SizedBox(height: VbSpace.s2),
-                Text(
-                  credential.type == inputTypeText
-                      ? 'Tipo: dato visible'
-                      : 'Tipo: secreto (oculto)',
+                VbIconButton(
                   key: ValueKey(
-                    'credential-type-${entry.pairing.mailbox}-${credential.name}',
+                    'credential-menu-${entry.pairing.mailbox}-${credential.name}',
                   ),
-                  style: VbType.secondary.copyWith(color: colors.secondary),
-                ),
-                const SizedBox(height: VbSpace.s2),
-                Text(
-                  'Guardada el ${formatShortDate(credential.savedAt)}',
-                  style: VbType.secondary.copyWith(color: colors.secondary),
+                  icon: Icons.more_vert,
+                  label: 'Opciones de ${escapeUntrusted(credential.name)}',
+                  onPressed: onMenu,
                 ),
               ],
             ),
           ),
-          VbIconButton(
-            key: ValueKey(
-              'credential-menu-${entry.pairing.mailbox}-${credential.name}',
-            ),
-            icon: Icons.more_vert,
-            label: 'Opciones de ${escapeUntrusted(credential.name)}',
-            onPressed: onMenu,
-          ),
-        ],
+        ),
       ),
     );
   }
@@ -377,6 +424,9 @@ String _credentialErrorMessage(String code) {
       'Para cambiar a dato visible, escribe un valor nuevo.',
     'noHardware' =>
       'Este teléfono no puede guardar credenciales con protección de hardware.',
+    'invalidDuration' => 'Elige una duración válida.',
+    'keyDeleteFailed' =>
+      'No se pudo borrar la clave automática del teléfono.',
     _ => 'No se pudo completar la operación.',
   };
 }

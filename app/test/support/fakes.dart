@@ -76,6 +76,7 @@ StoredPairing testStoredPairing({
   String workerUrl = testWorkerUrl,
   String pcName = 'PC de prueba',
   List<StoredCredential> credentials = const <StoredCredential>[],
+  String? deliveredAutoKey,
 }) {
   return StoredPairing(
     mailbox: testMailbox,
@@ -84,6 +85,7 @@ StoredPairing testStoredPairing({
     pcSigPub: testPcPub,
     root: testRoot,
     credentials: credentials,
+    deliveredAutoKey: deliveredAutoKey,
   );
 }
 
@@ -110,6 +112,7 @@ RequestInput testInput({
 }
 
 Future<RequestPayload> testPayload({
+  int v = protocolVersion,
   String? id,
   String reason = 'publicar el paquete',
   List<String> command = const ['npm', 'publish'],
@@ -122,7 +125,7 @@ Future<RequestPayload> testPayload({
 }) async {
   final resolvedInputs = inputs ?? <RequestInput>[testInput()];
   return RequestPayload(
-    v: protocolVersion,
+    v: v,
     id: id ?? nextTestId(),
     reason: reason,
     command: command,
@@ -199,6 +202,51 @@ String fakeCipherFor(String mailbox, String name, String value) {
   return fakeEncode(utf8Bytes(value), credentialAad(mailbox, name));
 }
 
+FakeP256Key _makeFakeP256Key(List<int> seed) {
+  final domain = ECCurve_prime256v1();
+  final digest = SHA256Digest().process(Uint8List.fromList(seed));
+  var d = _bytesToBigInt(digest) % (domain.n - BigInt.one) + BigInt.one;
+  final point = domain.G * d;
+  final x = _bigIntTo32(point!.x!.toBigInteger()!);
+  final y = _bigIntTo32(point.y!.toBigInteger()!);
+  final spki = Uint8List.fromList(<int>[
+    ..._p256SpkiHeader,
+    ...x,
+    ...y,
+  ]);
+  return FakeP256Key(
+    spki: spki,
+    privateKey: ECPrivateKey(d, domain),
+    scalar: Uint8List.fromList(digest),
+  );
+}
+
+Uint8List _signFakeP256(FakeP256Key key, Uint8List data) {
+  final signer = ECDSASigner(SHA256Digest());
+  final nonceSeed = SHA256Digest().process(
+    Uint8List.fromList(<int>[...key.scalar, ...data]),
+  );
+  final random = SecureRandom('Fortuna')..seed(KeyParameter(nonceSeed));
+  signer.init(
+    true,
+    ParametersWithRandom(PrivateKeyParameter<ECPrivateKey>(key.privateKey), random),
+  );
+  final signature = signer.generateSignature(data) as ECSignature;
+  return _encodeDerSignature(signature.r, signature.s);
+}
+
+class FakeP256Key {
+  const FakeP256Key({
+    required this.spki,
+    required this.privateKey,
+    required this.scalar,
+  });
+
+  final Uint8List spki;
+  final ECPrivateKey privateKey;
+  final Uint8List scalar;
+}
+
 class FakeSecurityService implements SecurityService {
   BiometricAvailability biometric = BiometricAvailability.available;
   bool hasKey = true;
@@ -211,6 +259,7 @@ class FakeSecurityService implements SecurityService {
   Future<void> Function()? onWrite;
   Future<void> Function()? onCancel;
   bool failDeleteKey = false;
+  bool failDeleteAutoKey = false;
   int writeCalls = 0;
   String securityLevel = 'strongbox';
   Uint8List spki = b64Decode(testPhSpki);
@@ -220,11 +269,23 @@ class FakeSecurityService implements SecurityService {
   int authorizeCalls = 0;
   int completeCalls = 0;
   int cancelCalls = 0;
+  int confirmCalls = 0;
+  final List<String> confirmPrompts = <String>[];
   int encryptCalls = 0;
   final List<bool> encryptCreateFlags = <bool>[];
   int decryptCalls = 0;
   int reencryptCalls = 0;
   int deleteKeyCalls = 0;
+  int getAutoKeyCalls = 0;
+  int ensureAutoKeyCalls = 0;
+  int deleteAutoKeyCalls = 0;
+  int signAutoKeyCalls = 0;
+  int encryptAutoRuleCalls = 0;
+  int decryptAutoRuleCalls = 0;
+  int reencryptAutoRuleCalls = 0;
+  int _autoKeySerial = 0;
+  final Map<String, FakeP256Key> autoKeys = <String, FakeP256Key>{};
+  final List<String> deletedAutoKeyMailboxes = <String>[];
   final List<String> callOrder = <String>[];
   final List<String> authorizeSummaries = <String>[];
   final List<ApprovalPromptTexts> authorizePrompts = <ApprovalPromptTexts>[];
@@ -232,7 +293,9 @@ class FakeSecurityService implements SecurityService {
   final Map<String, String> storage = <String, String>{};
 
   Future<AuthOutcome> Function(ApprovalPromptTexts prompt)? onAuthorize;
+  Future<AuthOutcome> Function(String prompt)? onConfirmBiometric;
   Future<SignOutcome> Function(Uint8List data)? onComplete;
+  Future<SignOutcome> Function(String mailbox, Uint8List data)? onSignAutoKey;
   Future<String> Function(Uint8List value, Uint8List aad, String prompt)?
   onEncryptCredential;
   Future<Uint8List> Function(String ciphertext, Uint8List aad, String prompt)?
@@ -281,6 +344,7 @@ class FakeSecurityService implements SecurityService {
       throw const SecurityException('keyDeleteFailed');
     }
     hasKey = false;
+    autoKeys.clear();
   }
 
   @override
@@ -329,6 +393,120 @@ class FakeSecurityService implements SecurityService {
     cancelCalls++;
     callOrder.add('cancel');
     await onCancel?.call();
+  }
+
+  @override
+  Future<AuthOutcome> confirmBiometric({required String prompt}) async {
+    confirmCalls++;
+    confirmPrompts.add(prompt);
+    callOrder.add('confirm');
+    final handler = onConfirmBiometric;
+    if (handler != null) {
+      return handler(prompt);
+    }
+    if (biometric != BiometricAvailability.available) {
+      return AuthOutcome.failure(
+        biometric == BiometricAvailability.changed ? 'changed' : 'unavailable',
+      );
+    }
+    return const AuthOutcome.success();
+  }
+
+  @override
+  Future<Uint8List?> getAutoKeySpki({required String mailbox}) async {
+    getAutoKeyCalls++;
+    final key = autoKeys[mailbox];
+    return key == null ? null : Uint8List.fromList(key.spki);
+  }
+
+  @override
+  Future<Uint8List> ensureAutoKey({required String mailbox}) async {
+    ensureAutoKeyCalls++;
+    final existing = autoKeys[mailbox];
+    if (existing != null) {
+      return Uint8List.fromList(existing.spki);
+    }
+    if (!hardwareSupported) {
+      throw const SecurityException('noHardware');
+    }
+    _autoKeySerial++;
+    final seed = <int>[
+      ...utf8Bytes(mailbox),
+      _autoKeySerial & 0xff,
+      (_autoKeySerial >> 8) & 0xff,
+      (_autoKeySerial >> 16) & 0xff,
+      (_autoKeySerial >> 24) & 0xff,
+    ];
+    final key = _makeFakeP256Key(seed);
+    autoKeys[mailbox] = key;
+    return Uint8List.fromList(key.spki);
+  }
+
+  @override
+  Future<void> deleteAutoKey({required String mailbox}) async {
+    deleteAutoKeyCalls++;
+    deletedAutoKeyMailboxes.add(mailbox);
+    if (failDeleteAutoKey) {
+      throw const SecurityException('keyDeleteFailed');
+    }
+    autoKeys.remove(mailbox);
+  }
+
+  @override
+  Future<SignOutcome> signWithAutoKey({
+    required String mailbox,
+    required Uint8List data,
+  }) async {
+    signAutoKeyCalls++;
+    callOrder.add('signAuto');
+    final handler = onSignAutoKey;
+    if (handler != null) {
+      return handler(mailbox, data);
+    }
+    final key = autoKeys[mailbox];
+    if (key == null) {
+      return const SignOutcome.failure('unavailable');
+    }
+    return SignOutcome.success(_signFakeP256(key, data));
+  }
+
+  @override
+  Future<String> encryptAutoRule({
+    required Uint8List value,
+    required Uint8List aad,
+  }) async {
+    encryptAutoRuleCalls++;
+    callOrder.add('encryptAutoRule');
+    if (!hardwareSupported) {
+      throw const SecurityException('noHardware');
+    }
+    return fakeEncode(value, aad);
+  }
+
+  @override
+  Future<Uint8List> decryptAutoRule({
+    required String ciphertext,
+    required Uint8List aad,
+  }) async {
+    decryptAutoRuleCalls++;
+    callOrder.add('decryptAutoRule');
+    return fakeDecode(ciphertext, aad);
+  }
+
+  @override
+  Future<String> reencryptAutoRule({
+    required String ciphertext,
+    required Uint8List oldAad,
+    required Uint8List newAad,
+  }) async {
+    reencryptAutoRuleCalls++;
+    callOrder.add('reencryptAutoRule');
+    final value = fakeDecode(ciphertext, oldAad);
+    try {
+      return fakeEncode(value, newAad);
+    } finally {
+      value.fillRange(0, value.length, 0);
+    }
   }
 
   @override
@@ -612,6 +790,20 @@ class FakeWorkerClient implements WorkerClient {
   }
 }
 
+class AutoDeliveredNotice {
+  const AutoDeliveredNotice({
+    required this.credentialNames,
+    required this.pcName,
+    this.mailbox,
+    this.requestId,
+  });
+
+  final List<String> credentialNames;
+  final String pcName;
+  final String? mailbox;
+  final String? requestId;
+}
+
 class FakePushService implements PushService {
   String? token;
   bool initialized = false;
@@ -647,6 +839,8 @@ class FakePushService implements PushService {
   bool fullScreen = true;
   bool grantOnRequest = true;
   int fullScreenRequests = 0;
+  final List<AutoDeliveredNotice> autoDelivered =
+      <AutoDeliveredNotice>[];
 
   @override
   Future<bool> fullScreenAllowed() async => fullScreen;
@@ -658,6 +852,23 @@ class FakePushService implements PushService {
       fullScreen = true;
     }
     return fullScreen;
+  }
+
+  @override
+  Future<void> notifyAutoDelivered({
+    required List<String> credentialNames,
+    required String pcName,
+    String? mailbox,
+    String? requestId,
+  }) async {
+    autoDelivered.add(
+      AutoDeliveredNotice(
+        credentialNames: List<String>.unmodifiable(credentialNames),
+        pcName: pcName,
+        mailbox: mailbox,
+        requestId: requestId,
+      ),
+    );
   }
 
   @override
@@ -716,3 +927,42 @@ Uint8List _encodeDerSignature(BigInt r, BigInt s) {
   final body = <int>[..._encodeDerInteger(r), ..._encodeDerInteger(s)];
   return Uint8List.fromList([0x30, body.length, ...body]);
 }
+
+Uint8List _bigIntTo32(BigInt value) {
+  final hex = value.toRadixString(16).padLeft(64, '0');
+  final out = Uint8List(32);
+  for (var i = 0; i < 32; i++) {
+    out[i] = int.parse(hex.substring(i * 2, i * 2 + 2), radix: 16);
+  }
+  return out;
+}
+
+const List<int> _p256SpkiHeader = <int>[
+  0x30,
+  0x59,
+  0x30,
+  0x13,
+  0x06,
+  0x07,
+  0x2a,
+  0x86,
+  0x48,
+  0xce,
+  0x3d,
+  0x02,
+  0x01,
+  0x06,
+  0x08,
+  0x2a,
+  0x86,
+  0x48,
+  0xce,
+  0x3d,
+  0x03,
+  0x01,
+  0x07,
+  0x03,
+  0x42,
+  0x00,
+  0x04,
+];

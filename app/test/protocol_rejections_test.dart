@@ -100,7 +100,7 @@ void main() {
         expiresAt: 1800000300,
       );
       final payload = RequestPayload(
-        v: 2,
+        v: 3,
         id: base.id,
         reason: base.reason,
         command: base.command,

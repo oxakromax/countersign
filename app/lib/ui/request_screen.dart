@@ -80,6 +80,8 @@ class _RequestScreenState extends State<RequestScreen>
   String? _doneLabel;
   bool? _uncertainApproving;
   bool _unconfirmedApproving = false;
+  bool _rememberInPc = false;
+  int _rememberSeconds = 3600;
 
   AppController get controller => widget.controller;
   PendingRequest get request => widget.request;
@@ -530,6 +532,7 @@ class _RequestScreenState extends State<RequestScreen>
       final result = await controller.approve(
         request: request,
         choices: payload.inputs.isEmpty ? null : choices,
+        remember: _showRememberInPc && _rememberInPc ? _rememberSeconds : 0,
       );
       if (!mounted) {
         return;
@@ -716,6 +719,10 @@ class _RequestScreenState extends State<RequestScreen>
       }
     });
   }
+
+  bool get _showRememberInPc =>
+      payload.v == requestVersionV2 &&
+      payload.inputs.any((input) => input.saved.isNotEmpty);
 
   bool get _hostMismatch => payload.host != request.pairing.pcName;
 
@@ -960,6 +967,13 @@ class _RequestScreenState extends State<RequestScreen>
                       ],
                       for (final entry in _entries) ...[
                         _buildInputSection(context, entry),
+                        const SizedBox(height: VbSpace.s20),
+                      ],
+                      if (_showRememberInPc) ...[
+                        _buildRememberSection(
+                          context,
+                          locked: _busy || responsePending || offline,
+                        ),
                         const SizedBox(height: VbSpace.s20),
                       ],
                       if (_message != null && _state == _RequestState.active)
@@ -1259,6 +1273,65 @@ class _RequestScreenState extends State<RequestScreen>
           ),
         ],
       ),
+    );
+  }
+
+  Widget _buildRememberSection(BuildContext context, {required bool locked}) {
+    final colors = VbColors.of(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _SaveToggle(
+          key: const ValueKey('remember-in-pc-toggle'),
+          label: 'Recordar en este PC',
+          value: _rememberInPc,
+          enabled: !locked,
+          onChanged: (value) {
+            if (locked) {
+              return;
+            }
+            setState(() {
+              _rememberInPc = value;
+            });
+          },
+        ),
+        const SizedBox(height: VbSpace.s8),
+        _OptionRow(
+          key: const ValueKey('remember-option-1h'),
+          selected: _rememberInPc && _rememberSeconds == 3600,
+          enabled: _rememberInPc && !locked,
+          label: '1 h',
+          onTap: () {
+            if (!_rememberInPc || locked) {
+              return;
+            }
+            setState(() {
+              _rememberSeconds = 3600;
+            });
+          },
+        ),
+        _OptionRow(
+          key: const ValueKey('remember-option-8h'),
+          selected: _rememberInPc && _rememberSeconds == 28800,
+          enabled: _rememberInPc && !locked,
+          label: '8 h',
+          onTap: () {
+            if (!_rememberInPc || locked) {
+              return;
+            }
+            setState(() {
+              _rememberSeconds = 28800;
+            });
+          },
+        ),
+        const SizedBox(height: VbSpace.s4),
+        Text(
+          'El PC no volverá a preguntar por estas credenciales mientras '
+          'dure. Se borran al bloquear el PC.',
+          key: const ValueKey('remember-in-pc-help'),
+          style: VbType.secondary.copyWith(color: colors.secondary),
+        ),
+      ],
     );
   }
 
@@ -1604,12 +1677,14 @@ class _OptionRow extends StatelessWidget {
     required this.selected,
     required this.label,
     this.subtitle,
+    this.enabled = true,
     required this.onTap,
   });
 
   final bool selected;
   final String label;
   final String? subtitle;
+  final bool enabled;
   final VoidCallback onTap;
 
   @override
@@ -1620,78 +1695,84 @@ class _OptionRow extends StatelessWidget {
       child: Semantics(
         button: true,
         selected: selected,
+        enabled: enabled,
         label: subtitle == null ? label : '$label. $subtitle',
-        child: Material(
-          color: selected ? colors.selection : colors.surface,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(VbSpace.radiusField),
-            side: BorderSide(
-              color: selected ? colors.primary : colors.controlBorder,
-              width: selected ? VbSpace.borderSelected : VbSpace.border,
-            ),
-          ),
-          child: InkWell(
-            borderRadius: BorderRadius.circular(VbSpace.radiusField),
-            onTap: onTap,
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(
-                minHeight: VbSpace.optionMinHeight,
+        child: Opacity(
+          opacity: enabled ? 1 : 0.55,
+          child: Material(
+            color: selected ? colors.selection : colors.surface,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(VbSpace.radiusField),
+              side: BorderSide(
+                color: selected ? colors.primary : colors.controlBorder,
+                width: selected ? VbSpace.borderSelected : VbSpace.border,
               ),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: VbSpace.s14,
-                  vertical: VbSpace.s8,
+            ),
+            child: InkWell(
+              borderRadius: BorderRadius.circular(VbSpace.radiusField),
+              onTap: enabled ? onTap : null,
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(
+                  minHeight: VbSpace.optionMinHeight,
                 ),
-                child: Row(
-                  children: [
-                    ExcludeSemantics(
-                      child: Container(
-                        width: VbSpace.radioOuter,
-                        height: VbSpace.radioOuter,
-                        decoration: BoxDecoration(
-                          shape: BoxShape.circle,
-                          color: selected ? colors.primary : Colors.transparent,
-                          border: Border.all(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: VbSpace.s14,
+                    vertical: VbSpace.s8,
+                  ),
+                  child: Row(
+                    children: [
+                      ExcludeSemantics(
+                        child: Container(
+                          width: VbSpace.radioOuter,
+                          height: VbSpace.radioOuter,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
                             color: selected
                                 ? colors.primary
-                                : colors.controlBorder,
-                            width: VbSpace.borderSelected,
-                          ),
-                        ),
-                        child: selected
-                            ? Center(
-                                child: Container(
-                                  width: VbSpace.radioInner,
-                                  height: VbSpace.radioInner,
-                                  decoration: BoxDecoration(
-                                    shape: BoxShape.circle,
-                                    color: colors.onPrimary,
-                                  ),
-                                ),
-                              )
-                            : null,
-                      ),
-                    ),
-                    const SizedBox(width: VbSpace.s12),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          UntrustedText(
-                            label,
-                            style: VbType.body.copyWith(color: colors.text),
-                          ),
-                          if (subtitle != null)
-                            UntrustedText(
-                              subtitle!,
-                              style: VbType.secondary.copyWith(
-                                color: colors.secondary,
-                              ),
+                                : Colors.transparent,
+                            border: Border.all(
+                              color: selected
+                                  ? colors.primary
+                                  : colors.controlBorder,
+                              width: VbSpace.borderSelected,
                             ),
-                        ],
+                          ),
+                          child: selected
+                              ? Center(
+                                  child: Container(
+                                    width: VbSpace.radioInner,
+                                    height: VbSpace.radioInner,
+                                    decoration: BoxDecoration(
+                                      shape: BoxShape.circle,
+                                      color: colors.onPrimary,
+                                    ),
+                                  ),
+                                )
+                              : null,
+                        ),
                       ),
-                    ),
-                  ],
+                      const SizedBox(width: VbSpace.s12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            UntrustedText(
+                              label,
+                              style: VbType.body.copyWith(color: colors.text),
+                            ),
+                            if (subtitle != null)
+                              UntrustedText(
+                                subtitle!,
+                                style: VbType.secondary.copyWith(
+                                  color: colors.secondary,
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
               ),
             ),

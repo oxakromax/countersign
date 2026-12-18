@@ -1,21 +1,25 @@
-package dev.oxakromax.vistobueno
+package dev.oxakromax.vistobueno.security
 
 import android.app.NotificationManager
+import android.content.Context
 import android.os.Build
 import androidx.fragment.app.FragmentActivity
-import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 
 class SecurityChannel(
-    activity: FragmentActivity,
-    flutterEngine: FlutterEngine,
+    context: Context,
+    messenger: BinaryMessenger,
 ) : MethodChannel.MethodCallHandler {
-    private val secureStore = SecureStore(activity)
-    private val hardware = HardwareKeyStore(activity)
-    private val channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL)
+    private val secureStore = SecureStore(context)
+    private val hardware = HardwareKeyStore(context)
+    private val channel = MethodChannel(messenger, CHANNEL)
+    private val appContext = context.applicationContext
 
-    private val appContext = activity.applicationContext
+    fun attachActivity(activity: FragmentActivity?) {
+        hardware.attachActivity(activity)
+    }
 
     private fun canUseFullScreenIntent(): Boolean {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
@@ -65,6 +69,73 @@ class SecurityChannel(
                     result.success(null)
                 } catch (_: Exception) {
                     result.error("keyDeleteFailed", null, null)
+                }
+            }
+
+            "confirmBiometric" -> {
+                val prompt = call.argument<String>("prompt") ?: ""
+                hardware.confirmBiometric(prompt, result)
+            }
+
+            "getAutoKeySpki" -> {
+                val mailbox = call.argument<String>("mailbox")
+                if (mailbox == null || mailbox.isEmpty()) {
+                    result.error("error", null, null)
+                } else {
+                    try {
+                        result.success(hardware.getAutoKeySpki(mailbox))
+                    } catch (error: HardwareKeyException) {
+                        result.error(error.code, null, null)
+                    } catch (_: Exception) {
+                        result.error("unavailable", null, null)
+                    }
+                }
+            }
+
+            "ensureAutoKey" -> {
+                val mailbox = call.argument<String>("mailbox")
+                if (mailbox == null || mailbox.isEmpty()) {
+                    result.error("error", null, null)
+                } else {
+                    try {
+                        result.success(hardware.ensureAutoKey(mailbox))
+                    } catch (error: HardwareKeyException) {
+                        result.error(error.code, null, null)
+                    } catch (_: Exception) {
+                        result.error("unavailable", null, null)
+                    }
+                }
+            }
+
+            "deleteAutoKey" -> {
+                val mailbox = call.argument<String>("mailbox")
+                if (mailbox == null || mailbox.isEmpty()) {
+                    result.error("error", null, null)
+                } else {
+                    try {
+                        hardware.deleteAutoKey(mailbox)
+                        result.success(null)
+                    } catch (error: HardwareKeyException) {
+                        result.error(error.code, null, null)
+                    } catch (_: Exception) {
+                        result.error("keyDeleteFailed", null, null)
+                    }
+                }
+            }
+
+            "signWithAutoKey" -> {
+                val mailbox = call.argument<String>("mailbox")
+                val data = call.argument<ByteArray>("data")
+                if (mailbox == null || mailbox.isEmpty() || data == null) {
+                    result.error("error", null, null)
+                } else {
+                    try {
+                        result.success(hardware.signWithAutoKey(mailbox, data))
+                    } catch (error: HardwareKeyException) {
+                        result.error(error.code, null, null)
+                    } catch (_: Exception) {
+                        result.error("unavailable", null, null)
+                    }
                 }
             }
 
@@ -131,6 +202,37 @@ class SecurityChannel(
                         prompt,
                         result,
                     )
+                }
+            }
+
+            "encryptAutoRule" -> {
+                val value = call.argument<ByteArray>("value")
+                val aad = call.argument<ByteArray>("aad")
+                if (value == null || aad == null) {
+                    result.error("error", null, null)
+                } else {
+                    hardware.encryptAutoRule(value, aad, result)
+                }
+            }
+
+            "decryptAutoRule" -> {
+                val ciphertext = call.argument<String>("ciphertext")
+                val aad = call.argument<ByteArray>("aad")
+                if (ciphertext == null || aad == null) {
+                    result.error("error", null, null)
+                } else {
+                    hardware.decryptAutoRule(ciphertext, aad, result)
+                }
+            }
+
+            "reencryptAutoRule" -> {
+                val ciphertext = call.argument<String>("ciphertext")
+                val oldAad = call.argument<ByteArray>("oldAad")
+                val newAad = call.argument<ByteArray>("newAad")
+                if (ciphertext == null || oldAad == null || newAad == null) {
+                    result.error("error", null, null)
+                } else {
+                    hardware.reencryptAutoRule(ciphertext, oldAad, newAad, result)
                 }
             }
 

@@ -1,4 +1,4 @@
-package dev.oxakromax.vistobueno
+package dev.oxakromax.vistobueno.security
 
 import android.content.Context
 import android.security.keystore.KeyGenParameterSpec

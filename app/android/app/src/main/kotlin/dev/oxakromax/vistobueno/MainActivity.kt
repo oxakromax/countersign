@@ -6,8 +6,6 @@ import io.flutter.embedding.android.FlutterFragmentActivity
 import io.flutter.embedding.engine.FlutterEngine
 
 class MainActivity : FlutterFragmentActivity() {
-    private var securityChannel: SecurityChannel? = null
-
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.setFlags(
@@ -19,12 +17,7 @@ class MainActivity : FlutterFragmentActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
-        securityChannel = SecurityChannel(this, flutterEngine).also { it.register() }
-    }
-
-    override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
-        securityChannel?.unregister()
-        securityChannel = null
-        super.cleanUpFlutterEngine(flutterEngine)
+        // El canal de seguridad lo registra el plugin local vistobueno_security
+        // mediante GeneratedPluginRegistrant, también en el motor de fondo.
     }
 }

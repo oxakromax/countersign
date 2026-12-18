@@ -66,6 +66,32 @@ abstract class SecurityService {
   Future<SignOutcome> completeApproval({required Uint8List data});
   Future<void> cancelApproval();
 
+  /// Confirmación biométrica explícita, sin firma, para activar una regla.
+  Future<AuthOutcome> confirmBiometric({required String prompt});
+
+  /// SPKI de `phAuto` para el emparejamiento, o null si no existe.
+  Future<Uint8List?> getAutoKeySpki({required String mailbox});
+  Future<Uint8List> ensureAutoKey({required String mailbox});
+  Future<void> deleteAutoKey({required String mailbox});
+  Future<SignOutcome> signWithAutoKey({
+    required String mailbox,
+    required Uint8List data,
+  });
+
+  Future<String> encryptAutoRule({
+    required Uint8List value,
+    required Uint8List aad,
+  });
+  Future<Uint8List> decryptAutoRule({
+    required String ciphertext,
+    required Uint8List aad,
+  });
+  Future<String> reencryptAutoRule({
+    required String ciphertext,
+    required Uint8List oldAad,
+    required Uint8List newAad,
+  });
+
   Future<String> encryptCredential({
     required Uint8List value,
     required Uint8List aad,
@@ -212,6 +238,158 @@ class MethodChannelSecurityService implements SecurityService {
       await _channel.invokeMethod<void>('cancelApproval');
     } on PlatformException {
       // La firma pendiente ya no existe.
+    }
+  }
+
+  @override
+  Future<AuthOutcome> confirmBiometric({required String prompt}) async {
+    try {
+      final raw = await _channel.invokeMethod<Object?>('confirmBiometric', {
+        'prompt': prompt,
+      });
+      final map = _asMap(raw);
+      if (map['ok'] == true) {
+        return const AuthOutcome.success();
+      }
+      final code = map['code'];
+      return AuthOutcome.failure(code is String ? code : 'error');
+    } on PlatformException catch (error) {
+      return AuthOutcome.failure(error.code);
+    }
+  }
+
+  Uint8List _asBytes(Object? raw) {
+    if (raw is Uint8List) {
+      return raw;
+    }
+    if (raw is List) {
+      return Uint8List.fromList(raw.cast<int>());
+    }
+    throw const SecurityException('badResponse');
+  }
+
+  @override
+  Future<Uint8List?> getAutoKeySpki({required String mailbox}) async {
+    try {
+      final raw = await _channel.invokeMethod<Object?>('getAutoKeySpki', {
+        'mailbox': mailbox,
+      });
+      if (raw == null) {
+        return null;
+      }
+      final bytes = _asBytes(raw);
+      if (bytes.isEmpty) {
+        throw const SecurityException('badResponse');
+      }
+      return bytes;
+    } on PlatformException catch (error) {
+      throw SecurityException(error.code);
+    }
+  }
+
+  @override
+  Future<Uint8List> ensureAutoKey({required String mailbox}) async {
+    try {
+      final raw = await _channel.invokeMethod<Object?>('ensureAutoKey', {
+        'mailbox': mailbox,
+      });
+      final bytes = _asBytes(raw);
+      if (bytes.isEmpty) {
+        throw const SecurityException('badResponse');
+      }
+      return bytes;
+    } on PlatformException catch (error) {
+      throw SecurityException(error.code);
+    }
+  }
+
+  @override
+  Future<void> deleteAutoKey({required String mailbox}) async {
+    try {
+      await _channel.invokeMethod<void>('deleteAutoKey', {'mailbox': mailbox});
+    } on PlatformException {
+      throw const SecurityException('keyDeleteFailed');
+    }
+  }
+
+  @override
+  Future<SignOutcome> signWithAutoKey({
+    required String mailbox,
+    required Uint8List data,
+  }) async {
+    try {
+      final raw = await _channel.invokeMethod<Object?>('signWithAutoKey', {
+        'mailbox': mailbox,
+        'data': data,
+      });
+      if (raw == null) {
+        return const SignOutcome.failure('unavailable');
+      }
+      final signature = _asBytes(raw);
+      if (signature.isEmpty) {
+        return const SignOutcome.failure('error');
+      }
+      return SignOutcome.success(signature);
+    } on PlatformException catch (error) {
+      return SignOutcome.failure(error.code);
+    }
+  }
+
+  @override
+  Future<String> encryptAutoRule({
+    required Uint8List value,
+    required Uint8List aad,
+  }) async {
+    try {
+      final raw = await _channel.invokeMethod<Object?>('encryptAutoRule', {
+        'value': value,
+        'aad': aad,
+      });
+      if (raw is! String || raw.isEmpty) {
+        throw const SecurityException('badResponse');
+      }
+      return raw;
+    } on PlatformException catch (error) {
+      throw SecurityException(
+        error.code == 'noHardware' ? 'noHardware' : 'error',
+      );
+    }
+  }
+
+  @override
+  Future<Uint8List> decryptAutoRule({
+    required String ciphertext,
+    required Uint8List aad,
+  }) async {
+    try {
+      final raw = await _channel.invokeMethod<Object?>('decryptAutoRule', {
+        'ciphertext': ciphertext,
+        'aad': aad,
+      });
+      return _asBytes(raw);
+    } on PlatformException catch (error) {
+      throw SecurityException(error.code);
+    }
+  }
+
+  @override
+  Future<String> reencryptAutoRule({
+    required String ciphertext,
+    required Uint8List oldAad,
+    required Uint8List newAad,
+  }) async {
+    try {
+      final raw = await _channel.invokeMethod<Object?>('reencryptAutoRule', {
+        'ciphertext': ciphertext,
+        'oldAad': oldAad,
+        'newAad': newAad,
+      });
+      if (raw is! String || raw.isEmpty) {
+        throw const SecurityException('badResponse');
+      }
+      return raw;
+    } on PlatformException catch (error) {
+      throw SecurityException(error.code);
     }
   }
 

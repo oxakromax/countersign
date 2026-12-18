@@ -24,6 +24,36 @@ class CredentialPair {
   }
 }
 
+class AutoRule {
+  const AutoRule({required this.expiresAt, required this.cipher});
+
+  /// Vencimiento en segundos Unix. `null` significa «hasta que la quite».
+  final int? expiresAt;
+
+  /// Copia del valor cifrada con la clave de reglas sin biometría.
+  final String cipher;
+
+  bool isActiveAt(int nowSeconds) =>
+      expiresAt == null || nowSeconds < expiresAt!;
+
+  Map<String, dynamic> toJson() => <String, dynamic>{
+    'expiresAt': expiresAt,
+    'cipher': cipher,
+  };
+
+  static AutoRule fromJson(Map<String, dynamic> map) {
+    final expiresAt = map['expiresAt'];
+    final cipher = map['cipher'];
+    if ((expiresAt != null && expiresAt is! int) ||
+        (expiresAt is int && expiresAt <= 0) ||
+        cipher is! String ||
+        cipher.isEmpty) {
+      throw const ProtocolException();
+    }
+    return AutoRule(expiresAt: expiresAt as int?, cipher: cipher);
+  }
+}
+
 class StoredCredential {
   const StoredCredential({
     required this.name,
@@ -33,6 +63,7 @@ class StoredCredential {
     this.lastUsedAt,
     this.lastUsedProgram,
     this.pairs = const <CredentialPair>[],
+    this.autoRule,
   });
 
   final String name;
@@ -42,6 +73,7 @@ class StoredCredential {
   final int? lastUsedAt;
   final String? lastUsedProgram;
   final List<CredentialPair> pairs;
+  final AutoRule? autoRule;
 
   bool hasPair(String program, String field) {
     return pairs.any((pair) => pair.program == program && pair.field == field);
@@ -56,6 +88,8 @@ class StoredCredential {
     bool clearLastUsed = false,
     String? lastUsedProgram,
     List<CredentialPair>? pairs,
+    AutoRule? autoRule,
+    bool clearAutoRule = false,
   }) {
     return StoredCredential(
       name: name ?? this.name,
@@ -67,6 +101,7 @@ class StoredCredential {
           ? null
           : (lastUsedProgram ?? this.lastUsedProgram),
       pairs: pairs ?? this.pairs,
+      autoRule: clearAutoRule ? null : (autoRule ?? this.autoRule),
     );
   }
 
@@ -78,6 +113,7 @@ class StoredCredential {
     'lastUsedAt': lastUsedAt,
     'lastUsedProgram': lastUsedProgram,
     'pairs': pairs.map((pair) => pair.toJson()).toList(),
+    if (autoRule != null) 'autoRule': autoRule!.toJson(),
   };
 
   static StoredCredential fromJson(Map<String, dynamic> map) {
@@ -89,6 +125,7 @@ class StoredCredential {
     final lastUsedAt = map['lastUsedAt'];
     final lastUsedProgram = map['lastUsedProgram'];
     final rawPairs = map['pairs'];
+    final rawAutoRule = map['autoRule'];
     if (name is! String ||
         !isValidCredentialName(name) ||
         cipher is! String ||
@@ -118,6 +155,20 @@ class StoredCredential {
         pairs.add(pair);
       }
     }
+    AutoRule? autoRule;
+    if (rawAutoRule != null) {
+      if (rawAutoRule is! Map) {
+        throw const ProtocolException();
+      }
+      final ruleMap = <String, dynamic>{};
+      for (final entry in rawAutoRule.entries) {
+        if (entry.key is! String) {
+          throw const ProtocolException();
+        }
+        ruleMap[entry.key as String] = entry.value;
+      }
+      autoRule = AutoRule.fromJson(ruleMap);
+    }
     return StoredCredential(
       name: name,
       cipher: cipher,
@@ -126,6 +177,7 @@ class StoredCredential {
       lastUsedAt: lastUsedAt as int?,
       lastUsedProgram: lastUsedProgram as String?,
       pairs: List<CredentialPair>.unmodifiable(pairs),
+      autoRule: autoRule,
     );
   }
 }
@@ -138,6 +190,7 @@ class StoredPairing {
     required this.pcSigPub,
     required this.root,
     this.credentials = const <StoredCredential>[],
+    this.deliveredAutoKey,
   });
 
   final String mailbox;
@@ -146,6 +199,14 @@ class StoredPairing {
   final String pcSigPub;
   final String root;
   final List<StoredCredential> credentials;
+
+  /// SPKI b64 de `phAuto` que el Worker confirmó con 204. `null` si no hay.
+  final String? deliveredAutoKey;
+
+  String? get activeDeliveredAutoKey {
+    final value = deliveredAutoKey;
+    return (value == null || value.isEmpty) ? null : value;
+  }
 
   Uri get baseUrl => Uri.parse(workerUrl);
 
@@ -164,7 +225,11 @@ class StoredPairing {
     return null;
   }
 
-  StoredPairing copyWith({List<StoredCredential>? credentials}) {
+  StoredPairing copyWith({
+    List<StoredCredential>? credentials,
+    String? deliveredAutoKey,
+    bool clearDeliveredAutoKey = false,
+  }) {
     return StoredPairing(
       mailbox: mailbox,
       workerUrl: workerUrl,
@@ -172,6 +237,9 @@ class StoredPairing {
       pcSigPub: pcSigPub,
       root: root,
       credentials: credentials ?? this.credentials,
+      deliveredAutoKey: clearDeliveredAutoKey
+          ? null
+          : (deliveredAutoKey ?? this.deliveredAutoKey),
     );
   }
 
@@ -184,6 +252,8 @@ class StoredPairing {
     'credentials': credentials
         .map((credential) => credential.toJson())
         .toList(),
+    if (activeDeliveredAutoKey != null)
+      'deliveredAutoKey': activeDeliveredAutoKey,
   };
 
   static StoredPairing fromJson(Map<String, dynamic> map) {
@@ -193,14 +263,23 @@ class StoredPairing {
     final pcSigPub = map['pcSigPub'];
     final root = map['root'];
     final rawCredentials = map['credentials'] ?? <dynamic>[];
+    final rawDeliveredAutoKey = map['deliveredAutoKey'];
     if (mailbox is! String ||
         workerUrl is! String ||
         pcName is! String ||
         !isValidDeviceName(pcName) ||
         pcSigPub is! String ||
         root is! String ||
-        rawCredentials is! List) {
+        rawCredentials is! List ||
+        (rawDeliveredAutoKey != null && rawDeliveredAutoKey is! String)) {
       throw const ProtocolException();
+    }
+    String? deliveredAutoKey;
+    if (rawDeliveredAutoKey is String && rawDeliveredAutoKey.isNotEmpty) {
+      if (!isValidP256SpkiB64(rawDeliveredAutoKey)) {
+        throw const ProtocolException();
+      }
+      deliveredAutoKey = rawDeliveredAutoKey;
     }
     if (b64Decode(mailbox).length != 16 ||
         b64Decode(pcSigPub).length != 32 ||
@@ -237,6 +316,7 @@ class StoredPairing {
       pcSigPub: pcSigPub,
       root: root,
       credentials: List<StoredCredential>.unmodifiable(credentials),
+      deliveredAutoKey: deliveredAutoKey,
     );
   }
 }
