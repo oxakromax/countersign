@@ -11,13 +11,17 @@ class ProtocolException implements Exception {
 }
 
 const int protocolVersion = 1;
+const int requestVersionV1 = 1;
+const int requestVersionV2 = 2;
 const String inputTypeSecret = 'secret';
 const String inputTypeText = 'text';
 const int maxInputs = 8;
 const String decisionApprove = 'approve';
 const String decisionDeny = 'deny';
 const String algES256 = 'ES256';
+const String algES256A = 'ES256A';
 const String algHS256 = 'HS256';
+const int maxRememberSeconds = 28800;
 const int maxValuesBytes = 16384;
 const int maxSecretBytes = maxValuesBytes;
 const int padBlock = 256;

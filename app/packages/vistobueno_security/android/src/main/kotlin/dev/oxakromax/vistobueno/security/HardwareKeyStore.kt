@@ -1,5 +1,6 @@
-package dev.oxakromax.vistobueno
+package dev.oxakromax.vistobueno.security
 
+import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Handler
@@ -18,6 +19,7 @@ import io.flutter.plugin.common.MethodChannel
 import java.security.KeyFactory
 import java.security.KeyPairGenerator
 import java.security.KeyStore
+import java.security.MessageDigest
 import java.security.PrivateKey
 import java.security.Signature
 import java.security.UnrecoverableKeyException
@@ -36,12 +38,19 @@ class HardwareKeyException(val code: String) : Exception(code)
  * Claves de Android Keystore y biometría:
  * - phSig EC P-256 (firma de aprobaciones) con protección hardware, StrongBox o
  *   TEE, autenticación fuerte en cada uso e invalidación al cambiar huellas.
+ * - phAuto EC P-256 por emparejamiento, sin biometría, para responder con
+ *   ES256A mientras haya reglas automáticas vigentes.
  * - Clave AES-256-GCM propia para credenciales guardadas, no exportable, con
  *   autenticación fuerte reciente (10 s) e invalidación al cambiar huellas.
+ * - Clave AES-256-GCM propia para las copias de reglas automáticas, sin
+ *   autenticación, ligadas al AAD de cada credencial.
  */
-class HardwareKeyStore(private val activity: FragmentActivity) {
+class HardwareKeyStore(private val context: Context) {
     private val mainHandler = Handler(Looper.getMainLooper())
-    private val mainExecutor: Executor = ContextCompat.getMainExecutor(activity)
+    private val mainExecutor: Executor = ContextCompat.getMainExecutor(context)
+
+    @Volatile
+    private var activity: FragmentActivity? = null
 
     @Volatile
     private var activeSignature: Signature? = null
@@ -50,6 +59,13 @@ class HardwareKeyStore(private val activity: FragmentActivity) {
     private var approvalInProgress: Boolean = false
 
     private var activePrompt: BiometricPrompt? = null
+
+    fun attachActivity(value: FragmentActivity?) {
+        activity = value
+        if (value == null) {
+            cancelApproval()
+        }
+    }
 
     private fun keyStore(): KeyStore =
         KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
@@ -66,10 +82,11 @@ class HardwareKeyStore(private val activity: FragmentActivity) {
         return false
     }
 
-    private fun stateSaved(): Boolean = activity.supportFragmentManager.isStateSaved
+    private fun stateSaved(): Boolean =
+        activity?.supportFragmentManager?.isStateSaved ?: false
 
     private fun biometricAvailable(): Boolean {
-        return BiometricManager.from(activity)
+        return BiometricManager.from(context)
             .canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_STRONG) ==
             BiometricManager.BIOMETRIC_SUCCESS
     }
@@ -196,7 +213,7 @@ class HardwareKeyStore(private val activity: FragmentActivity) {
             throw HardwareKeyException("unavailable")
         }
 
-        val canUseStrongBox = activity.packageManager.hasSystemFeature(
+        val canUseStrongBox = context.packageManager.hasSystemFeature(
             PackageManager.FEATURE_STRONGBOX_KEYSTORE,
         )
         if (canUseStrongBox) {
@@ -218,8 +235,185 @@ class HardwareKeyStore(private val activity: FragmentActivity) {
         cancelApproval()
         val phoneDeleted = deleteKey(ALIAS)
         val credentialDeleted = deleteKey(CREDENTIAL_ALIAS)
-        if (!phoneDeleted || !credentialDeleted) {
+        val autoRuleDeleted = deleteKey(AUTO_RULE_ALIAS)
+        val autoKeysDeleted = deleteAllAutoKeys()
+        if (!phoneDeleted || !credentialDeleted || !autoRuleDeleted || !autoKeysDeleted) {
             throw HardwareKeyException("keyDeleteFailed")
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // phAuto: ECDSA P-256 sin biometría, una por emparejamiento.
+    // ------------------------------------------------------------------
+
+    private fun autoKeyAlias(mailbox: String): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+            .digest(mailbox.toByteArray(Charsets.UTF_8))
+        val encoded = Base64.encodeToString(
+            digest,
+            Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING,
+        )
+        return AUTO_KEY_PREFIX + encoded
+    }
+
+    fun getAutoKeySpki(mailbox: String): ByteArray? {
+        val alias = autoKeyAlias(mailbox)
+        val store = try {
+            keyStore()
+        } catch (_: Exception) {
+            throw HardwareKeyException("unavailable")
+        }
+        val exists = try {
+            store.containsAlias(alias)
+        } catch (_: Exception) {
+            throw HardwareKeyException("unavailable")
+        }
+        if (!exists) {
+            return null
+        }
+        val key = try {
+            store.getKey(alias, null)
+        } catch (_: Exception) {
+            throw HardwareKeyException("unavailable")
+        }
+        if (key == null || key !is PrivateKey) {
+            throw HardwareKeyException("unavailable")
+        }
+        val level = try {
+            securityLevel(key)
+        } catch (_: Exception) {
+            throw HardwareKeyException("unavailable")
+        }
+        if (!isHardwareLevel(level)) {
+            throw HardwareKeyException("noHardware")
+        }
+        val spki = try {
+            store.getCertificate(alias)?.publicKey?.encoded
+        } catch (_: Exception) {
+            null
+        }
+        if (spki == null || spki.isEmpty()) {
+            throw HardwareKeyException("unavailable")
+        }
+        return spki
+    }
+
+    fun ensureAutoKey(mailbox: String): ByteArray {
+        val existing = getAutoKeySpki(mailbox)
+        if (existing != null) {
+            return existing
+        }
+        val alias = autoKeyAlias(mailbox)
+        val canUseStrongBox = context.packageManager.hasSystemFeature(
+            PackageManager.FEATURE_STRONGBOX_KEYSTORE,
+        )
+        if (canUseStrongBox) {
+            try {
+                return generateAutoKey(alias, strongBox = true)
+            } catch (_: Exception) {
+                deleteKey(alias)
+            }
+        }
+        try {
+            return generateAutoKey(alias, strongBox = false)
+        } catch (error: HardwareKeyException) {
+            deleteKey(alias)
+            throw error
+        } catch (_: Exception) {
+            deleteKey(alias)
+            throw HardwareKeyException("noHardware")
+        }
+    }
+
+    private fun generateAutoKey(alias: String, strongBox: Boolean): ByteArray {
+        val generator = KeyPairGenerator.getInstance(
+            KeyProperties.KEY_ALGORITHM_EC,
+            ANDROID_KEYSTORE,
+        )
+        val builder = KeyGenParameterSpec.Builder(
+            alias,
+            KeyProperties.PURPOSE_SIGN,
+        )
+            .setAlgorithmParameterSpec(ECGenParameterSpec("secp256r1"))
+            .setDigests(KeyProperties.DIGEST_SHA256)
+            .setUserAuthenticationRequired(false)
+        if (strongBox) {
+            builder.setIsStrongBoxBacked(true)
+        }
+        generator.initialize(builder.build())
+        val pair = generator.generateKeyPair()
+        val privateKey = pair.private as PrivateKey
+        val level = try {
+            securityLevel(privateKey)
+        } catch (_: Exception) {
+            KeyProperties.SECURITY_LEVEL_SOFTWARE
+        }
+        if (!isHardwareLevel(level)) {
+            deleteKey(alias)
+            throw HardwareKeyException("noHardware")
+        }
+        return pair.public.encoded
+    }
+
+    fun deleteAutoKey(mailbox: String) {
+        if (!deleteKey(autoKeyAlias(mailbox))) {
+            throw HardwareKeyException("keyDeleteFailed")
+        }
+    }
+
+    fun signWithAutoKey(mailbox: String, data: ByteArray): ByteArray {
+        val alias = autoKeyAlias(mailbox)
+        val store = try {
+            keyStore()
+        } catch (_: Exception) {
+            throw HardwareKeyException("unavailable")
+        }
+        val exists = try {
+            store.containsAlias(alias)
+        } catch (_: Exception) {
+            throw HardwareKeyException("unavailable")
+        }
+        if (!exists) {
+            throw HardwareKeyException("unavailable")
+        }
+        val key = try {
+            store.getKey(alias, null)
+        } catch (_: Exception) {
+            throw HardwareKeyException("unavailable")
+        }
+        if (key == null || key !is PrivateKey) {
+            throw HardwareKeyException("unavailable")
+        }
+        return try {
+            val signature = Signature.getInstance(SIGNATURE_ALGORITHM)
+            signature.initSign(key)
+            signature.update(data)
+            val signed = signature.sign()
+            if (signed == null || signed.isEmpty()) {
+                throw HardwareKeyException("error")
+            }
+            signed
+        } catch (error: HardwareKeyException) {
+            throw error
+        } catch (_: Exception) {
+            throw HardwareKeyException("unavailable")
+        }
+    }
+
+    private fun deleteAllAutoKeys(): Boolean {
+        return try {
+            val store = keyStore()
+            val aliases = store.aliases().toList()
+                .filter { it.startsWith(AUTO_KEY_PREFIX) }
+            var ok = true
+            for (alias in aliases) {
+                if (!deleteKey(alias)) {
+                    ok = false
+                }
+            }
+            ok && !store.aliases().toList().any { it.startsWith(AUTO_KEY_PREFIX) }
+        } catch (_: Exception) {
+            false
         }
     }
 
@@ -246,10 +440,11 @@ class HardwareKeyStore(private val activity: FragmentActivity) {
         result: MethodChannel.Result,
     ) {
         val once = OnceResult(result)
-        if (stateSaved()) {
+        val currentActivity = activity
+        if (currentActivity == null || stateSaved()) {
             activeSignature = null
             approvalInProgress = false
-            once.finish(failure("cancelled"))
+            once.finish(failure(if (currentActivity == null) "unavailable" else "cancelled"))
             return
         }
         if (approvalInProgress) {
@@ -340,7 +535,7 @@ class HardwareKeyStore(private val activity: FragmentActivity) {
             }
         }
 
-        val prompt = BiometricPrompt(activity, mainExecutor, callback)
+        val prompt = BiometricPrompt(currentActivity, mainExecutor, callback)
         val infoBuilder = BiometricPrompt.PromptInfo.Builder()
             .setTitle(title.ifBlank { "Aprobar en el PC" })
             .setSubtitle(subtitle.ifBlank { "Sin comando" })
@@ -352,7 +547,7 @@ class HardwareKeyStore(private val activity: FragmentActivity) {
         val info = infoBuilder.build()
         try {
             mainHandler.post {
-                if (stateSaved()) {
+                if (stateSaved() || activity !== currentActivity) {
                     activePrompt = null
                     activeSignature = null
                     approvalInProgress = false
@@ -424,6 +619,56 @@ class HardwareKeyStore(private val activity: FragmentActivity) {
         }
     }
 
+    /**
+     * Confirmación biométrica explícita para activar una regla automática.
+     * No usa CryptoObject: la autenticación reciente habilita la clave de
+     * credenciales durante 10 s para descifrarla una sola vez.
+     */
+    fun confirmBiometric(prompt: String, result: MethodChannel.Result) {
+        val once = OnceResult(result)
+        val currentActivity = activity
+        if (currentActivity == null) {
+            once.finish(failure("unavailable"))
+            return
+        }
+        if (stateSaved()) {
+            once.finish(failure("cancelled"))
+            return
+        }
+        val callback = object : BiometricPrompt.AuthenticationCallback() {
+            override fun onAuthenticationSucceeded(
+                authResult: BiometricPrompt.AuthenticationResult,
+            ) {
+                once.finish(mapOf("ok" to true))
+            }
+
+            override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+                once.finish(failure(mapError(errorCode)))
+            }
+
+            override fun onAuthenticationFailed() {
+                // El diálogo sigue abierto.
+            }
+        }
+        val biometricPrompt = BiometricPrompt(currentActivity, mainExecutor, callback)
+        val info = BiometricPrompt.PromptInfo.Builder()
+            .setTitle(prompt.ifBlank { "Confirmar" })
+            .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG)
+            .setNegativeButtonText("Cancelar")
+            .build()
+        mainHandler.post {
+            if (stateSaved() || activity !== currentActivity) {
+                once.finish(failure("cancelled"))
+                return@post
+            }
+            try {
+                biometricPrompt.authenticate(info)
+            } catch (_: Exception) {
+                once.finish(failure(if (stateSaved()) "cancelled" else "error"))
+            }
+        }
+    }
+
     fun encryptCredential(
         value: ByteArray,
         aad: ByteArray,
@@ -471,6 +716,59 @@ class HardwareKeyStore(private val activity: FragmentActivity) {
         }, { newCipherText ->
             once.success(newCipherText)
         })
+    }
+
+    fun encryptAutoRule(value: ByteArray, aad: ByteArray, result: MethodChannel.Result) {
+        val once = OnceResult(result)
+        try {
+            once.success(encryptWithAesKey(autoRuleKey(createIfMissing = true), value, aad))
+        } catch (error: HardwareKeyException) {
+            once.error(error.code)
+        } catch (_: Exception) {
+            once.error("error")
+        }
+    }
+
+    fun decryptAutoRule(ciphertext: String, aad: ByteArray, result: MethodChannel.Result) {
+        val once = OnceResult(result)
+        try {
+            once.success(decryptWithAesKey(autoRuleKey(createIfMissing = false), ciphertext, aad))
+        } catch (error: HardwareKeyException) {
+            once.error(error.code)
+        } catch (_: Exception) {
+            once.error("error")
+        }
+    }
+
+    fun reencryptAutoRule(
+        ciphertext: String,
+        oldAad: ByteArray,
+        newAad: ByteArray,
+        result: MethodChannel.Result,
+    ) {
+        val once = OnceResult(result)
+        val clear = try {
+            decryptWithAesKey(autoRuleKey(createIfMissing = false), ciphertext, oldAad)
+        } catch (error: HardwareKeyException) {
+            once.error(error.code)
+            return
+        } catch (_: Exception) {
+            once.error("error")
+            return
+        }
+        try {
+            try {
+                once.success(
+                    encryptWithAesKey(autoRuleKey(createIfMissing = false), clear, newAad),
+                )
+            } catch (error: HardwareKeyException) {
+                once.error(error.code)
+            } catch (_: Exception) {
+                once.error("error")
+            }
+        } finally {
+            clear.fill(0)
+        }
     }
 
     private fun <T> runWithCredentialAuth(
@@ -521,8 +819,9 @@ class HardwareKeyStore(private val activity: FragmentActivity) {
         once: OnceResult,
         onAuthenticated: () -> Unit,
     ) {
-        if (stateSaved()) {
-            once.error("cancelled")
+        val currentActivity = activity
+        if (currentActivity == null || stateSaved()) {
+            once.error(if (currentActivity == null) "unavailable" else "cancelled")
             return
         }
         val callback = object : BiometricPrompt.AuthenticationCallback() {
@@ -540,14 +839,14 @@ class HardwareKeyStore(private val activity: FragmentActivity) {
                 // El diálogo sigue abierto.
             }
         }
-        val biometricPrompt = BiometricPrompt(activity, mainExecutor, callback)
+        val biometricPrompt = BiometricPrompt(currentActivity, mainExecutor, callback)
         val info = BiometricPrompt.PromptInfo.Builder()
             .setTitle(prompt.ifBlank { "Credencial guardada" })
             .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG)
             .setNegativeButtonText("Cancelar")
             .build()
         mainHandler.post {
-            if (stateSaved()) {
+            if (stateSaved() || activity !== currentActivity) {
                 once.error("cancelled")
                 return@post
             }
@@ -563,9 +862,18 @@ class HardwareKeyStore(private val activity: FragmentActivity) {
         value: ByteArray,
         aad: ByteArray,
         createIfMissing: Boolean,
+    ): String = encryptWithAesKey(credentialKey(createIfMissing), value, aad)
+
+    private fun decryptWithCredentialKey(ciphertext: String, aad: ByteArray): ByteArray =
+        decryptWithAesKey(credentialKey(createIfMissing = false), ciphertext, aad)
+
+    private fun encryptWithAesKey(
+        key: SecretKey,
+        value: ByteArray,
+        aad: ByteArray,
     ): String {
         val cipher = Cipher.getInstance(AES_TRANSFORMATION)
-        cipher.init(Cipher.ENCRYPT_MODE, credentialKey(createIfMissing))
+        cipher.init(Cipher.ENCRYPT_MODE, key)
         cipher.updateAAD(aad)
         val iv = cipher.iv
         val cipherText = cipher.doFinal(value)
@@ -574,7 +882,11 @@ class HardwareKeyStore(private val activity: FragmentActivity) {
             Base64.encodeToString(cipherText, Base64.NO_WRAP)
     }
 
-    private fun decryptWithCredentialKey(ciphertext: String, aad: ByteArray): ByteArray {
+    private fun decryptWithAesKey(
+        key: SecretKey,
+        ciphertext: String,
+        aad: ByteArray,
+    ): ByteArray {
         val parts = ciphertext.split(".")
         if (parts.size != 2) {
             throw IllegalArgumentException("bad cipher")
@@ -587,7 +899,7 @@ class HardwareKeyStore(private val activity: FragmentActivity) {
         val cipher = Cipher.getInstance(AES_TRANSFORMATION)
         cipher.init(
             Cipher.DECRYPT_MODE,
-            credentialKey(createIfMissing = false),
+            key,
             GCMParameterSpec(128, iv),
         )
         cipher.updateAAD(aad)
@@ -595,19 +907,39 @@ class HardwareKeyStore(private val activity: FragmentActivity) {
     }
 
     private fun credentialKey(createIfMissing: Boolean): SecretKey {
+        return aesKey(
+            alias = CREDENTIAL_ALIAS,
+            createIfMissing = createIfMissing,
+            requireAuthentication = true,
+        )
+    }
+
+    private fun autoRuleKey(createIfMissing: Boolean): SecretKey {
+        return aesKey(
+            alias = AUTO_RULE_ALIAS,
+            createIfMissing = createIfMissing,
+            requireAuthentication = false,
+        )
+    }
+
+    private fun aesKey(
+        alias: String,
+        createIfMissing: Boolean,
+        requireAuthentication: Boolean,
+    ): SecretKey {
         val store = try {
             keyStore()
         } catch (_: Exception) {
             throw HardwareKeyException("unavailable")
         }
         val hasAlias = try {
-            store.containsAlias(CREDENTIAL_ALIAS)
+            store.containsAlias(alias)
         } catch (_: Exception) {
             throw HardwareKeyException("unavailable")
         }
         if (hasAlias) {
             val existing = try {
-                store.getKey(CREDENTIAL_ALIAS, null)
+                store.getKey(alias, null)
             } catch (error: Exception) {
                 throw HardwareKeyException(
                     if (isPermanentlyInvalidated(error)) "changed" else "unavailable",
@@ -638,19 +970,22 @@ class HardwareKeyStore(private val activity: FragmentActivity) {
             ANDROID_KEYSTORE,
         )
         val builder = KeyGenParameterSpec.Builder(
-            CREDENTIAL_ALIAS,
+            alias,
             KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT,
         )
             .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
             .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
             .setKeySize(256)
-            .setUserAuthenticationRequired(true)
-            .setInvalidatedByBiometricEnrollment(true)
+            .setUserAuthenticationRequired(requireAuthentication)
             .setRandomizedEncryptionRequired(true)
-            .setUserAuthenticationParameters(
-                10,
-                KeyProperties.AUTH_BIOMETRIC_STRONG,
-            )
+        if (requireAuthentication) {
+            builder
+                .setInvalidatedByBiometricEnrollment(true)
+                .setUserAuthenticationParameters(
+                    10,
+                    KeyProperties.AUTH_BIOMETRIC_STRONG,
+                )
+        }
         generator.init(builder.build())
         val generated = generator.generateKey()
         val level = try {
@@ -659,7 +994,7 @@ class HardwareKeyStore(private val activity: FragmentActivity) {
             KeyProperties.SECURITY_LEVEL_SOFTWARE
         }
         if (!isHardwareLevel(level)) {
-            deleteCredentialKey()
+            deleteKey(alias)
             throw HardwareKeyException("noHardware")
         }
         return generated
@@ -673,8 +1008,6 @@ class HardwareKeyStore(private val activity: FragmentActivity) {
         val keyInfo = factory.getKeySpec(key, KeyInfo::class.java) as KeyInfo
         return keyInfo.securityLevel
     }
-
-    private fun deleteCredentialKey(): Boolean = deleteKey(CREDENTIAL_ALIAS)
 
     private fun generateKey(strongBox: Boolean): Map<String, Any> {
         val generator = KeyPairGenerator.getInstance(
@@ -792,6 +1125,8 @@ class HardwareKeyStore(private val activity: FragmentActivity) {
         private const val ANDROID_KEYSTORE = "AndroidKeyStore"
         private const val ALIAS = "vistobueno_phSig_v1"
         private const val CREDENTIAL_ALIAS = "vistobueno_credentials_v1"
+        private const val AUTO_RULE_ALIAS = "vistobueno_auto_rules_v1"
+        private const val AUTO_KEY_PREFIX = "vistobueno_phAuto_v1_"
         private const val SIGNATURE_ALGORITHM = "SHA256withECDSA"
         private const val AES_TRANSFORMATION = "AES/GCM/NoPadding"
     }

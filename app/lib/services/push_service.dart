@@ -4,8 +4,14 @@ import 'dart:ui' as ui;
 
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
+
+import '../state/app_controller.dart';
+import '../text/untrusted.dart' show escapeUntrusted;
+import 'security_service.dart';
+import 'worker_client.dart';
 
 /// Texto genérico de la notificación: nunca incluye motivo, comando, etiqueta
 /// ni identificadores visibles.
@@ -14,6 +20,20 @@ const String pendingNotificationText = 'Tienes una solicitud pendiente';
 const String _channelId = 'vb_requests';
 const String _channelName = 'Solicitudes';
 const String _channelDescription = 'Solicitudes pendientes de vistobueno';
+const String _autoChannelId = 'vb_auto_delivered';
+const String _autoChannelName = 'Entregas automáticas';
+const String _autoChannelDescription =
+    'Credenciales entregadas automáticamente por vistobueno';
+
+String autoDeliveredNotificationText(
+  List<String> credentialNames,
+  String pcName,
+) {
+  final credentials = credentialNames
+      .map(escapeUntrusted)
+      .join(', ');
+  return 'Entregado automáticamente: $credentials a ${escapeUntrusted(pcName)}';
+}
 
 class PushTarget {
   const PushTarget({required this.mailbox, required this.requestId});
@@ -110,6 +130,14 @@ abstract class PushService {
 
   /// Abre el ajuste del sistema para permitirlo. Devuelve el estado final.
   Future<bool> requestFullScreen();
+
+  /// Aviso posterior cuando una regla automática respondió una solicitud.
+  Future<void> notifyAutoDelivered({
+    required List<String> credentialNames,
+    required String pcName,
+    String? mailbox,
+    String? requestId,
+  });
   Future<void> dispose();
 }
 
@@ -139,6 +167,14 @@ class NoopPushService implements PushService {
   Future<bool> requestFullScreen() async => true;
 
   @override
+  Future<void> notifyAutoDelivered({
+    required List<String> credentialNames,
+    required String pcName,
+    String? mailbox,
+    String? requestId,
+  }) async {}
+
+  @override
   Future<void> dispose() async {}
 }
 
@@ -159,10 +195,23 @@ AndroidNotificationDetails _pendingDetails() =>
       fullScreenIntent: true,
     );
 
+AndroidNotificationDetails _autoDetails() =>
+    const AndroidNotificationDetails(
+      _autoChannelId,
+      _autoChannelName,
+      channelDescription: _autoChannelDescription,
+      importance: Importance.high,
+      priority: Priority.high,
+      autoCancel: true,
+    );
+
 int _notificationIdFor(PushTarget target) {
   return (target.mailbox.hashCode * 31 + target.requestId.hashCode) &
       0x7fffffff;
 }
+
+int _autoNotificationId() =>
+    DateTime.now().microsecondsSinceEpoch & 0x7fffffff;
 
 Future<void> _showPendingOn(
   FlutterLocalNotificationsPlugin plugin,
@@ -177,6 +226,30 @@ Future<void> _showPendingOn(
   );
 }
 
+Future<void> _showAutoDeliveredOn(
+  FlutterLocalNotificationsPlugin plugin, {
+  required List<String> credentialNames,
+  required String pcName,
+  String? mailbox,
+  String? requestId,
+}) async {
+  if (mailbox != null && requestId != null) {
+    try {
+      await plugin.cancel(
+        id: _notificationIdFor(PushTarget(mailbox: mailbox, requestId: requestId)),
+      );
+    } catch (_) {
+      // No había aviso pendiente que cancelar.
+    }
+  }
+  await plugin.show(
+    id: _autoNotificationId(),
+    title: autoDeliveredNotificationText(credentialNames, pcName),
+    body: null,
+    notificationDetails: NotificationDetails(android: _autoDetails()),
+  );
+}
+
 /// Muestra la notificación local genérica. También se usa desde el isolate de
 /// fondo de FCM.
 Future<void> showPendingNotification(PushTarget target) async {
@@ -185,23 +258,126 @@ Future<void> showPendingNotification(PushTarget target) async {
   await _showPendingOn(plugin, target);
 }
 
+Future<void> showAutoDeliveredNotification({
+  required List<String> credentialNames,
+  required String pcName,
+  String? mailbox,
+  String? requestId,
+}) async {
+  final plugin = FlutterLocalNotificationsPlugin();
+  await plugin.initialize(settings: _initSettings);
+  await _showAutoDeliveredOn(
+    plugin,
+    credentialNames: credentialNames,
+    pcName: pcName,
+    mailbox: mailbox,
+    requestId: requestId,
+  );
+}
+
+class _BackgroundPushService implements PushService {
+  const _BackgroundPushService();
+
+  @override
+  Future<void> initialize() async {}
+
+  @override
+  Future<String?> getToken() async => null;
+
+  @override
+  Stream<PushTarget> get onNotificationOpened =>
+      const Stream<PushTarget>.empty();
+
+  @override
+  Stream<PushTarget> get onMessage => const Stream<PushTarget>.empty();
+
+  @override
+  Stream<String> get onTokenRefresh => const Stream<String>.empty();
+
+  @override
+  Future<bool> fullScreenAllowed() async => true;
+
+  @override
+  Future<bool> requestFullScreen() async => true;
+
+  @override
+  Future<void> notifyAutoDelivered({
+    required List<String> credentialNames,
+    required String pcName,
+    String? mailbox,
+    String? requestId,
+  }) {
+    return showAutoDeliveredNotification(
+      credentialNames: credentialNames,
+      pcName: pcName,
+      mailbox: mailbox,
+      requestId: requestId,
+    );
+  }
+
+  @override
+  Future<void> dispose() async {}
+}
+
+/// Procesa un aviso en el isolate de fondo con las dependencias indicadas.
+/// Devuelve true si la solicitud del aviso se respondió automáticamente.
+Future<bool> runBackgroundAutoDelivery(
+  PushTarget target, {
+  required SecurityService security,
+  required WorkerClient worker,
+  required PushService push,
+  DateTime Function()? clock,
+}) async {
+  final controller = AppController(
+    security: security,
+    worker: worker,
+    push: push,
+    clock: clock,
+    pollInterval: const Duration(hours: 1),
+  );
+  try {
+    await controller.initialize();
+    return controller.wasAutoApproved(target.mailbox, target.requestId);
+  } finally {
+    controller.dispose();
+  }
+}
+
 @pragma('vm:entry-point')
 Future<void> vistobuenoFcmBackgroundHandler(RemoteMessage message) async {
+  PushTarget? target;
   try {
     if (!FcmConfig.isConfigured) {
       return;
     }
     ui.DartPluginRegistrant.ensureInitialized();
+    WidgetsFlutterBinding.ensureInitialized();
     if (Firebase.apps.isEmpty) {
       await Firebase.initializeApp(options: FcmConfig.options);
     }
-    final target = pushTargetFromData(message.data);
+    target = pushTargetFromData(message.data);
     if (target == null) {
       return;
     }
-    await showPendingNotification(target);
+    final handled = await runBackgroundAutoDelivery(
+      target,
+      security: MethodChannelSecurityService(),
+      worker: HttpWorkerClient(),
+      push: const _BackgroundPushService(),
+    );
+    if (!handled) {
+      await showPendingNotification(target);
+    }
   } catch (_) {
-    // Un fallo de push nunca muestra detalles ni rompe la app.
+    // Un fallo de push nunca muestra detalles ni rompe la app. Si el aviso
+    // tiene destino, se deja la notificación genérica para abrir la app.
+    if (target != null) {
+      try {
+        await showPendingNotification(target);
+      } catch (_) {
+        // Tampoco se pudo mostrar el aviso genérico.
+      }
+    }
   }
 }
 
@@ -362,6 +538,22 @@ class FcmPushService implements PushService {
       // El ajuste puede no existir en esta versión del sistema.
     }
     return fullScreenAllowed();
+  }
+
+  @override
+  Future<void> notifyAutoDelivered({
+    required List<String> credentialNames,
+    required String pcName,
+    String? mailbox,
+    String? requestId,
+  }) async {
+    await _showAutoDeliveredOn(
+      _localNotifications,
+      credentialNames: credentialNames,
+      pcName: pcName,
+      mailbox: mailbox,
+      requestId: requestId,
+    );
   }
 
   @override

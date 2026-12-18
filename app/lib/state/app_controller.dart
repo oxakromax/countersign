@@ -119,6 +119,35 @@ Uint8List credentialAad(String mailbox, String credentialName) => lp([
   utf8Bytes(credentialName),
 ]);
 
+/// AAD local para la copia sin biometría de una credencial con regla activa.
+Uint8List autoRuleAad(String mailbox, String credentialName) => lp([
+  utf8Bytes('${protocolPrefix}auto-rule'),
+  utf8Bytes(mailbox),
+  utf8Bytes(credentialName),
+]);
+
+/// Duraciones permitidas para «Entregar sin preguntar».
+const List<int> autoRuleDurationOptions = <int>[
+  3600,
+  28800,
+  86400,
+  604800,
+];
+
+class AutoDeliveryNotice {
+  const AutoDeliveryNotice({
+    required this.mailbox,
+    required this.requestId,
+    required this.pcName,
+    required this.credentialNames,
+  });
+
+  final String mailbox;
+  final String requestId;
+  final String pcName;
+  final List<String> credentialNames;
+}
+
 class ApprovalPromptTexts {
   const ApprovalPromptTexts({
     required this.title,
@@ -175,11 +204,15 @@ class _PendingUpload {
     required this.request,
     required this.wire,
     required this.finalOnSent,
+    this.autoKeySent,
+    this.autoNotice,
   });
 
   final PendingRequest request;
   final WireResponse wire;
   final RequestFinalState finalOnSent;
+  final String? autoKeySent;
+  final AutoDeliveryNotice? autoNotice;
   int attempt = 0;
   bool sending = false;
   Timer? timer;
@@ -255,6 +288,8 @@ class AppController extends ChangeNotifier {
   final Set<String> _inFlightKeys = <String>{};
   final Set<String> _activeResponses = <String>{};
   final Map<String, Set<String>> _signedDecisions = <String, Set<String>>{};
+  final Set<String> _autoApprovedKeys = <String>{};
+  Future<void>? _autoRulePruneFuture;
   int _pairingGeneration = 0;
 
   bool get isInitialized => _initialized;
@@ -299,6 +334,9 @@ class AppController extends ChangeNotifier {
 
   bool? finalWasApproval(String mailbox, String id) =>
       _requestFinalApproving['$mailbox/$id'];
+
+  bool wasAutoApproved(String mailbox, String id) =>
+      _autoApprovedKeys.contains('$mailbox/$id');
 
   int nowSeconds() => _clock().millisecondsSinceEpoch ~/ 1000;
 
@@ -586,6 +624,7 @@ class AppController extends ChangeNotifier {
     _inFlightKeys.clear();
     _activeResponses.clear();
     _signedDecisions.clear();
+    _autoApprovedKeys.clear();
     _requestFinals.clear();
     _requestFinalExpiry.clear();
     _requestFinalApproving.clear();
@@ -619,6 +658,9 @@ class AppController extends ChangeNotifier {
     final now = nowSeconds();
     _answered.prune(now);
     _pruneSignals(now);
+    if (_hasExpiredAutoRules(now)) {
+      unawaited(pruneExpiredAutoRules());
+    }
     settleExpiredUploads();
     _pending = _pending
         .where((pending) => now < pending.expiresAt)
@@ -656,6 +698,7 @@ class AppController extends ChangeNotifier {
         _notify();
         return;
       }
+      await pruneExpiredAutoRules();
       final now = nowSeconds();
       _answered.prune(now);
       _pruneSignals(now);
@@ -708,7 +751,10 @@ class AppController extends ChangeNotifier {
                 final finalState = _requestFinals[pending.key];
                 if (finalState == null ||
                     finalState == RequestFinalState.unconfirmed) {
-                  found[pending.key] = pending;
+                  final autoHandled = await _tryAutoApprove(pending);
+                  if (!autoHandled) {
+                    found[pending.key] = pending;
+                  }
                 }
               }
             } on ProtocolException {
@@ -1200,6 +1246,7 @@ class AppController extends ChangeNotifier {
     _requestFinals.removeWhere((key, _) => key.startsWith(prefix));
     _requestFinalExpiry.removeWhere((key, _) => key.startsWith(prefix));
     _requestFinalApproving.removeWhere((key, _) => key.startsWith(prefix));
+    _autoApprovedKeys.removeWhere((key) => key.startsWith(prefix));
   }
 
   Future<bool> unpairPending(PendingPairing pending) async {
@@ -1280,24 +1327,25 @@ class AppController extends ChangeNotifier {
         ..addAll(previousResponses);
       throw const CredentialException('secureStore');
     }
-    if (_pairings.isEmpty && _pendingPairings.isEmpty) {
-      try {
+    try {
+      await security.deleteAutoKey(mailbox: pairing.mailbox);
+      if (_pairings.isEmpty && _pendingPairings.isEmpty) {
         await security.deletePhoneKey();
-      } catch (_) {
-        _pairings = previousPairings;
-        _pending = previousPending;
-        _answered = previousAnswered;
-        _pendingResponses
-          ..clear()
-          ..addAll(previousResponses);
-        try {
-          await _persist();
-        } catch (_) {
-          // Se conserva en memoria el estado restaurado.
-        }
-        _notify();
-        throw const CredentialException('keyDeleteFailed');
       }
+    } catch (_) {
+      _pairings = previousPairings;
+      _pending = previousPending;
+      _answered = previousAnswered;
+      _pendingResponses
+        ..clear()
+        ..addAll(previousResponses);
+      try {
+        await _persist();
+      } catch (_) {
+        // Se conserva en memoria el estado restaurado.
+      }
+      _notify();
+      throw const CredentialException('keyDeleteFailed');
     }
     _forgetMailboxRuntime(pairing.mailbox);
     _notify();
@@ -1386,6 +1434,7 @@ class AppController extends ChangeNotifier {
         _requestFinals.remove(key);
         _requestFinalApproving.remove(key);
         _signedDecisions.remove(key);
+        _autoApprovedKeys.remove(key);
         return true;
       }
       return false;
@@ -1483,15 +1532,71 @@ class AppController extends ChangeNotifier {
     return signed.single == _decisionForFinal(finalState);
   }
 
+  Future<void> _applyConfirmedDelivery(
+    String mailbox,
+    String? autoKeySent,
+  ) async {
+    if (autoKeySent == null) {
+      return;
+    }
+    String? delivered;
+    if (autoKeySent.isNotEmpty) {
+      try {
+        final current = await security.getAutoKeySpki(mailbox: mailbox);
+        if (current != null &&
+            constantTimeEquals(utf8Bytes(b64Encode(current)), utf8Bytes(autoKeySent))) {
+          delivered = autoKeySent;
+        }
+      } catch (_) {
+        delivered = null;
+      }
+    }
+    final index = _pairings.indexWhere((pairing) => pairing.mailbox == mailbox);
+    if (index < 0) {
+      return;
+    }
+    final pairing = _pairings[index];
+    if (pairing.activeDeliveredAutoKey == delivered) {
+      return;
+    }
+    final updated = List<StoredPairing>.of(_pairings);
+    updated[index] = pairing.copyWith(
+      deliveredAutoKey: delivered,
+      clearDeliveredAutoKey: delivered == null,
+    );
+    _pairings = updated;
+  }
+
+  Future<void> _notifyAutoDelivered(AutoDeliveryNotice notice) async {
+    try {
+      await push.notifyAutoDelivered(
+        credentialNames: notice.credentialNames,
+        pcName: notice.pcName,
+        mailbox: notice.mailbox,
+        requestId: notice.requestId,
+      );
+    } catch (_) {
+      // El aviso es posterior; un fallo no cambia la respuesta ya enviada.
+    }
+  }
+
   Future<SubmitResult> _finishConfirmedResponse(
     PendingRequest request,
-    RequestFinalState finalOnSent,
-  ) async {
+    RequestFinalState finalOnSent, {
+    String? autoKeySent,
+    AutoDeliveryNotice? notice,
+  }) async {
     final key = request.key;
     _markAnswered(request);
     _pendingResponses.remove(key);
+    if (finalOnSent == RequestFinalState.approved) {
+      await _applyConfirmedDelivery(request.mailbox, autoKeySent);
+    }
     _setFinal(key, finalOnSent, request.expiresAt);
     await _persistResolution();
+    if (notice != null) {
+      await _notifyAutoDelivered(notice);
+    }
     _notify();
     return const SubmitResult(SubmitOutcome.sent);
   }
@@ -1569,6 +1674,7 @@ class AppController extends ChangeNotifier {
     _PendingUpload pending,
     RequestFinalState finalState, {
     required bool confirmedDecision,
+    bool confirmedDelivery = false,
   }) async {
     final key = pending.request.key;
     _pendingUploads.remove(key);
@@ -1578,7 +1684,16 @@ class AppController extends ChangeNotifier {
     if (confirmedDecision) {
       _setFinal(key, finalState, pending.request.expiresAt);
     }
+    if (confirmedDelivery && finalState == RequestFinalState.approved) {
+      await _applyConfirmedDelivery(
+        pending.request.mailbox,
+        pending.autoKeySent,
+      );
+    }
     await _persistResolution();
+    if (confirmedDelivery && pending.autoNotice != null) {
+      await _notifyAutoDelivered(pending.autoNotice!);
+    }
     _notify();
   }
 
@@ -1597,6 +1712,8 @@ class AppController extends ChangeNotifier {
     PendingRequest request,
     WireResponse wire, {
     required RequestFinalState finalOnSent,
+    String? autoKeySent,
+    AutoDeliveryNotice? autoNotice,
   }) {
     final key = request.key;
     _requestFinals.remove(key);
@@ -1606,6 +1723,8 @@ class AppController extends ChangeNotifier {
       request: request,
       wire: wire,
       finalOnSent: finalOnSent,
+      autoKeySent: autoKeySent,
+      autoNotice: autoNotice,
     );
     _pendingUploads[key] = pending;
     _scheduleRetry(pending);
@@ -1679,6 +1798,7 @@ class AppController extends ChangeNotifier {
             pending,
             pending.finalOnSent,
             confirmedDecision: true,
+            confirmedDelivery: true,
           );
         case ResponseUploadResult.alreadyAnswered:
           await _confirmPendingUpload(
@@ -1735,6 +1855,8 @@ class AppController extends ChangeNotifier {
     PendingRequest request,
     WireResponse wire, {
     required RequestFinalState finalOnSent,
+    String? autoKeySent,
+    AutoDeliveryNotice? autoNotice,
   }) async {
     Keys keys;
     try {
@@ -1754,7 +1876,12 @@ class AppController extends ChangeNotifier {
       );
       switch (result) {
         case ResponseUploadResult.sent:
-          return await _finishConfirmedResponse(request, finalOnSent);
+          return await _finishConfirmedResponse(
+            request,
+            finalOnSent,
+            autoKeySent: autoKeySent,
+            notice: autoNotice,
+          );
         case ResponseUploadResult.alreadyAnswered:
           return await _handleFirstSendAlreadyAnswered(request, finalOnSent);
         case ResponseUploadResult.expired:
@@ -1763,7 +1890,13 @@ class AppController extends ChangeNotifier {
       }
     } on WorkerException catch (error) {
       if (_isUncertainWorkerError(error)) {
-        _queuePendingUpload(request, wire, finalOnSent: finalOnSent);
+        _queuePendingUpload(
+          request,
+          wire,
+          finalOnSent: finalOnSent,
+          autoKeySent: autoKeySent,
+          autoNotice: autoNotice,
+        );
         return const SubmitResult(SubmitOutcome.uncertain);
       }
       if (error.kind == WorkerErrorKind.conflict) {
@@ -1931,6 +2064,7 @@ class AppController extends ChangeNotifier {
     if (type != null && type != inputTypeSecret && type != inputTypeText) {
       throw const CredentialException('invalidType');
     }
+    await pruneExpiredAutoRules();
     final pairingBefore = pairingForMailbox(mailbox);
     final existing = pairingBefore?.credentialByName(name);
     if (pairingBefore == null || existing == null) {
@@ -1943,6 +2077,13 @@ class AppController extends ChangeNotifier {
       // Pasar a visible exige un valor nuevo; no se expone el secreto guardado.
       throw const CredentialException('newValueRequired');
     }
+    final now = nowSeconds();
+    final deleteAutoKey =
+        existing.autoRule != null &&
+        !pairingBefore.credentials.any(
+          (credential) =>
+              credential.name != name && _isRuleActive(credential, now),
+        );
     final bytes = _validateCredentialValue(value);
     try {
       final cipher = await security.encryptCredential(
@@ -1951,27 +2092,33 @@ class AppController extends ChangeNotifier {
         prompt: 'Reemplazar credencial',
         createIfMissing: _canCreateCredentialKey,
       );
-      await _storeCredentialUpdate(mailbox, (pairing) {
-        final credentials = <StoredCredential>[];
-        for (final credential in pairing.credentials) {
-          if (credential.name == name) {
-            credentials.add(
-              credential.copyWith(
-                cipher: cipher,
-                savedAt: nowSeconds(),
-                type: newType,
-                clearLastUsed: true,
-                pairs: const <CredentialPair>[],
-              ),
-            );
-          } else {
-            credentials.add(credential);
+      await _updatePairing(
+        mailbox,
+        deleteAutoKey: deleteAutoKey,
+        update: (pairing) {
+          final credentials = <StoredCredential>[];
+          for (final credential in pairing.credentials) {
+            if (credential.name == name) {
+              credentials.add(
+                credential.copyWith(
+                  cipher: cipher,
+                  savedAt: nowSeconds(),
+                  type: newType,
+                  clearLastUsed: true,
+                  pairs: const <CredentialPair>[],
+                  clearAutoRule: true,
+                ),
+              );
+            } else {
+              credentials.add(credential);
+            }
           }
-        }
-        return pairing.copyWith(
-          credentials: List<StoredCredential>.unmodifiable(credentials),
-        );
-      });
+          return pairing.copyWith(
+            credentials: List<StoredCredential>.unmodifiable(credentials),
+            clearDeliveredAutoKey: deleteAutoKey,
+          );
+        },
+      );
     } on SecurityException catch (error) {
       if (error.code == 'changed') {
         _flagRepair();
@@ -2042,6 +2189,7 @@ class AppController extends ChangeNotifier {
     if (!isCredentialNameAvailable(mailbox, newName)) {
       throw const CredentialException('duplicateName');
     }
+    await pruneExpiredAutoRules();
     final pairing = pairingForMailbox(mailbox);
     final credential = pairing?.credentialByName(oldName);
     if (pairing == null || credential == null) {
@@ -2054,11 +2202,30 @@ class AppController extends ChangeNotifier {
         newAad: credentialAad(mailbox, newName),
         prompt: 'Renombrar credencial',
       );
+      AutoRule? renamedRule;
+      final existingRule = credential.autoRule;
+      if (existingRule != null) {
+        final ruleCipher = await security.reencryptAutoRule(
+          ciphertext: existingRule.cipher,
+          oldAad: autoRuleAad(mailbox, oldName),
+          newAad: autoRuleAad(mailbox, newName),
+        );
+        renamedRule = AutoRule(
+          expiresAt: existingRule.expiresAt,
+          cipher: ruleCipher,
+        );
+      }
       await _storeCredentialUpdate(mailbox, (current) {
         final credentials = <StoredCredential>[];
         for (final item in current.credentials) {
           if (item.name == oldName) {
-            credentials.add(item.copyWith(name: newName, cipher: cipher));
+            credentials.add(
+              item.copyWith(
+                name: newName,
+                cipher: cipher,
+                autoRule: renamedRule,
+              ),
+            );
           } else {
             credentials.add(item);
           }
@@ -2082,16 +2249,571 @@ class AppController extends ChangeNotifier {
     if (storageBlocked) {
       throw const CredentialException('stateUnavailable');
     }
-    if (!hasCredential(mailbox, name)) {
+    await pruneExpiredAutoRules();
+    final pairing = pairingForMailbox(mailbox);
+    final existing = pairing?.credentialByName(name);
+    if (pairing == null || existing == null) {
       return;
     }
-    await _storeCredentialUpdate(mailbox, (pairing) {
-      return pairing.copyWith(
-        credentials: List<StoredCredential>.unmodifiable(
-          pairing.credentials.where((credential) => credential.name != name),
-        ),
-      );
+    final now = nowSeconds();
+    final deleteAutoKey =
+        existing.autoRule != null &&
+        !pairing.credentials.any(
+          (credential) =>
+              credential.name != name && _isRuleActive(credential, now),
+        );
+    await _updatePairing(
+      mailbox,
+      deleteAutoKey: deleteAutoKey,
+      update: (current) {
+        return current.copyWith(
+          credentials: List<StoredCredential>.unmodifiable(
+            current.credentials.where((credential) => credential.name != name),
+          ),
+          clearDeliveredAutoKey: deleteAutoKey,
+        );
+      },
+    );
+  }
+
+  bool _isRuleActive(StoredCredential credential, int nowSeconds) {
+    final rule = credential.autoRule;
+    return rule != null && rule.isActiveAt(nowSeconds);
+  }
+
+  bool _hasExpiredAutoRules(int nowSeconds) {
+    for (final pairing in _pairings) {
+      for (final credential in pairing.credentials) {
+        final rule = credential.autoRule;
+        if (rule != null && !rule.isActiveAt(nowSeconds)) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  /// Quita reglas vencidas, sus copias cifradas y `phAuto` si ya no queda
+  /// ninguna regla vigente en el emparejamiento.
+  Future<void> pruneExpiredAutoRules() {
+    final current = _autoRulePruneFuture;
+    if (current != null) {
+      return current;
+    }
+    late final Future<void> future;
+    future = _doPruneExpiredAutoRules().whenComplete(() {
+      if (identical(_autoRulePruneFuture, future)) {
+        _autoRulePruneFuture = null;
+      }
     });
+    _autoRulePruneFuture = future;
+    return future;
+  }
+
+  Future<void> _doPruneExpiredAutoRules() async {
+    if (storageBlocked) {
+      return;
+    }
+    final now = nowSeconds();
+    if (!_hasExpiredAutoRules(now)) {
+      return;
+    }
+    final previous = _pairings;
+    final next = <StoredPairing>[];
+    final mailboxesToDeleteKey = <String>{};
+    for (final pairing in _pairings) {
+      final credentials = <StoredCredential>[];
+      var expiring = false;
+      var stillActive = false;
+      for (final credential in pairing.credentials) {
+        final rule = credential.autoRule;
+        if (rule != null && !rule.isActiveAt(now)) {
+          credentials.add(credential.copyWith(clearAutoRule: true));
+          expiring = true;
+        } else {
+          if (rule != null) {
+            stillActive = true;
+          }
+          credentials.add(credential);
+        }
+      }
+      if (!expiring) {
+        next.add(pairing);
+        continue;
+      }
+      var updated = pairing.copyWith(
+        credentials: List<StoredCredential>.unmodifiable(credentials),
+      );
+      if (!stillActive) {
+        updated = updated.copyWith(clearDeliveredAutoKey: true);
+        mailboxesToDeleteKey.add(pairing.mailbox);
+      }
+      next.add(updated);
+    }
+    _pairings = next;
+    try {
+      await _persist();
+    } catch (_) {
+      _pairings = previous;
+      return;
+    }
+    for (final mailbox in mailboxesToDeleteKey) {
+      try {
+        await security.deleteAutoKey(mailbox: mailbox);
+      } catch (_) {
+        // Sin reglas vigentes no hay respuesta automática posible.
+      }
+    }
+    _notify();
+  }
+
+  Future<void> _updatePairing(
+    String mailbox, {
+    required StoredPairing Function(StoredPairing current) update,
+    required bool deleteAutoKey,
+  }) async {
+    final index = _pairings.indexWhere((pairing) => pairing.mailbox == mailbox);
+    if (index < 0) {
+      throw const CredentialException('missingPairing');
+    }
+    final previous = _pairings;
+    final next = List<StoredPairing>.of(_pairings);
+    next[index] = update(next[index]);
+    _pairings = next;
+    try {
+      await _persist();
+    } catch (_) {
+      _pairings = previous;
+      throw const CredentialException('secureStore');
+    }
+    if (deleteAutoKey) {
+      try {
+        await security.deleteAutoKey(mailbox: mailbox);
+      } catch (_) {
+        _pairings = previous;
+        try {
+          await _persist();
+        } catch (_) {
+          // Se conserva en memoria el estado restaurado.
+        }
+        _notify();
+        throw const CredentialException('keyDeleteFailed');
+      }
+    }
+    _notify();
+  }
+
+  AutoRule? autoRuleFor(String mailbox, String name) {
+    return pairingForMailbox(mailbox)?.credentialByName(name)?.autoRule;
+  }
+
+  bool isAutoRuleActive(String mailbox, String name) {
+    final pairing = pairingForMailbox(mailbox);
+    if (pairing == null) {
+      return false;
+    }
+    final credential = pairing.credentialByName(name);
+    return credential != null && _isRuleActive(credential, nowSeconds());
+  }
+
+  Future<void> enableAutoRule({
+    required String mailbox,
+    required String name,
+    int? durationSeconds,
+  }) async {
+    if (storageBlocked) {
+      throw const CredentialException('stateUnavailable');
+    }
+    if (durationSeconds != null &&
+        !autoRuleDurationOptions.contains(durationSeconds)) {
+      throw const CredentialException('invalidDuration');
+    }
+    await pruneExpiredAutoRules();
+    final pairing = pairingForMailbox(mailbox);
+    final credential = pairing?.credentialByName(name);
+    if (pairing == null || credential == null) {
+      throw const CredentialException('missing');
+    }
+    final prompt = 'Entregar ${credential.name} sin preguntar';
+    final auth = await security.confirmBiometric(prompt: prompt);
+    if (!auth.succeeded) {
+      final code = auth.errorCode ?? 'error';
+      if (code == 'changed') {
+        _flagRepair();
+      }
+      throw CredentialException(
+        _mappedSecurityError(SecurityException(code)),
+      );
+    }
+    Uint8List? plain;
+    final String autoCipher;
+    try {
+      try {
+        plain = await security.decryptCredential(
+          ciphertext: credential.cipher,
+          aad: credentialAad(mailbox, name),
+          prompt: prompt,
+        );
+        if (plain.isEmpty) {
+          throw const CredentialException('empty');
+        }
+        autoCipher = await security.encryptAutoRule(
+          value: plain,
+          aad: autoRuleAad(mailbox, name),
+        );
+      } on SecurityException catch (error) {
+        if (error.code == 'changed') {
+          _flagRepair();
+        }
+        throw CredentialException(_mappedSecurityError(error));
+      }
+    } finally {
+      zeroBytes(plain);
+    }
+    final now = nowSeconds();
+    final expiresAt = durationSeconds == null ? null : now + durationSeconds;
+    Uint8List? spki;
+    var createdNewKey = false;
+    try {
+      spki = await security.getAutoKeySpki(mailbox: mailbox);
+      if (spki == null) {
+        spki = await security.ensureAutoKey(mailbox: mailbox);
+        createdNewKey = true;
+      }
+    } on SecurityException catch (error) {
+      if (error.code == 'changed') {
+        _flagRepair();
+      }
+      throw CredentialException(_mappedSecurityError(error));
+    }
+    if (!isValidP256Spki(spki)) {
+      if (createdNewKey) {
+        try {
+          await security.deleteAutoKey(mailbox: mailbox);
+        } catch (_) {
+          // Nada que liberar.
+        }
+      }
+      throw const CredentialException('error');
+    }
+    final spkiB64 = b64Encode(spki);
+    final current = pairingForMailbox(mailbox);
+    if (current == null) {
+      if (createdNewKey) {
+        try {
+          await security.deleteAutoKey(mailbox: mailbox);
+        } catch (_) {
+          // Nada que liberar.
+        }
+      }
+      throw const CredentialException('missingPairing');
+    }
+    final invalidateDelivered =
+        createdNewKey ||
+        (current.activeDeliveredAutoKey != null &&
+            current.activeDeliveredAutoKey != spkiB64);
+    try {
+      await _updatePairing(
+        mailbox,
+        deleteAutoKey: false,
+        update: (pairing) {
+          final credentials = <StoredCredential>[];
+          for (final item in pairing.credentials) {
+            if (item.name == name) {
+              credentials.add(
+                item.copyWith(
+                  autoRule: AutoRule(expiresAt: expiresAt, cipher: autoCipher),
+                ),
+              );
+            } else {
+              credentials.add(item);
+            }
+          }
+          return pairing.copyWith(
+            credentials: List<StoredCredential>.unmodifiable(credentials),
+            clearDeliveredAutoKey: invalidateDelivered,
+          );
+        },
+      );
+    } on CredentialException {
+      if (createdNewKey) {
+        try {
+          await security.deleteAutoKey(mailbox: mailbox);
+        } catch (_) {
+          // La regla no quedó guardada.
+        }
+      }
+      rethrow;
+    }
+  }
+
+  Future<void> removeAutoRule({
+    required String mailbox,
+    required String name,
+  }) async {
+    if (storageBlocked) {
+      throw const CredentialException('stateUnavailable');
+    }
+    await pruneExpiredAutoRules();
+    final pairing = pairingForMailbox(mailbox);
+    final credential = pairing?.credentialByName(name);
+    if (pairing == null || credential == null) {
+      throw const CredentialException('missing');
+    }
+    if (credential.autoRule == null) {
+      return;
+    }
+    final now = nowSeconds();
+    final remainingActive = pairing.credentials.any(
+      (item) => item.name != name && _isRuleActive(item, now),
+    );
+    await _updatePairing(
+      mailbox,
+      deleteAutoKey: !remainingActive,
+      update: (current) {
+        final credentials = <StoredCredential>[];
+        for (final item in current.credentials) {
+          if (item.name == name) {
+            credentials.add(item.copyWith(clearAutoRule: true));
+          } else {
+            credentials.add(item);
+          }
+        }
+        return current.copyWith(
+          credentials: List<StoredCredential>.unmodifiable(credentials),
+          clearDeliveredAutoKey: !remainingActive,
+        );
+      },
+    );
+  }
+
+  Future<void> _invalidateDeliveredAutoKey(String mailbox) async {
+    final index = _pairings.indexWhere((pairing) => pairing.mailbox == mailbox);
+    if (index < 0) {
+      return;
+    }
+    final pairing = _pairings[index];
+    if (pairing.activeDeliveredAutoKey == null) {
+      return;
+    }
+    final next = List<StoredPairing>.of(_pairings);
+    next[index] = pairing.copyWith(clearDeliveredAutoKey: true);
+    _pairings = next;
+    try {
+      await _persist();
+    } catch (_) {
+      // En memoria ya quedó invalidada; sin reglas no se responde solo.
+    }
+    _notify();
+  }
+
+  Future<bool> _tryAutoApprove(PendingRequest pending) async {
+    final payload = pending.payload;
+    if (payload.v != requestVersionV2) {
+      return false;
+    }
+    if (payload.inputs.isEmpty) {
+      return false;
+    }
+    if (!payload.inputs.every((input) => input.saved.isNotEmpty)) {
+      return false;
+    }
+    if (storageBlocked || _requiresRepair) {
+      return false;
+    }
+    final key = pending.key;
+    if (_requestFinals.containsKey(key) ||
+        isResponsePending(pending.mailbox, pending.id)) {
+      return false;
+    }
+    final now = nowSeconds();
+    if (now >= pending.expiresAt) {
+      return false;
+    }
+    if (_answered.isAnswered(pending.mailbox, pending.id, now)) {
+      return false;
+    }
+    if (_hasOppositeSignedDecision(pending, RequestFinalState.approved)) {
+      return false;
+    }
+    final pairing = pairingForMailbox(pending.mailbox);
+    if (pairing == null) {
+      return false;
+    }
+    for (final input in payload.inputs) {
+      final credential = pairing.credentialByName(input.saved);
+      if (credential == null || !_isRuleActive(credential, now)) {
+        return false;
+      }
+      if (input.type == inputTypeText &&
+          credential.type != inputTypeText) {
+        return false;
+      }
+    }
+    final delivered = pairing.activeDeliveredAutoKey;
+    if (delivered == null) {
+      return false;
+    }
+    Uint8List? currentSpki;
+    try {
+      currentSpki = await security.getAutoKeySpki(mailbox: pending.mailbox);
+    } on SecurityException {
+      currentSpki = null;
+    }
+    if (currentSpki == null) {
+      await _invalidateDeliveredAutoKey(pending.mailbox);
+      return false;
+    }
+    final currentSpkiB64 = b64Encode(currentSpki);
+    if (!constantTimeEquals(
+      utf8Bytes(currentSpkiB64),
+      utf8Bytes(delivered),
+    )) {
+      await _invalidateDeliveredAutoKey(pending.mailbox);
+      return false;
+    }
+    if (!_activeResponses.add(key)) {
+      return false;
+    }
+    try {
+      final decidedAt = nowSeconds();
+      if (decidedAt >= pending.expiresAt) {
+        return false;
+      }
+      final currentPairing = pairingForMailbox(pending.mailbox);
+      if (currentPairing == null) {
+        return false;
+      }
+      final values = <String>[];
+      for (final input in payload.inputs) {
+        final credential = currentPairing.credentialByName(input.saved);
+        if (credential == null) {
+          return false;
+        }
+        final rule = credential.autoRule;
+        if (rule == null || !rule.isActiveAt(decidedAt)) {
+          return false;
+        }
+        if (input.type == inputTypeText &&
+            credential.type != inputTypeText) {
+          return false;
+        }
+        final Uint8List plain;
+        try {
+          plain = await security.decryptAutoRule(
+            ciphertext: rule.cipher,
+            aad: autoRuleAad(pending.mailbox, credential.name),
+          );
+        } on SecurityException {
+          return false;
+        }
+        try {
+          if (plain.contains(0)) {
+            return false;
+          }
+          final value = _decodeUtf8(plain);
+          if (value == null || value.isEmpty) {
+            return false;
+          }
+          values.add(value);
+        } finally {
+          plain.fillRange(0, plain.length, 0);
+        }
+      }
+      if (_isCancelledByPc(pending)) {
+        return false;
+      }
+      if (utf8.encode(jsonEncode(values)).length > maxValuesBytes) {
+        return false;
+      }
+      PreparedApproval prepared;
+      try {
+        prepared = await prepareApproval(
+          mailbox: pending.mailbox,
+          request: pending.request,
+          decidedAt: decidedAt,
+          values: values,
+          remember: 0,
+          autoKey: '',
+        );
+      } on ProtocolException {
+        return false;
+      }
+      if (_isCancelledByPc(pending)) {
+        return false;
+      }
+      if (nowSeconds() >= pending.expiresAt) {
+        return false;
+      }
+      final signOutcome = await security.signWithAutoKey(
+        mailbox: pending.mailbox,
+        data: prepared.signingMessage,
+      );
+      if (!signOutcome.succeeded) {
+        return false;
+      }
+      final WireResponse wire;
+      try {
+        wire = completeApproval(
+          prepared,
+          signOutcome.signature!,
+          alg: algES256A,
+        );
+      } on ProtocolException {
+        return false;
+      }
+      final choices = <_OwnedChoice>[
+        for (final input in payload.inputs)
+          _OwnedChoice(credentialName: input.saved, typed: null, save: false),
+      ];
+      final credentialNames = <String>[];
+      final seenNames = <String>{};
+      for (final input in payload.inputs) {
+        if (seenNames.add(input.saved)) {
+          credentialNames.add(input.saved);
+        }
+      }
+      final notice = AutoDeliveryNotice(
+        mailbox: pending.mailbox,
+        requestId: pending.id,
+        pcName: pending.pairing.pcName,
+        credentialNames: List<String>.unmodifiable(credentialNames),
+      );
+      _recordSignedDecision(key, RequestFinalState.approved);
+      var signedUnsent = true;
+      try {
+        final persisted = await _persistResponseBeforeSend(
+          pending,
+          RequestFinalState.approved,
+          applyBeforePersist: () => _applyCredentialUsage(
+            mailbox: pending.mailbox,
+            payload: payload,
+            choices: choices,
+            pendingSaves: const <_PendingCredentialSave>[],
+            decidedAt: decidedAt,
+          ),
+        );
+        if (!persisted) {
+          _signedDecisions.remove(key);
+          return false;
+        }
+        signedUnsent = false;
+        await _upload(
+          pending,
+          wire,
+          finalOnSent: RequestFinalState.approved,
+          autoNotice: notice,
+        );
+        _autoApprovedKeys.add(key);
+        return true;
+      } finally {
+        if (signedUnsent) {
+          _signedDecisions.remove(key);
+        }
+      }
+    } finally {
+      _activeResponses.remove(key);
+    }
   }
 
   // ------------------------------------------------------------------
@@ -2125,6 +2847,28 @@ class AppController extends ChangeNotifier {
       default:
         return const SubmitResult(SubmitOutcome.failed);
     }
+  }
+
+  void _clearStaleDeliveredBeforeApproval(
+    String mailbox,
+    String autoKeyField,
+    bool hasActiveRules,
+  ) {
+    if (!hasActiveRules || autoKeyField.isEmpty) {
+      return;
+    }
+    final index = _pairings.indexWhere((pairing) => pairing.mailbox == mailbox);
+    if (index < 0) {
+      return;
+    }
+    final pairing = _pairings[index];
+    if (pairing.activeDeliveredAutoKey == null ||
+        pairing.activeDeliveredAutoKey == autoKeyField) {
+      return;
+    }
+    final updated = List<StoredPairing>.of(_pairings);
+    updated[index] = pairing.copyWith(clearDeliveredAutoKey: true);
+    _pairings = updated;
   }
 
   void _applyCredentialUsage({
@@ -2203,11 +2947,14 @@ class AppController extends ChangeNotifier {
   Future<SubmitResult> approve({
     required PendingRequest request,
     List<ApprovalInputChoice>? choices,
+    int remember = 0,
   }) async {
     var authorized = false;
     var finished = false;
     var signedUnsent = false;
     var reserved = false;
+    var autoKeyField = '';
+    var hasActiveRulesForApproval = false;
     final decrypted = <Uint8List>[];
     final ownedCopies = <Uint8List>[];
     final inputs = request.payload.inputs;
@@ -2234,6 +2981,20 @@ class AppController extends ChangeNotifier {
         return const SubmitResult(
           SubmitOutcome.failed,
           'No se pudieron leer los datos guardados.',
+        );
+      }
+      if (remember < 0 || remember > maxRememberSeconds) {
+        return const SubmitResult(
+          SubmitOutcome.invalidInput,
+          'El tiempo para recordar en el PC no es válido.',
+        );
+      }
+      if (remember != 0 &&
+          (request.payload.v != requestVersionV2 ||
+              request.payload.inputs.every((input) => input.saved.isEmpty))) {
+        return const SubmitResult(
+          SubmitOutcome.invalidInput,
+          'No se puede recordar esta solicitud en el PC.',
         );
       }
       final now = nowSeconds();
@@ -2459,6 +3220,28 @@ class AppController extends ChangeNotifier {
       if (_isCancelledByPc(request)) {
         return const SubmitResult(SubmitOutcome.cancelledByPc);
       }
+      if (request.payload.v == requestVersionV2) {
+        final pairingForAuto = pairingForMailbox(request.mailbox);
+        if (pairingForAuto == null) {
+          return const SubmitResult(SubmitOutcome.requiresRepair);
+        }
+        hasActiveRulesForApproval = pairingForAuto.credentials.any(
+          (credential) => _isRuleActive(credential, nowSeconds()),
+        );
+        if (hasActiveRulesForApproval) {
+          try {
+            final spki = await security.ensureAutoKey(
+              mailbox: request.mailbox,
+            );
+            if (!isValidP256Spki(spki)) {
+              return const SubmitResult(SubmitOutcome.failed);
+            }
+            autoKeyField = b64Encode(spki);
+          } on SecurityException catch (error) {
+            return await _handleCredentialSecurityFailure(error);
+          }
+        }
+      }
       PreparedApproval prepared;
       try {
         if (inputs.isNotEmpty) {
@@ -2476,6 +3259,8 @@ class AppController extends ChangeNotifier {
           request: request.request,
           decidedAt: decidedAt,
           values: inputs.isEmpty ? null : values,
+          remember: request.payload.v == requestVersionV2 ? remember : 0,
+          autoKey: request.payload.v == requestVersionV2 ? autoKeyField : '',
         );
         if (_isCancelledByPc(request)) {
           return const SubmitResult(SubmitOutcome.cancelledByPc);
@@ -2509,13 +3294,20 @@ class AppController extends ChangeNotifier {
         final persisted = await _persistResponseBeforeSend(
           request,
           RequestFinalState.approved,
-          applyBeforePersist: () => _applyCredentialUsage(
-            mailbox: request.mailbox,
-            payload: request.payload,
-            choices: usageChoices,
-            pendingSaves: pendingSaves,
-            decidedAt: decidedAt,
-          ),
+          applyBeforePersist: () {
+            _applyCredentialUsage(
+              mailbox: request.mailbox,
+              payload: request.payload,
+              choices: usageChoices,
+              pendingSaves: pendingSaves,
+              decidedAt: decidedAt,
+            );
+            _clearStaleDeliveredBeforeApproval(
+              request.mailbox,
+              autoKeyField,
+              hasActiveRulesForApproval,
+            );
+          },
         );
         if (!persisted) {
           return const SubmitResult(
@@ -2528,6 +3320,9 @@ class AppController extends ChangeNotifier {
           request,
           wire,
           finalOnSent: RequestFinalState.approved,
+          autoKeySent: request.payload.v == requestVersionV2
+              ? autoKeyField
+              : null,
         );
       } on ProtocolException {
         return const SubmitResult(SubmitOutcome.failed);
