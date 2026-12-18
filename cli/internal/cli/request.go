@@ -17,6 +17,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/oxakromax/vistobueno/cli/internal/agent"
 	"github.com/oxakromax/vistobueno/cli/internal/config"
 	"github.com/oxakromax/vistobueno/cli/internal/desktop"
 	"github.com/oxakromax/vistobueno/cli/internal/proc"
@@ -791,16 +792,63 @@ func (a *app) executeRequest(opts requestOptions) int {
 		}
 	}
 
+	// Con la bóveda del escritorio abierta, este mismo PC también ofrece una
+	// ventana para responder. Gana la primera respuesta; la otra se cancela.
+	pollCtx, pollCancel := context.WithCancel(ctx)
+	defer pollCancel()
+	localCtx, stopLocal := context.WithCancel(ctx)
+	defer stopLocal()
+	localDone := make(chan agent.LocalDecision, 1)
+	if a.deps.Local != nil {
+		lreq := agent.LocalRequest{
+			Mailbox:   cfg.Mailbox,
+			Reason:    req.Reason,
+			Requester: req.Requester,
+			Command:   req.Command,
+			Cwd:       req.Cwd,
+			Inputs:    pending.Inputs,
+			Expires:   time.Unix(pending.Expires, 0),
+		}
+		go func() {
+			d, err := a.deps.Local.ApproveLocal(localCtx, lreq)
+			if err == nil && localCtx.Err() == nil {
+				localDone <- d
+				pollCancel()
+			}
+		}()
+	}
+	checkLocal := func() (int, bool) {
+		select {
+		case d := <-localDone:
+			if !d.Approved {
+				return a.fail(ExitDenied, "La solicitud fue rechazada en el escritorio de este PC."), true
+			}
+			if len(d.Values) != len(pending.Inputs) {
+				return a.fail(ExitVerification, "La respuesta del escritorio no pasó la verificación; no se ejecutó el comando."), true
+			}
+			fmt.Fprintln(a.streams.Err, "Aprobado en el escritorio de este PC.")
+			return deliver(pending.Inputs, d.Values, cleanup), true
+		default:
+			return 0, false
+		}
+	}
+
 	var waitBackoff time.Duration
 	for {
 		if sig := watcher.Pending(); sig != nil {
 			return sigwatch.ExitCodeForSignal(sig)
 		}
+		if code, ok := checkLocal(); ok {
+			return code
+		}
 		if a.deps.Now().Unix() >= pending.Expires {
 			return a.fail(ExitExpired, "La solicitud venció.")
 		}
-		res, isPending, err := client.GetResponse(ctx, ident.PCToken, cfg.Mailbox, pending.ID)
+		res, isPending, err := client.GetResponse(pollCtx, ident.PCToken, cfg.Mailbox, pending.ID)
 		if err != nil {
+			if code, ok := checkLocal(); ok {
+				return code
+			}
 			if sig := watcher.Pending(); sig != nil {
 				return sigwatch.ExitCodeForSignal(sig)
 			}
@@ -844,7 +892,10 @@ func (a *app) executeRequest(opts requestOptions) int {
 				if remaining > 0 && remaining < sleepDur {
 					sleepDur = remaining
 				}
-				if err := a.sleep(ctx, sleepDur); err != nil {
+				if err := a.sleep(pollCtx, sleepDur); err != nil {
+					if code, ok := checkLocal(); ok {
+						return code
+					}
 					if sig := watcher.Pending(); sig != nil {
 						return sigwatch.ExitCodeForSignal(sig)
 					}
@@ -859,7 +910,10 @@ func (a *app) executeRequest(opts requestOptions) int {
 		}
 		waitBackoff = 0
 		if isPending {
-			if err := a.sleep(ctx, a.deps.PendingDelay); err != nil {
+			if err := a.sleep(pollCtx, a.deps.PendingDelay); err != nil {
+				if code, ok := checkLocal(); ok {
+					return code
+				}
 				if sig := watcher.Pending(); sig != nil {
 					return sigwatch.ExitCodeForSignal(sig)
 				}
@@ -870,6 +924,8 @@ func (a *app) executeRequest(opts requestOptions) int {
 		if a.deps.Now().Unix() >= pending.Expires {
 			return a.fail(ExitExpired, "La solicitud venció.")
 		}
+		// Llegó la respuesta del celular: se cierra la ventana del escritorio.
+		stopLocal()
 		result, err := pending.OpenResponseV2(ident.Keys, ident.PhoneSPKI, savedAutoKey, *res, a.deps.Now())
 		if err != nil {
 			return a.fail(ExitVerification, "La respuesta no pasó la verificación; no se ejecutó el comando.")
@@ -902,7 +958,9 @@ func (a *app) executeRequest(opts requestOptions) int {
 		}
 		if result.Alg == protocol.AlgES256 && result.Remember > 0 && a.deps.Agent != nil {
 			expires := time.Unix(result.DecidedAt+result.Remember, 0)
-			if err := a.deps.Agent.Remember(ctx, cfg.Mailbox, pending.Inputs, result.Values, expires); err != nil {
+			if err := a.deps.Agent.Remember(ctx, cfg.Mailbox, pending.Inputs, result.Values, expires); errors.Is(err, agent.ErrNotRunning) {
+				fmt.Fprintln(a.streams.Err, "Aviso: 'vb agente' no está en ejecución; no se recordaron los valores en este PC.")
+			} else if err != nil {
 				fmt.Fprintln(a.streams.Err, "Aviso: no se pudieron guardar los valores recordados en este PC.")
 			}
 		}

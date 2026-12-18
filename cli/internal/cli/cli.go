@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/oxakromax/vistobueno/cli/internal/agent"
 	"github.com/oxakromax/vistobueno/cli/internal/config"
 	"github.com/oxakromax/vistobueno/cli/internal/desktop"
 	"github.com/oxakromax/vistobueno/cli/internal/worker"
@@ -58,6 +59,8 @@ type Deps struct {
 	Notify func(desktop.Notice) func()
 	// Agent habla con el proceso local `vb agente`. Nil significa sin agente.
 	Agent AgentClient
+	// Local muestra la ventana de aprobación del escritorio. Nil significa sin ventana.
+	Local LocalApprover
 }
 
 // DefaultDeps returns production defaults.
@@ -165,6 +168,8 @@ func Main(args []string) int {
 func productionDeps() *Deps {
 	d := DefaultDeps()
 	d.Notify = desktop.Notify
+	d.Agent = agentBridge{}
+	d.Local = agentBridge{}
 	return d
 }
 
@@ -193,6 +198,12 @@ func Run(args []string, streams Streams, deps *Deps) int {
 		return a.runStatus(args[1:])
 	case "desemparejar":
 		return a.runUnpair(args[1:])
+	case "agente":
+		return agent.RunAgente(context.Background(), args[1:], a.streams.In, a.streams.Out, a.streams.Err)
+	case "olvidar":
+		return agent.RunOlvidar(context.Background(), args[1:], a.streams.In, a.streams.Out, a.streams.Err)
+	case "boveda", "bóveda":
+		return agent.RunBoveda(context.Background(), args[1:], a.streams.In, a.streams.Out, a.streams.Err)
 	default:
 		return a.fail(ExitUsage, "comando desconocido. Usa 'vb --help'.")
 	}
@@ -230,6 +241,17 @@ Comandos:
   desemparejar [--solo-local]
       Borra el buzón en el Worker y el emparejamiento local. Con --solo-local
       borra solo lo local aunque el Worker no responda.
+
+  agente iniciar|desbloquear|bloquear|estado
+      Proceso local que recuerda valores aprobados con "Recordar en este PC" y
+      guarda la bóveda del escritorio. Con la bóveda desbloqueada, las
+      solicitudes de este PC también se pueden responder en una ventana.
+
+  olvidar [--buzon BUZON]
+      Borra los valores recordados por 'vb agente'.
+
+  boveda crear|agregar NOMBRE [--texto]|quitar NOMBRE|listar
+      Administra la bóveda del escritorio, cifrada con un PIN.
 
 Códigos de salida:
   0    éxito (si se ejecuta un comando, se devuelve su código tal cual)
