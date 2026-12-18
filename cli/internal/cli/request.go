@@ -596,6 +596,125 @@ func (a *app) executeRequest(opts requestOptions) int {
 		}
 		return a.fail(ExitUnpaired, "No se pudo leer la configuración local.")
 	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	watcher := sigwatch.New(cancel)
+	defer watcher.Stop()
+	defer cancel()
+
+	deliver := func(reqInputs []protocol.Input, values []string, cleanup func()) int {
+		switch opts.mode {
+		case modePreguntar:
+			result := make(map[string]string, len(reqInputs))
+			for i, in := range reqInputs {
+				if in.Type != protocol.TypeText {
+					return a.fail(ExitVerification, "La respuesta no pasó la verificación.")
+				}
+				result[in.Name] = values[i]
+			}
+			cleanup()
+			enc := json.NewEncoder(a.streams.Out)
+			enc.SetEscapeHTML(false)
+			if err := enc.Encode(result); err != nil {
+				return a.fail(ExitVerification, "No se pudo imprimir la respuesta.")
+			}
+			return ExitOK
+		case modeAprobar:
+			cleanup()
+			if !opts.hasCmd {
+				return ExitOK
+			}
+			if cur, err := hashExecutable(resolved); err != nil || cur != exeHash {
+				return a.fail(ExitVerification, "El ejecutable cambió o ya no se puede leer desde que se pidió; no se ejecutó el comando.")
+			}
+			a.warnStdinDiscarded()
+			spec := runner.Spec{Path: resolved, Args: opts.cmd[1:], Dir: cwd}
+			code, err := runner.Run(spec, nil, a.streams.Out, a.streams.Err, watcher)
+			if err != nil {
+				return a.fail(ExitUsage, "No se pudo ejecutar el comando %q.", resolved)
+			}
+			return code
+		default:
+			var envVars []runner.EnvVar
+			var secrets [][]byte
+			var stdinSecret []byte
+			hasStdin := false
+			for i, in := range reqInputs {
+				val := values[i]
+				switch in.Type {
+				case protocol.TypeSecret:
+					b := []byte(val)
+					secrets = append(secrets, b)
+					if opts.stdinIndex == i {
+						stdinSecret = b
+						hasStdin = true
+						continue
+					}
+					if bytes.IndexByte(b, 0) >= 0 {
+						return a.fail(ExitVerification, "El secreto contiene un byte NUL y no se puede pasar por variable de entorno.")
+					}
+					envVars = append(envVars, runner.EnvVar{Name: in.Name, Value: val})
+				case protocol.TypeText:
+					if bytes.IndexByte([]byte(val), 0) >= 0 {
+						return a.fail(ExitVerification, "Un valor contiene un byte NUL y no se puede pasar por variable de entorno.")
+					}
+					envVars = append(envVars, runner.EnvVar{Name: in.Name, Value: val})
+				default:
+					return a.fail(ExitVerification, "La respuesta no pasó la verificación.")
+				}
+			}
+			for _, s := range secrets {
+				if len(s) < 4 {
+					fmt.Fprintln(a.streams.Err, "Aviso: uno o más secretos tienen menos de 4 caracteres; no se ocultarán en la salida del comando.")
+					break
+				}
+			}
+			cleanup()
+			spec := runner.Spec{
+				Path:        resolved,
+				Args:        opts.cmd[1:],
+				Dir:         cwd,
+				Env:         envVars,
+				StdinSecret: stdinSecret,
+				HasStdin:    hasStdin,
+			}
+			if hasStdin {
+				spec.UnsetEnv = []string{"STDIN"}
+			} else {
+				a.warnStdinDiscarded()
+			}
+			if cur, err := hashExecutable(resolved); err != nil || cur != exeHash {
+				return a.fail(ExitVerification, "El ejecutable cambió o ya no se puede leer desde que se pidió; no se ejecutó el comando.")
+			}
+			code, err := runner.Run(spec, secrets, a.streams.Out, a.streams.Err, watcher)
+			if err != nil {
+				return a.fail(ExitUsage, "No se pudo ejecutar el comando %q.", resolved)
+			}
+			return code
+		}
+	}
+
+	// Si el agente local tiene todos los valores recordados, se usan sin
+	// contactar al Worker ni al celular. Cualquier fallo del agente se avisa
+	// sin detalles y se sigue el flujo normal.
+	if a.deps.Agent != nil && len(inputs) > 0 {
+		vals, ok, err := a.deps.Agent.Lookup(ctx, cfg.Mailbox, inputs)
+		if sig := watcher.Pending(); sig != nil {
+			return sigwatch.ExitCodeForSignal(sig)
+		}
+		if err != nil {
+			fmt.Fprintln(a.streams.Err, "Aviso: no se pudieron consultar los valores recordados en este PC.")
+		} else if ok {
+			if len(vals) != len(inputs) || !allInputsSaved(inputs) {
+				fmt.Fprintln(a.streams.Err, "Aviso: no se pudieron usar los valores recordados en este PC.")
+			} else {
+				fmt.Fprintln(a.streams.Err, "Usando valores recordados en este PC.")
+				a.showAutoNotice(inputs, command)
+				return deliver(inputs, vals, func() {})
+			}
+		}
+	}
+
 	ident, err := config.LoadIdentity(cfg)
 	if err != nil {
 		if errors.Is(err, config.ErrInvalidIdentity) {
@@ -617,6 +736,7 @@ func (a *app) executeRequest(opts requestOptions) int {
 
 	now := a.deps.Now()
 	req := protocol.Request{
+		V:         protocol.VersionV2,
 		Reason:    opts.reason,
 		Command:   command,
 		Inputs:    inputs,
@@ -630,11 +750,6 @@ func (a *app) executeRequest(opts requestOptions) int {
 	if err != nil {
 		return a.fail(ExitVerification, "No se pudo preparar la solicitud.")
 	}
-
-	ctx, cancel := context.WithCancel(context.Background())
-	watcher := sigwatch.New(cancel)
-	defer watcher.Stop()
-	defer cancel()
 
 	if sig := watcher.Pending(); sig != nil {
 		return sigwatch.ExitCodeForSignal(sig)
@@ -668,6 +783,13 @@ func (a *app) executeRequest(opts requestOptions) int {
 	}
 	closeNotice := a.showPendingNotice(req, pending.Expires)
 	defer closeNotice()
+
+	var savedAutoKey []byte
+	if cfg.AutoKey != "" {
+		if b, err := protocol.UnB64(cfg.AutoKey); err == nil {
+			savedAutoKey = b
+		}
+	}
 
 	var waitBackoff time.Duration
 	for {
@@ -748,109 +870,88 @@ func (a *app) executeRequest(opts requestOptions) int {
 		if a.deps.Now().Unix() >= pending.Expires {
 			return a.fail(ExitExpired, "La solicitud venció.")
 		}
-		decision, values, err := pending.OpenResponse(ident.Keys, ident.PhoneSPKI, *res, a.deps.Now())
+		result, err := pending.OpenResponseV2(ident.Keys, ident.PhoneSPKI, savedAutoKey, *res, a.deps.Now())
 		if err != nil {
 			return a.fail(ExitVerification, "La respuesta no pasó la verificación; no se ejecutó el comando.")
 		}
-		if decision == protocol.Deny {
+		if result.Decision == protocol.Deny {
 			return a.fail(ExitDenied, "La solicitud fue rechazada por el celular.")
 		}
-		if decision != protocol.Approve {
+		if result.Decision != protocol.Approve {
 			return a.fail(ExitVerification, "La respuesta no pasó la verificación; no se ejecutó el comando.")
 		}
-		if len(values) != len(pending.Inputs) {
+		if len(result.Values) != len(pending.Inputs) {
 			return a.fail(ExitVerification, "La respuesta no pasó la verificación; no se ejecutó el comando.")
 		}
-		switch opts.mode {
-		case modePreguntar:
-			result := make(map[string]string, len(pending.Inputs))
-			for i, in := range pending.Inputs {
-				if in.Type != protocol.TypeText {
-					return a.fail(ExitVerification, "La respuesta no pasó la verificación.")
-				}
-				result[in.Name] = values[i]
+		if pending.V == protocol.VersionV2 && result.Alg == protocol.AlgES256 && result.Decision == protocol.Approve && cfg.AutoKey != result.AutoKey {
+			cfg.AutoKey = result.AutoKey
+			if err := config.SaveConfig(cfg); err != nil {
+				return a.fail(ExitUnpaired, "No se pudo guardar la configuración local.")
 			}
-			cleanup()
-			enc := json.NewEncoder(a.streams.Out)
-			enc.SetEscapeHTML(false)
-			if err := enc.Encode(result); err != nil {
-				return a.fail(ExitVerification, "No se pudo imprimir la respuesta.")
-			}
-			return ExitOK
-		case modeAprobar:
-			cleanup()
-			if !opts.hasCmd {
-				return ExitOK
-			}
-			if cur, err := hashExecutable(resolved); err != nil || cur != exeHash {
-				return a.fail(ExitVerification, "El ejecutable cambió o ya no se puede leer desde que se pidió; no se ejecutó el comando.")
-			}
-			a.warnStdinDiscarded()
-			spec := runner.Spec{Path: resolved, Args: opts.cmd[1:], Dir: cwd}
-			code, err := runner.Run(spec, nil, a.streams.Out, a.streams.Err, watcher)
-			if err != nil {
-				return a.fail(ExitUsage, "No se pudo ejecutar el comando %q.", resolved)
-			}
-			return code
-		default:
-			var envVars []runner.EnvVar
-			var secrets [][]byte
-			var stdinSecret []byte
-			hasStdin := false
-			for i, in := range pending.Inputs {
-				val := values[i]
-				switch in.Type {
-				case protocol.TypeSecret:
-					b := []byte(val)
-					secrets = append(secrets, b)
-					if opts.stdinIndex == i {
-						stdinSecret = b
-						hasStdin = true
-						continue
-					}
-					if bytes.IndexByte(b, 0) >= 0 {
-						return a.fail(ExitVerification, "El secreto contiene un byte NUL y no se puede pasar por variable de entorno.")
-					}
-					envVars = append(envVars, runner.EnvVar{Name: in.Name, Value: val})
-				case protocol.TypeText:
-					if bytes.IndexByte([]byte(val), 0) >= 0 {
-						return a.fail(ExitVerification, "Un valor contiene un byte NUL y no se puede pasar por variable de entorno.")
-					}
-					envVars = append(envVars, runner.EnvVar{Name: in.Name, Value: val})
-				default:
-					return a.fail(ExitVerification, "La respuesta no pasó la verificación.")
-				}
-			}
-			for _, s := range secrets {
-				if len(s) < 4 {
-					fmt.Fprintln(a.streams.Err, "Aviso: uno o más secretos tienen menos de 4 caracteres; no se ocultarán en la salida del comando.")
-					break
-				}
-			}
-			cleanup()
-			spec := runner.Spec{
-				Path:        resolved,
-				Args:        opts.cmd[1:],
-				Dir:         cwd,
-				Env:         envVars,
-				StdinSecret: stdinSecret,
-				HasStdin:    hasStdin,
-			}
-			if hasStdin {
-				spec.UnsetEnv = []string{"STDIN"}
+			if result.AutoKey == "" {
+				savedAutoKey = nil
+			} else if b, err := protocol.UnB64(result.AutoKey); err == nil {
+				savedAutoKey = b
 			} else {
-				a.warnStdinDiscarded()
+				savedAutoKey = nil
 			}
-			if cur, err := hashExecutable(resolved); err != nil || cur != exeHash {
-				return a.fail(ExitVerification, "El ejecutable cambió o ya no se puede leer desde que se pidió; no se ejecutó el comando.")
+		}
+		if result.Alg == protocol.AlgES256A {
+			fmt.Fprintln(a.streams.Err, "Entregado automáticamente por el celular.")
+			a.showAutoNotice(pending.Inputs, command)
+		}
+		if result.Alg == protocol.AlgES256 && result.Remember > 0 && a.deps.Agent != nil {
+			expires := time.Unix(result.DecidedAt+result.Remember, 0)
+			if err := a.deps.Agent.Remember(ctx, cfg.Mailbox, pending.Inputs, result.Values, expires); err != nil {
+				fmt.Fprintln(a.streams.Err, "Aviso: no se pudieron guardar los valores recordados en este PC.")
 			}
-			code, err := runner.Run(spec, secrets, a.streams.Out, a.streams.Err, watcher)
-			if err != nil {
-				return a.fail(ExitUsage, "No se pudo ejecutar el comando %q.", resolved)
-			}
-			return code
+		}
+		return deliver(pending.Inputs, result.Values, cleanup)
+	}
+}
+
+func allInputsSaved(inputs []protocol.Input) bool {
+	if len(inputs) == 0 {
+		return false
+	}
+	for _, in := range inputs {
+		if in.Saved == "" {
+			return false
 		}
 	}
+	return true
+}
+
+// showAutoNotice avisa en el escritorio que una entrega se hizo sin huella
+// (por el celular o por valores recordados en el PC), mostrando solo las
+// credenciales `saved` y el comando, nunca valores.
+func (a *app) showAutoNotice(inputs []protocol.Input, command []string) {
+	if a.deps.Notify == nil {
+		return
+	}
+	var saved []string
+	for _, in := range inputs {
+		if in.Saved != "" {
+			saved = append(saved, in.Saved)
+		}
+	}
+	var b strings.Builder
+	if len(saved) > 0 {
+		b.WriteString("Credenciales: ")
+		b.WriteString(oneLine(strings.Join(saved, ", "), 120))
+	}
+	if len(command) > 0 {
+		if b.Len() > 0 {
+			b.WriteString("\n")
+		}
+		cmd := append([]string{filepath.Base(command[0])}, command[1:]...)
+		b.WriteString("$ ")
+		b.WriteString(oneLine(strings.Join(cmd, " "), 160))
+	}
+	a.deps.Notify(desktop.Notice{
+		Summary: "Visto Bueno: entrega automática",
+		Body:    b.String(),
+	})
 }
 
 // showPendingNotice avisa en el escritorio que hay una solicitud esperando en

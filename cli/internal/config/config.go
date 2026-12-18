@@ -42,6 +42,9 @@ type Config struct {
 	PCName    string `json:"pcName,omitempty"`
 	PhoneName string `json:"phoneName"`
 	PhoneSPKI string `json:"phoneSpki"`
+	// AutoKey is the current phAuto P-256 SPKI (base64url) delivered by the
+	// phone in a v2 ES256 approval, or "" when none is active.
+	AutoKey string `json:"autoKey,omitempty"`
 }
 
 // Identity is the complete in-memory pairing state needed to make requests.

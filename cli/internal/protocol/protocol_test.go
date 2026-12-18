@@ -337,6 +337,59 @@ type vectors struct {
 	ReqHash    string         `json:"requestHash"`
 	Approve    Response       `json:"approve"`
 	Deny       Response       `json:"deny"`
+	V2         v2Vectors      `json:"v2"`
+}
+
+type v2Vectors struct {
+	PhoneAutoD   string            `json:"phoneAutoD"`
+	AutoKey      string            `json:"autoKey"`
+	PcEphPriv    string            `json:"pcEphPriv"`
+	PhoneEphPriv string            `json:"phoneEphPriv"`
+	Remember     int64             `json:"remember"`
+	Values       []string          `json:"values"`
+	Request      Request           `json:"request"`
+	Envelope     Envelope          `json:"envelope"`
+	ReqHash      string            `json:"requestHash"`
+	Approve      Response          `json:"approve"`
+	ApproveAuto  Response          `json:"approveAuto"`
+	Rejections   []vectorRejection `json:"rejections"`
+}
+
+type vectorRejection struct {
+	Name         string   `json:"name"`
+	Request      string   `json:"request"`
+	SavedAutoKey string   `json:"savedAutoKey"`
+	Response     Response `json:"response"`
+}
+
+func signedResponse(t *testing.T, sim SimulatedPhone, r Request, hash, body []byte, alg string, key *ecdsa.PrivateKey) Response {
+	t.Helper()
+	d := sha256.Sum256(ResponseMsg(sim.Mailbox, r.ID, hash, body))
+	sig, err := ecdsa.SignASN1(rand.Reader, key, d[:])
+	if err != nil {
+		t.Fatal(err)
+	}
+	return Response{Body: B64(body), Alg: alg, Sig: B64(sig)}
+}
+
+func mutateBody(t *testing.T, res Response, mutate func(map[string]any)) []byte {
+	t.Helper()
+	raw, err := UnB64(res.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	var m map[string]any
+	if err := dec.Decode(&m); err != nil {
+		t.Fatal(err)
+	}
+	mutate(m)
+	out, err := json.Marshal(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
 }
 
 func TestVectors(t *testing.T) {
@@ -387,6 +440,85 @@ func TestVectors(t *testing.T) {
 		v.Envelope, v.Request, v.ReqHash = env, r, B64(h)
 		v.Approve, _ = ph.approve(r, h, v.Values, v.Now+5, e2, seq(0xd0, 12))
 		v.Deny, _ = ph.Deny(r, h, time.Unix(v.Now+5, 0))
+
+		// v2: solicitud, aprobación ES256 con autoKey y remember, y entrega automática ES256A.
+		autoPriv, err := ecdsa.ParseRawPrivateKey(elliptic.P256(), seq(0x68, 32))
+		if err != nil {
+			t.Fatal(err)
+		}
+		autoSPKI, _ := x509.MarshalPKIXPublicKey(&autoPriv.PublicKey)
+		autoKey := B64(autoSPKI)
+		v2 := v2Vectors{
+			PhoneAutoD: B64(seq(0x68, 32)), AutoKey: autoKey,
+			PcEphPriv: B64(seq(0x82, 32)), PhoneEphPriv: B64(seq(0xa4, 32)),
+			Remember: 3600, Values: []string{"valor-falso-ñ-123", "usuario <de> prueba & ñ"},
+		}
+		e1v2, _ := ecdh.X25519().NewPrivateKey(seq(0x82, 32))
+		envV2, _, err := sealRequestV(k, pc, v.Mailbox, Request{ID: B64(seq(0x31, 16)), Inputs: []Input{
+			{Name: "NPM_TOKEN", Label: "Token de npm v2", Type: TypeSecret, Saved: "npm-publicar"},
+			{Name: "NPM_USER", Label: "", Type: TypeText, Saved: "npm-usuario"},
+		}, Reason: "publicar v2 <paquete> & ñ", Command: []string{"npm", "publish"}, Cwd: "/tmp/demo", Host: "pc", Requester: "claude",
+			CreatedAt: v.Now, ExpiresAt: v.Now + 300}, VersionV2, e1v2, seq(0xc4, 12))
+		if err != nil {
+			t.Fatal(err)
+		}
+		rV2, hV2, err := OpenRequest(k, pc.Public().(ed25519.PublicKey), v.Mailbox, envV2, time.Unix(v.Now, 0))
+		if err != nil {
+			t.Fatal(err)
+		}
+		v2.Envelope, v2.Request, v2.ReqHash = envV2, rV2, B64(hV2)
+		e2v2, _ := ecdh.X25519().NewPrivateKey(seq(0xa4, 32))
+		v2.Approve, err = ph.approveFixed(rV2, hV2, v2.Values, v.Now+5, e2v2, seq(0xd4, 12), v2.Remember, autoKey, ec, AlgES256)
+		if err != nil {
+			t.Fatal(err)
+		}
+		e3v2, _ := ecdh.X25519().NewPrivateKey(seq(0xa8, 32))
+		v2.ApproveAuto, err = ph.approveFixed(rV2, hV2, v2.Values, v.Now+5, e3v2, seq(0xd8, 12), 0, "", autoPriv, AlgES256A)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		rejections := []vectorRejection{
+			{Name: "es256a_sin_autoKey_guardada", Request: "v2", SavedAutoKey: "", Response: v2.ApproveAuto},
+		}
+		// v2 aprobación ES256 con remember fuera de rango.
+		var rb ResponseBody
+		rawApprove, _ := UnB64(v2.Approve.Body)
+		if err := json.Unmarshal(rawApprove, &rb); err != nil {
+			t.Fatal(err)
+		}
+		badRemember := rb
+		badRemember.Remember = MaxRemember + 1
+		br, _ := json.Marshal(badRemember)
+		rejections = append(rejections, vectorRejection{Name: "remember_fuera_de_rango", Request: "v2",
+			Response: signedResponse(t, ph, rV2, hV2, br, AlgES256, ec)})
+		// autoKey que no es un SPKI P-256 válido.
+		badAuto := rb
+		badAuto.Remember, badAuto.AutoKey = 0, B64([]byte("no-es-un-spki"))
+		ba, _ := json.Marshal(badAuto)
+		rejections = append(rejections, vectorRejection{Name: "autoKey_invalida", Request: "v2",
+			Response: signedResponse(t, ph, rV2, hV2, ba, AlgES256, ec)})
+		// v2 sin los campos nuevos (uno u otro).
+		missing := mutateBody(t, v2.Approve, func(m map[string]any) { delete(m, "autoKey") })
+		rejections = append(rejections, vectorRejection{Name: "v2_sin_autoKey", Request: "v2",
+			Response: signedResponse(t, ph, rV2, hV2, missing, AlgES256, ec)})
+		missingBoth := mutateBody(t, v2.Approve, func(m map[string]any) { delete(m, "remember"); delete(m, "autoKey") })
+		rejections = append(rejections, vectorRejection{Name: "v2_sin_campos", Request: "v2",
+			Response: signedResponse(t, ph, rV2, hV2, missingBoth, AlgES256, ec)})
+		// v1 con campos v2 (deben rechazarse aunque estén presentes con valores válidos).
+		withV1Fields := mutateBody(t, v.Approve, func(m map[string]any) { m["remember"] = 0; m["autoKey"] = autoKey })
+		rejections = append(rejections, vectorRejection{Name: "v1_con_campos_v2", Request: "v1",
+			Response: signedResponse(t, ph, r, h, withV1Fields, AlgES256, ec)})
+		// ES256A sobre una solicitud v1 (la versión no coincide con el algoritmo nuevo).
+		autoV1, err := ph.approveFixed(r, h, v.Values, v.Now+5, e2, seq(0xdc, 12), 0, "", autoPriv, AlgES256A)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rejections = append(rejections, vectorRejection{Name: "es256a_sobre_v1", Request: "v1", SavedAutoKey: autoKey,
+			Response: autoV1})
+		v2.Rejections = rejections
+		v.V2 = v2
+
 		out, _ := json.MarshalIndent(v, "", "  ")
 		if err := os.WriteFile(vectorsPath, append(out, '\n'), 0o644); err != nil {
 			t.Fatal(err)
@@ -434,13 +566,55 @@ func TestVectors(t *testing.T) {
 		t.Fatal("solicitud distinta", err)
 	}
 	eph, _ := ecdh.X25519().NewPrivateKey(un(v.PcEphPriv))
-	p := &Pending{v.Mailbox, v.Envelope.ID, v.Request.Inputs, v.Envelope.ExpiresAt, h, eph}
+	p := &Pending{Mailbox: v.Mailbox, ID: v.Envelope.ID, V: Version, Inputs: v.Request.Inputs, Expires: v.Envelope.ExpiresAt, Hash: h, eph: eph}
 	d, s, err := p.OpenResponse(k, un(v.SPKI), v.Approve, time.Unix(v.Now+6, 0))
 	if err != nil || d != Approve || !slices.Equal(s, v.Values) {
 		t.Fatal("aprobación distinta", err)
 	}
 	if d, _, err := p.OpenResponse(k, un(v.SPKI), v.Deny, time.Unix(v.Now+6, 0)); err != nil || d != Deny {
 		t.Fatal("rechazo distinto", err)
+	}
+
+	// Comprobación de los vectores v2.
+	v2 := v.V2
+	autoPriv, err := ecdsa.ParseRawPrivateKey(elliptic.P256(), un(v2.PhoneAutoD))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := x509.MarshalPKIXPublicKey(&autoPriv.PublicKey); B64(got) != v2.AutoKey {
+		t.Fatal("autoKey distinta")
+	}
+	rV2, hV2, err := OpenRequest(k, un(v.PcPub), v.Mailbox, v2.Envelope, time.Unix(v.Now, 0))
+	if err != nil || B64(hV2) != v2.ReqHash || rV2.V != VersionV2 || !slices.Equal(rV2.Inputs, v2.Request.Inputs) {
+		t.Fatal("solicitud v2 distinta", err)
+	}
+	ephV2, _ := ecdh.X25519().NewPrivateKey(un(v2.PcEphPriv))
+	pV2 := &Pending{Mailbox: v.Mailbox, ID: v2.Envelope.ID, V: VersionV2, Inputs: rV2.Inputs, Expires: v2.Envelope.ExpiresAt, Hash: hV2, eph: ephV2}
+	res, err := pV2.OpenResponseV2(k, un(v.SPKI), nil, v2.Approve, time.Unix(v.Now+6, 0))
+	if err != nil || res.Decision != Approve || res.Alg != AlgES256 || !slices.Equal(res.Values, v2.Values) ||
+		res.Remember != v2.Remember || res.AutoKey != v2.AutoKey || res.DecidedAt != v.Now+5 {
+		t.Fatalf("aprobación v2 distinta: %+v %v", res, err)
+	}
+	res, err = pV2.OpenResponseV2(k, un(v.SPKI), un(v2.AutoKey), v2.ApproveAuto, time.Unix(v.Now+6, 0))
+	if err != nil || res.Decision != Approve || res.Alg != AlgES256A || !slices.Equal(res.Values, v2.Values) ||
+		res.Remember != 0 || res.AutoKey != "" {
+		t.Fatalf("aprobación automática distinta: %+v %v", res, err)
+	}
+	if _, err := pV2.OpenResponseV2(k, un(v.SPKI), nil, v2.ApproveAuto, time.Unix(v.Now+6, 0)); err != ErrInvalid {
+		t.Fatal("ES256A sin autoKey guardada aceptada")
+	}
+	for _, rej := range v2.Rejections {
+		target := pV2
+		if rej.Request == "v1" {
+			target = p
+		}
+		var savedAuto []byte
+		if rej.SavedAutoKey != "" {
+			savedAuto = un(rej.SavedAutoKey)
+		}
+		if _, err := target.OpenResponseV2(k, un(v.SPKI), savedAuto, rej.Response, time.Unix(v.Now+6, 0)); err != ErrInvalid {
+			t.Errorf("rechazo v2 %q aceptado", rej.Name)
+		}
 	}
 	if strings.Contains(string(raw), "\\u003c") {
 		t.Log("el motivo usa escapes JSON: se verifica sobre bytes exactos")

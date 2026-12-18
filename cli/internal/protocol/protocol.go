@@ -23,17 +23,20 @@ import (
 )
 
 const (
-	Version    = 1
-	TypeSecret = "secret"
-	TypeText   = "text"
-	MaxInputs  = 8
-	Approve    = "approve"
-	Deny       = "deny"
-	AlgES256   = "ES256"
-	AlgHS256   = "HS256"
-	MaxValues  = 16384
-	padBlock   = 256
-	prefix     = "vistobueno/v1/"
+	Version     = 1
+	VersionV2   = 2
+	TypeSecret  = "secret"
+	TypeText    = "text"
+	MaxInputs   = 8
+	Approve     = "approve"
+	Deny        = "deny"
+	AlgES256    = "ES256"
+	AlgES256A   = "ES256A"
+	AlgHS256    = "HS256"
+	MaxValues   = 16384
+	MaxRemember = 28800
+	padBlock    = 256
+	prefix      = "vistobueno/v1/"
 )
 
 // ErrInvalid is returned for every verification failure, without saying which check failed.
@@ -156,6 +159,7 @@ type Envelope struct {
 type Pending struct {
 	Mailbox string
 	ID      string
+	V       int
 	Inputs  []Input
 	Expires int64
 	Hash    []byte
@@ -204,7 +208,15 @@ func gcm(key []byte) (cipher.AEAD, error) {
 }
 
 // SealRequest fills V, ID and EphPub, then signs and encrypts the request.
+// If r.V is zero it emits version 2, which is what the CLI always sends.
 func SealRequest(k Keys, pc ed25519.PrivateKey, mailbox string, r Request) (Envelope, *Pending, error) {
+	v := r.V
+	if v == 0 {
+		v = VersionV2
+	}
+	if v != Version && v != VersionV2 {
+		return Envelope{}, nil, ErrInvalid
+	}
 	var eph *ecdh.PrivateKey
 	if len(r.Inputs) > 0 {
 		var err error
@@ -213,11 +225,18 @@ func SealRequest(k Keys, pc ed25519.PrivateKey, mailbox string, r Request) (Enve
 		}
 	}
 	r.ID = NewID()
-	return sealRequest(k, pc, mailbox, r, eph, randomBytes(12))
+	return sealRequestV(k, pc, mailbox, r, v, eph, randomBytes(12))
 }
 
 func sealRequest(k Keys, pc ed25519.PrivateKey, mailbox string, r Request, eph *ecdh.PrivateKey, nonce []byte) (Envelope, *Pending, error) {
-	r.V, r.EphPub = Version, ""
+	return sealRequestV(k, pc, mailbox, r, Version, eph, nonce)
+}
+
+func sealRequestV(k Keys, pc ed25519.PrivateKey, mailbox string, r Request, version int, eph *ecdh.PrivateKey, nonce []byte) (Envelope, *Pending, error) {
+	if version != Version && version != VersionV2 {
+		return Envelope{}, nil, ErrInvalid
+	}
+	r.V, r.EphPub = version, ""
 	if r.Inputs == nil {
 		r.Inputs = []Input{}
 	}
@@ -245,7 +264,7 @@ func sealRequest(k Keys, pc ed25519.PrivateKey, mailbox string, r Request, eph *
 	}
 	h := sha256.Sum256(msg)
 	return Envelope{ID: r.ID, ExpiresAt: r.ExpiresAt, Nonce: B64(nonce), Box: B64(box)},
-		&Pending{Mailbox: mailbox, ID: r.ID, Inputs: r.Inputs, Expires: r.ExpiresAt, Hash: h[:], eph: eph}, nil
+		&Pending{Mailbox: mailbox, ID: r.ID, V: version, Inputs: r.Inputs, Expires: r.ExpiresAt, Hash: h[:], eph: eph}, nil
 }
 
 // OpenRequest is the phone side; the PC uses it only in tests.
@@ -270,7 +289,7 @@ func OpenRequest(k Keys, pcPub ed25519.PublicKey, mailbox string, e Envelope, no
 	if err1 != nil || err2 != nil || len(pcPub) != ed25519.PublicKeySize || !ed25519.Verify(pcPub, msg, s) {
 		return r, nil, ErrInvalid
 	}
-	if json.Unmarshal(p, &r) != nil || r.V != Version || r.ID != e.ID || r.ExpiresAt != e.ExpiresAt ||
+	if json.Unmarshal(p, &r) != nil || (r.V != Version && r.V != VersionV2) || r.ID != e.ID || r.ExpiresAt != e.ExpiresAt ||
 		now.Unix() >= r.ExpiresAt || r.CreatedAt > now.Unix()+120 ||
 		!ValidInputs(r.Inputs) || (len(r.Inputs) > 0) != (r.EphPub != "") {
 		return Request{}, nil, ErrInvalid
@@ -288,6 +307,37 @@ type ResponseBody struct {
 	Nonce       string `json:"nonce"`
 	CT          string `json:"ct"`
 	DecidedAt   int64  `json:"decidedAt"`
+	Remember    int64  `json:"remember"`
+	AutoKey     string `json:"autoKey"`
+}
+
+// MarshalJSON keeps v1 bodies byte-compatible with the original format: the
+// v2 fields only exist in version 2, where they are always present.
+func (b ResponseBody) MarshalJSON() ([]byte, error) {
+	if b.V == Version {
+		return json.Marshal(struct {
+			V           int    `json:"v"`
+			ID          string `json:"id"`
+			RequestHash string `json:"requestHash"`
+			Decision    string `json:"decision"`
+			EphPub      string `json:"ephPub"`
+			Nonce       string `json:"nonce"`
+			CT          string `json:"ct"`
+			DecidedAt   int64  `json:"decidedAt"`
+		}{b.V, b.ID, b.RequestHash, b.Decision, b.EphPub, b.Nonce, b.CT, b.DecidedAt})
+	}
+	return json.Marshal(struct {
+		V           int    `json:"v"`
+		ID          string `json:"id"`
+		RequestHash string `json:"requestHash"`
+		Decision    string `json:"decision"`
+		EphPub      string `json:"ephPub"`
+		Nonce       string `json:"nonce"`
+		CT          string `json:"ct"`
+		DecidedAt   int64  `json:"decidedAt"`
+		Remember    int64  `json:"remember"`
+		AutoKey     string `json:"autoKey"`
+	}{b.V, b.ID, b.RequestHash, b.Decision, b.EphPub, b.Nonce, b.CT, b.DecidedAt, b.Remember, b.AutoKey})
 }
 
 // Response is what the phone uploads: base64url body plus its authentication.
@@ -339,16 +389,90 @@ func unpad(b []byte) ([]byte, error) {
 	return b[4 : 4+n], nil
 }
 
+// ResponseResult is the verified content of an accepted response. Alg tells
+// whether it was signed automatically (ES256A), and the v2 fields must be
+// persisted or applied by the caller.
+type ResponseResult struct {
+	Decision  string
+	Values    []string
+	Alg       string
+	Remember  int64
+	AutoKey   string
+	DecidedAt int64
+}
+
+type responseBodyWire struct {
+	V           int             `json:"v"`
+	ID          string          `json:"id"`
+	RequestHash string          `json:"requestHash"`
+	Decision    string          `json:"decision"`
+	EphPub      string          `json:"ephPub"`
+	Nonce       string          `json:"nonce"`
+	CT          string          `json:"ct"`
+	DecidedAt   int64           `json:"decidedAt"`
+	Remember    json.RawMessage `json:"remember"`
+	AutoKey     json.RawMessage `json:"autoKey"`
+}
+
+func decodeResponseBody(body []byte, wantV int) (ResponseBody, error) {
+	var w responseBodyWire
+	if err := json.Unmarshal(body, &w); err != nil || w.V != wantV {
+		return ResponseBody{}, ErrInvalid
+	}
+	b := ResponseBody{V: w.V, ID: w.ID, RequestHash: w.RequestHash, Decision: w.Decision,
+		EphPub: w.EphPub, Nonce: w.Nonce, CT: w.CT, DecidedAt: w.DecidedAt}
+	switch w.V {
+	case Version:
+		if len(w.Remember) != 0 || len(w.AutoKey) != 0 {
+			return ResponseBody{}, ErrInvalid
+		}
+	case VersionV2:
+		if len(w.Remember) == 0 || len(w.AutoKey) == 0 ||
+			bytes.Equal(bytes.TrimSpace(w.Remember), []byte("null")) ||
+			bytes.Equal(bytes.TrimSpace(w.AutoKey), []byte("null")) {
+			return ResponseBody{}, ErrInvalid
+		}
+		if json.Unmarshal(w.Remember, &b.Remember) != nil || json.Unmarshal(w.AutoKey, &b.AutoKey) != nil {
+			return ResponseBody{}, ErrInvalid
+		}
+		if b.Remember < 0 || b.Remember > MaxRemember {
+			return ResponseBody{}, ErrInvalid
+		}
+	default:
+		return ResponseBody{}, ErrInvalid
+	}
+	return b, nil
+}
+
+func hasSavedInput(inputs []Input) bool {
+	for _, in := range inputs {
+		if in.Saved != "" {
+			return true
+		}
+	}
+	return false
+}
+
 // OpenResponse authenticates the response before using any of its content.
 // It returns the decision and, when approved, one value per requested input in the same order.
 func (p *Pending) OpenResponse(k Keys, phoneSPKI []byte, res Response, now time.Time) (string, []string, error) {
+	r, err := p.OpenResponseV2(k, phoneSPKI, nil, res, now)
+	if err != nil {
+		return "", nil, err
+	}
+	return r.Decision, r.Values, nil
+}
+
+// OpenResponseV2 is OpenResponse for v1 and v2 requests. autoKey is the P-256
+// SPKI saved for this pairing (or nil); it is only used to verify ES256A.
+func (p *Pending) OpenResponseV2(k Keys, phoneSPKI, autoKey []byte, res Response, now time.Time) (ResponseResult, error) {
 	if now.Unix() >= p.Expires {
-		return "", nil, ErrInvalid
+		return ResponseResult{}, ErrInvalid
 	}
 	body, err1 := UnB64(res.Body)
 	sig, err2 := UnB64(res.Sig)
 	if err1 != nil || err2 != nil {
-		return "", nil, ErrInvalid
+		return ResponseResult{}, ErrInvalid
 	}
 	msg := ResponseMsg(p.Mailbox, p.ID, p.Hash, body)
 	var allowed string
@@ -357,56 +481,105 @@ func (p *Pending) OpenResponse(k Keys, phoneSPKI []byte, res Response, now time.
 		pub, err := parseP256(phoneSPKI)
 		d := sha256.Sum256(msg)
 		if err != nil || !ecdsa.VerifyASN1(pub, d[:], sig) {
-			return "", nil, ErrInvalid
+			return ResponseResult{}, ErrInvalid
+		}
+		allowed = Approve
+	case AlgES256A:
+		if p.V != VersionV2 || len(autoKey) == 0 {
+			return ResponseResult{}, ErrInvalid
+		}
+		pub, err := parseP256(autoKey)
+		d := sha256.Sum256(msg)
+		if err != nil || !ecdsa.VerifyASN1(pub, d[:], sig) {
+			return ResponseResult{}, ErrInvalid
 		}
 		allowed = Approve
 	case AlgHS256:
 		if !hmac.Equal(sig, sum(k.Mac, msg)) {
-			return "", nil, ErrInvalid
+			return ResponseResult{}, ErrInvalid
 		}
 		allowed = Deny
 	default:
-		return "", nil, ErrInvalid
+		return ResponseResult{}, ErrInvalid
 	}
-	var b ResponseBody
-	if json.Unmarshal(body, &b) != nil || b.V != Version || b.ID != p.ID ||
-		b.RequestHash != B64(p.Hash) || b.Decision != allowed {
-		return "", nil, ErrInvalid
+	wantV := p.V
+	if wantV == 0 {
+		wantV = Version
 	}
+	if wantV != Version && wantV != VersionV2 {
+		return ResponseResult{}, ErrInvalid
+	}
+	b, err := decodeResponseBody(body, wantV)
+	if err != nil || b.ID != p.ID || b.RequestHash != B64(p.Hash) || b.Decision != allowed {
+		return ResponseResult{}, ErrInvalid
+	}
+	if res.Alg == AlgES256A {
+		if len(p.Inputs) == 0 || b.Remember != 0 || b.AutoKey != "" {
+			return ResponseResult{}, ErrInvalid
+		}
+		for _, in := range p.Inputs {
+			if in.Saved == "" {
+				return ResponseResult{}, ErrInvalid
+			}
+		}
+	}
+	if b.V == VersionV2 {
+		if b.Remember != 0 {
+			if res.Alg != AlgES256 || b.Decision != Approve || !hasSavedInput(p.Inputs) {
+				return ResponseResult{}, ErrInvalid
+			}
+		}
+		if b.AutoKey != "" {
+			if res.Alg != AlgES256 || b.Decision != Approve {
+				return ResponseResult{}, ErrInvalid
+			}
+			raw, err := UnB64(b.AutoKey)
+			if err != nil {
+				return ResponseResult{}, ErrInvalid
+			}
+			if _, err := parseP256(raw); err != nil {
+				return ResponseResult{}, ErrInvalid
+			}
+		}
+	}
+	out := ResponseResult{Decision: b.Decision, Alg: res.Alg, Remember: b.Remember, AutoKey: b.AutoKey, DecidedAt: b.DecidedAt}
 	if b.Decision == Deny || len(p.Inputs) == 0 {
 		if b.EphPub != "" || b.Nonce != "" || b.CT != "" {
-			return "", nil, ErrInvalid
+			return ResponseResult{}, ErrInvalid
 		}
-		return b.Decision, nil, nil
+		return out, nil
+	}
+	if p.eph == nil {
+		return ResponseResult{}, ErrInvalid
 	}
 	peer, err1 := UnB64(b.EphPub)
 	nonce, err2 := UnB64(b.Nonce)
 	ct, err3 := UnB64(b.CT)
 	if err1 != nil || err2 != nil || err3 != nil {
-		return "", nil, ErrInvalid
+		return ResponseResult{}, ErrInvalid
 	}
 	key, err := secretKey(p.eph, peer, p.Hash, p.eph.PublicKey().Bytes(), peer)
 	if err != nil {
-		return "", nil, ErrInvalid
+		return ResponseResult{}, ErrInvalid
 	}
 	plain, err := open(key, nonce, ct, secretAAD(p.Mailbox, p.ID))
 	if err != nil {
-		return "", nil, ErrInvalid
+		return ResponseResult{}, ErrInvalid
 	}
 	raw, err := unpad(plain)
 	if err != nil {
-		return "", nil, ErrInvalid
+		return ResponseResult{}, ErrInvalid
 	}
 	var values []*string // pointers so that a null value is rejected
 	if json.Unmarshal(raw, &values) != nil || len(values) != len(p.Inputs) {
-		return "", nil, ErrInvalid
+		return ResponseResult{}, ErrInvalid
 	}
-	out := make([]string, len(values))
+	out.Values = make([]string, len(values))
 	for i, v := range values {
 		if v == nil {
-			return "", nil, ErrInvalid
+			return ResponseResult{}, ErrInvalid
 		}
-		out[i] = *v
+		out.Values[i] = *v
 	}
-	return Approve, out, nil
+	return out, nil
 }

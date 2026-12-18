@@ -56,6 +56,8 @@ type Deps struct {
 	// Notify muestra un aviso de escritorio y devuelve cómo cerrarlo. Nil en
 	// pruebas; Main usa el de D-Bus.
 	Notify func(desktop.Notice) func()
+	// Agent habla con el proceso local `vb agente`. Nil significa sin agente.
+	Agent AgentClient
 }
 
 // DefaultDeps returns production defaults.

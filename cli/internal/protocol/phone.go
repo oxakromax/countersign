@@ -26,8 +26,49 @@ func (s SimulatedPhone) Approve(r Request, hash []byte, values []string, now tim
 	return s.approve(r, hash, values, now.Unix(), eph, randomBytes(12))
 }
 
+// ApproveV2 answers a v2 request with ES256, including remember and the
+// current phAuto SPKI (or ""). It is used by tests and the simulated phone.
+func (s SimulatedPhone) ApproveV2(r Request, hash []byte, values []string, now time.Time, remember int64, autoKey string) (Response, error) {
+	if requestVersion(r) != VersionV2 {
+		return Response{}, ErrInvalid
+	}
+	eph, err := ecdh.X25519().GenerateKey(rand.Reader)
+	if err != nil {
+		return Response{}, err
+	}
+	return s.approveFixed(r, hash, values, now.Unix(), eph, randomBytes(12), remember, autoKey, s.Key, AlgES256)
+}
+
+// ApproveAuto answers a request with ES256A signed by phAuto.
+func (s SimulatedPhone) ApproveAuto(r Request, hash []byte, values []string, now time.Time, autoKey *ecdsa.PrivateKey) (Response, error) {
+	if autoKey == nil {
+		return Response{}, ErrInvalid
+	}
+	eph, err := ecdh.X25519().GenerateKey(rand.Reader)
+	if err != nil {
+		return Response{}, err
+	}
+	return s.approveFixed(r, hash, values, now.Unix(), eph, randomBytes(12), 0, "", autoKey, AlgES256A)
+}
+
+// approve is the fixed-parameter helper used by the v1 vectors.
 func (s SimulatedPhone) approve(r Request, hash []byte, values []string, at int64, eph *ecdh.PrivateKey, nonce []byte) (Response, error) {
-	b := ResponseBody{V: Version, ID: r.ID, RequestHash: B64(hash), Decision: Approve, DecidedAt: at}
+	return s.approveFixed(r, hash, values, at, eph, nonce, 0, "", s.Key, AlgES256)
+}
+
+func requestVersion(r Request) int {
+	if r.V == 0 {
+		return Version
+	}
+	return r.V
+}
+
+func (s SimulatedPhone) approveFixed(r Request, hash []byte, values []string, at int64, eph *ecdh.PrivateKey, nonce []byte, remember int64, autoKey string, signKey *ecdsa.PrivateKey, alg string) (Response, error) {
+	version := requestVersion(r)
+	b := ResponseBody{V: version, ID: r.ID, RequestHash: B64(hash), Decision: Approve, DecidedAt: at}
+	if version == VersionV2 {
+		b.Remember, b.AutoKey = remember, autoKey
+	}
 	if len(r.Inputs) > 0 {
 		pcEph, err := UnB64(r.EphPub)
 		if err != nil {
@@ -57,12 +98,12 @@ func (s SimulatedPhone) approve(r Request, hash []byte, values []string, at int6
 		return Response{}, err
 	}
 	d := sha256.Sum256(ResponseMsg(s.Mailbox, r.ID, hash, body))
-	sig, err := ecdsa.SignASN1(rand.Reader, s.Key, d[:])
-	return Response{Body: B64(body), Alg: AlgES256, Sig: B64(sig)}, err
+	sig, err := ecdsa.SignASN1(rand.Reader, signKey, d[:])
+	return Response{Body: B64(body), Alg: alg, Sig: B64(sig)}, err
 }
 
 func (s SimulatedPhone) Deny(r Request, hash []byte, now time.Time) (Response, error) {
-	body, err := json.Marshal(ResponseBody{V: Version, ID: r.ID, RequestHash: B64(hash), Decision: Deny, DecidedAt: now.Unix()})
+	body, err := json.Marshal(ResponseBody{V: requestVersion(r), ID: r.ID, RequestHash: B64(hash), Decision: Deny, DecidedAt: now.Unix()})
 	return Response{Body: B64(body), Alg: AlgHS256, Sig: B64(sum(s.Keys.Mac, ResponseMsg(s.Mailbox, r.ID, hash, body)))}, err
 }
 
