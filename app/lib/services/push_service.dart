@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:ui' as ui;
 
 import 'package:firebase_core/firebase_core.dart';
+import 'package:flutter/services.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 
@@ -102,6 +103,13 @@ abstract class PushService {
   Stream<PushTarget> get onNotificationOpened;
   Stream<PushTarget> get onMessage;
   Stream<String> get onTokenRefresh;
+
+  /// Indica si el sistema deja que un aviso encienda la pantalla y abra la
+  /// solicitud cuando el celular está bloqueado (Android 14+ lo pide aparte).
+  Future<bool> fullScreenAllowed();
+
+  /// Abre el ajuste del sistema para permitirlo. Devuelve el estado final.
+  Future<bool> requestFullScreen();
   Future<void> dispose();
 }
 
@@ -125,6 +133,12 @@ class NoopPushService implements PushService {
   Stream<String> get onTokenRefresh => const Stream<String>.empty();
 
   @override
+  Future<bool> fullScreenAllowed() async => true;
+
+  @override
+  Future<bool> requestFullScreen() async => true;
+
+  @override
   Future<void> dispose() async {}
 }
 
@@ -142,6 +156,7 @@ AndroidNotificationDetails _pendingDetails() =>
       importance: Importance.high,
       priority: Priority.high,
       autoCancel: true,
+      fullScreenIntent: true,
     );
 
 int _notificationIdFor(PushTarget target) {
@@ -316,6 +331,37 @@ class FcmPushService implements PushService {
     } catch (_) {
       return null;
     }
+  }
+
+  static const MethodChannel _securityChannel = MethodChannel(
+    'dev.oxakromax.vistobueno/security',
+  );
+
+  @override
+  Future<bool> fullScreenAllowed() async {
+    try {
+      final allowed = await _securityChannel.invokeMethod<bool>(
+        'canUseFullScreenIntent',
+      );
+      return allowed ?? true;
+    } catch (_) {
+      // Si no se puede saber, no molestamos con un aviso que no aplica.
+      return true;
+    }
+  }
+
+  @override
+  Future<bool> requestFullScreen() async {
+    final androidPlugin = _localNotifications
+        .resolvePlatformSpecificImplementation<
+          AndroidFlutterLocalNotificationsPlugin
+        >();
+    try {
+      await androidPlugin?.requestFullScreenIntentPermission();
+    } catch (_) {
+      // El ajuste puede no existir en esta versión del sistema.
+    }
+    return fullScreenAllowed();
   }
 
   @override

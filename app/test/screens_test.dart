@@ -268,6 +268,40 @@ void main() {
     await cleanup(tester, offline.controller);
   });
 
+  testWidgets('Inicio pide permitir avisos a pantalla completa', (
+    tester,
+  ) async {
+    setViewport(tester, const Size(412, 915));
+    final allowed = await makeHarness();
+    await pumpApp(tester, allowed.controller);
+    expect(find.byKey(const ValueKey('full-screen-card')), findsNothing);
+    await cleanup(tester, allowed.controller);
+
+    final empty = await makeHarness(preload: false);
+    empty.push.fullScreen = false;
+    await pumpApp(tester, empty.controller);
+    expect(find.byKey(const ValueKey('full-screen-card')), findsNothing);
+    await cleanup(tester, empty.controller);
+
+    final denied = await makeHarness();
+    denied.push
+      ..fullScreen = false
+      ..grantOnRequest = false;
+    await pumpApp(tester, denied.controller);
+    expect(find.text('Avisos a pantalla completa'), findsOneWidget);
+    await tester.tap(find.text('Permitir'));
+    await tester.pumpAndSettle();
+    expect(denied.push.fullScreenRequests, 1);
+    expect(find.byKey(const ValueKey('full-screen-card')), findsOneWidget);
+
+    denied.push.grantOnRequest = true;
+    await tester.tap(find.text('Permitir'));
+    await tester.pumpAndSettle();
+    expect(denied.push.fullScreenRequests, 2);
+    expect(find.byKey(const ValueKey('full-screen-card')), findsNothing);
+    await cleanup(tester, denied.controller);
+  });
+
   testWidgets(
     'Inicio muestra cuenta regresiva, desliza y vuelve a actualizar',
     (tester) async {

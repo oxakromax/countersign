@@ -1,5 +1,7 @@
 package dev.oxakromax.vistobueno
 
+import android.app.NotificationManager
+import android.os.Build
 import androidx.fragment.app.FragmentActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodCall
@@ -12,6 +14,16 @@ class SecurityChannel(
     private val secureStore = SecureStore(activity)
     private val hardware = HardwareKeyStore(activity)
     private val channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL)
+
+    private val appContext = activity.applicationContext
+
+    private fun canUseFullScreenIntent(): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            return true
+        }
+        val manager = appContext.getSystemService(NotificationManager::class.java)
+        return manager?.canUseFullScreenIntent() ?: true
+    }
 
     fun register() {
         channel.setMethodCallHandler(this)
@@ -30,6 +42,10 @@ class SecurityChannel(
                 } catch (_: Exception) {
                     result.error("unavailable", null, null)
                 }
+            }
+
+            "canUseFullScreenIntent" -> {
+                result.success(canUseFullScreenIntent())
             }
 
             "ensurePhoneKey" -> {

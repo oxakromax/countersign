@@ -6,6 +6,7 @@ import '../protocol/protocol.dart' show inputTypeSecret;
 import '../state/app_controller.dart';
 import '../text/untrusted.dart' show escapeUntrustedReason;
 import 'common.dart';
+import 'full_screen_card.dart';
 import 'pair_screen.dart';
 import 'request_screen.dart';
 import 'state_views.dart';
@@ -234,6 +235,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                             VbSpace.s24,
                           ),
                           children: [
+                            if (controller.pairings.isNotEmpty)
+                              FullScreenNoticeCard(push: controller.push),
                             if (controller.pairings.isEmpty &&
                                 controller.pendingPairings.isEmpty)
                               _EmptyHome(

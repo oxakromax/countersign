@@ -644,6 +644,22 @@ class FakePushService implements PushService {
   @override
   Stream<String> get onTokenRefresh => tokenController.stream;
 
+  bool fullScreen = true;
+  bool grantOnRequest = true;
+  int fullScreenRequests = 0;
+
+  @override
+  Future<bool> fullScreenAllowed() async => fullScreen;
+
+  @override
+  Future<bool> requestFullScreen() async {
+    fullScreenRequests++;
+    if (grantOnRequest) {
+      fullScreen = true;
+    }
+    return fullScreen;
+  }
+
   @override
   Future<void> dispose() async {
     disposed = true;
