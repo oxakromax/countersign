@@ -180,9 +180,72 @@ escritorio. Una credencial `secret` recordada nunca llena un campo `text`.
 ## Aprobación en el escritorio (local, fuera del protocolo)
 
 `vb agente` puede abrir una bóveda local cifrada con una clave derivada de un PIN (Argon2id) que se escribe una vez por sesión.
-Con la bóveda abierta, una solicitud de **este mismo PC** muestra además una ventana para aprobar o rechazar con los valores
-de la bóveda o escritos ahí. Gana la primera respuesta, del celular o del escritorio; la otra se cancela. No pasa por el
-Worker ni sirve para otros PC. Bloquear la sesión cierra la bóveda.
+Una solicitud de **este mismo PC** también puede responderse desde el escritorio: con la bóveda abierta, una ventana local
+(zenity) o una app de escritorio conectada al agente permiten aprobar o rechazar con los valores de la bóveda o escritos
+ahí. Gana la primera respuesta, del celular o del escritorio; la otra se cancela. No pasa por el Worker ni sirve para otros
+PC. Bloquear la sesión cierra la bóveda.
+
+### Conexión `watch` de la app de escritorio
+
+La app mantiene una conexión larga al socket del agente (`$XDG_RUNTIME_DIR/vistobueno/agente.sock`, 0600, mismo UID
+verificado por `SO_PEERCRED`) y envía una línea JSON:
+
+```json
+{"op":"watch"}
+```
+
+El agente responde de inmediato `{"ok":true}` y deja la conexión abierta sin el límite `callTimeout`; desde ese momento
+solo escribe eventos, una línea JSON por cada uno. Hay como máximo 4 conexiones `watch` a la vez: la quinta recibe
+`{"ok":false,"error":"too_many"}` y se cierra. Si el cliente escribe cualquier línea por esa conexión o se desconecta, la
+conexión se cierra y se quita. Cada 30 s sin eventos el agente envía `{"event":"ping"}` para mantenerla viva.
+
+Al conectarse, el agente envía de inmediato un evento `status` y un evento `pending` por cada solicitud local en curso.
+Los eventos posibles son:
+
+- `{"event":"status","status":{"vaultOpen":bool,"remembered":int,"saved":["nombres"]}}` — al conectar y cada vez que
+  cambie el estado: abrir o cerrar la bóveda, recordar u olvidar valores, agregar o quitar entradas de la bóveda y
+  bloqueo de sesión. `saved` son solo nombres, nunca valores.
+- `{"event":"pending","pending":{"id":"…","reason":"…","requester":"…","command":["…"],"cwd":"…","inputs":[{"name":"","label":"","type":"","saved":"","fromVault":bool}],"expires":"RFC3339"}}` —
+  una solicitud local esperando decisión. `id` son 16 bytes aleatorios en b64url sin relleno (22 caracteres). `fromVault`
+  es `true` si la bóveda está abierta y tiene una entrada con ese nombre y tipo compatible. **Nunca incluye valores.**
+  Tras cada `status` (abrir o cerrar la bóveda, agregar o quitar entradas…), el agente vuelve a enviar `pending` de
+  cada solicitud en curso con `fromVault` recalculado; la app reemplaza la que tenga el mismo `id`.
+- `{"event":"resolved","id":"…","outcome":"approved"|"denied"|"cancelled"|"expired"}` — una solicitud terminó.
+  `cancelled` es cuando `vb` canceló la espera (por ejemplo, porque ganó el celular o se cortó la conexión).
+
+### Decisión de la app: `gui_decide`
+
+La app responde con una conexión normal (una línea JSON):
+
+```json
+{"op":"gui_decide","id":"…","approved":true,"values":["…"]}
+```
+
+- `approved:false` rechaza la solicitud (`LocalDecision{Approved:false}`), sin exigir que la bóveda esté abierta.
+- `approved:true` exige la bóveda abierta; si está cerrada responde `{"ok":false,"error":"unavailable"}` y la solicitud
+  sigue esperando. `values` tiene el mismo largo que `inputs`: para entradas con `fromVault`, la app manda `""` y el
+  agente vuelve a leer y comprobar el tipo en la bóveda y pone el valor él mismo; si ya no está o el tipo no sirve,
+  responde `{"ok":false,"error":"not_found"}`. Para las demás, el valor debe ser no vacío y UTF-8 válido; si no,
+  responde `{"ok":false,"error":"invalid"}`. Es todo o nada.
+- `id` desconocido o ya resuelto responde `{"ok":false,"error":"not_found"}`.
+- Si todo está bien responde `{"ok":true}` y emite un evento `resolved` a todas las conexiones `watch`.
+
+### Cuándo usa la app y cuándo usa zenity
+
+- Si hay al menos una conexión `watch` al llegar `approve_local`, el agente registra la solicitud aunque la bóveda esté
+  cerrada, emite `pending` y espera `gui_decide`, la cancelación del contexto de `vb` (`cancelled`) o el vencimiento
+  (`expired`). No lanza zenity. La app puede ofrecer abrir la bóveda con el PIN para aprobar; aprobar con la bóveda
+  cerrada nunca pasa.
+- Si no hay ninguna conexión `watch`, se mantiene el comportamiento anterior: zenity con la bóveda abierta y
+  `unavailable` si está cerrada.
+- Si se desconecta la app mientras hay solicitudes esperando y ya no queda ninguna conexión `watch`, esas solicitudes
+  pasan a zenity si la bóveda está abierta; si está cerrada, terminan con `unavailable` y el celular sigue solo.
+- Bloquear la bóveda o la sesión no cancela las solicitudes pendientes de la app, pero emite `status`. Mientras la
+  bóveda esté cerrada, `gui_decide` con `approved:true` responde `unavailable`.
+
+Los valores viajan solo en `gui_decide` y en la respuesta a `vb`; nunca aparecen en eventos, errores ni registros. El
+agente los borra de memoria en cuanto puede y aplica la misma verificación de UID a todas las conexiones, incluidas
+`watch`.
 
 ## API del Worker
 

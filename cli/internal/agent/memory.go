@@ -20,10 +20,17 @@ type memEntry struct {
 // memoryStore keeps remembered values only in RAM. Keys are (mailbox, saved).
 // Values are overwritten with zeros when removed.
 type memoryStore struct {
-	mu     sync.Mutex
-	now    func() time.Time
-	boxes  map[string]map[string]*memEntry
-	nextID uint64
+	mu       sync.Mutex
+	now      func() time.Time
+	boxes    map[string]map[string]*memEntry
+	nextID   uint64
+	onChange func()
+}
+
+func (m *memoryStore) notify() {
+	if m.onChange != nil {
+		m.onChange()
+	}
 }
 
 func newMemoryStore(now func() time.Time) *memoryStore {
@@ -104,12 +111,14 @@ func (m *memoryStore) Remember(mailbox string, inputs []protocol.Input, values [
 		mailboxKey, savedKey := mailbox, it.saved
 		e.timer = time.AfterFunc(until, func() {
 			m.mu.Lock()
-			defer m.mu.Unlock()
 			cur := m.boxes[mailboxKey][savedKey]
 			if cur == nil || cur.id != id {
+				m.mu.Unlock()
 				return
 			}
 			m.dropLocked(mailboxKey, savedKey, cur)
+			m.mu.Unlock()
+			m.notify()
 		})
 		box[it.saved] = e
 	}

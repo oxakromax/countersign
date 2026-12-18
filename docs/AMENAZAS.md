@@ -41,5 +41,13 @@ tu usuario puede pedirlos al agente (igual que ya puede leer el Secret Service).
 usuario (0600, se verifica el UID del otro lado) y guarda los valores en memoria, nunca en disco. La bóveda en disco solo es
 tan fuerte como el PIN: con el archivo y un PIN corto, se puede adivinar sin límite fuera del PC.
 
+La app de escritorio usa el mismo socket y el mismo control de UID. Las conexiones `watch` solo reciben metadatos
+(nombres, motivo, comando y estado), nunca valores. Cualquier proceso con tu usuario puede abrir una conexión `watch` y
+hacer de app de escritorio: mientras la bóveda está abierta, puede mandar `gui_decide` aprobando una solicitud pendiente
+con valores escritos o de la bóveda sin que nadie haga clic, y `vb` ejecutaría el comando con esos valores. Por eso la
+bóveda abierta equivale a confiar en los procesos de tu usuario, y aprobar con la bóveda cerrada siempre falla. Los
+valores solo viajan en `gui_decide` y en la respuesta a `vb`; el agente no los incluye en eventos ni errores y los borra
+de memoria cuando puede.
+
 **Regla para `sudo` (etapa 2):** la clave pública del celular vive en un archivo de root, y la solicitud y la
 verificación ocurren en el helper de root. Nunca se confía en un "aprobado" que informe un proceso del usuario.

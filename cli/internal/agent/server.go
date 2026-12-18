@@ -33,6 +33,8 @@ type rpcRequest struct {
 	Name      string           `json:"name,omitempty"`
 	Type      string           `json:"type,omitempty"`
 	Value     string           `json:"value,omitempty"`
+	ID        string           `json:"id,omitempty"`
+	Approved  *bool            `json:"approved,omitempty"`
 }
 
 type rpcResponse struct {
@@ -64,6 +66,11 @@ type Server struct {
 	approvals    map[uint64]context.CancelFunc
 	nextApproval uint64
 
+	watchMu   sync.Mutex
+	watchPing time.Duration
+	watches   map[*watchConn]struct{}
+	pending   map[string]*guiPending
+
 	connMu sync.Mutex
 	conns  map[net.Conn]struct{}
 	wg     sync.WaitGroup
@@ -91,7 +98,7 @@ func NewServer(opts Options) (*Server, error) {
 	if session == nil {
 		session = dbusSessionWatcher{}
 	}
-	return &Server{
+	s := &Server{
 		opts:       opts,
 		now:        now,
 		zenity:     zenity,
@@ -103,8 +110,13 @@ func NewServer(opts Options) (*Server, error) {
 		mem:        newMemoryStore(now),
 		vault:      newVaultStore(filepath.Join(dataDir, "boveda"), now),
 		approvals:  make(map[uint64]context.CancelFunc),
+		watchPing:  defaultWatchPing,
+		watches:    make(map[*watchConn]struct{}),
+		pending:    make(map[string]*guiPending),
 		conns:      make(map[net.Conn]struct{}),
-	}, nil
+	}
+	s.mem.onChange = s.emitStatus
+	return s, nil
 }
 
 // Serve runs the agent until ctx is canceled. A healthy existing agent makes
@@ -256,6 +268,7 @@ func writeResponse(conn net.Conn, resp rpcResponse) error {
 		raw = []byte(`{"ok":false,"error":"internal"}`)
 	}
 	raw = append(raw, '\n')
+	defer zeroBytes(raw)
 	_ = conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
 	_, err = conn.Write(raw)
 	return err
@@ -293,6 +306,8 @@ func errorCode(err error) string {
 		return "corrupt"
 	case errors.Is(err, ErrUnavailable):
 		return "unavailable"
+	case errors.Is(err, ErrTooMany):
+		return "too_many"
 	default:
 		return "internal"
 	}
@@ -302,16 +317,17 @@ func failResponse(err error) rpcResponse {
 	return errorResponse(errorCode(err))
 }
 
+type connLine struct {
+	line []byte
+	err  error
+}
+
 func (s *Server) handleConn(ctx context.Context, conn *net.UnixConn) {
 	defer s.wg.Done()
 	defer s.untrackConn(conn)
 	defer conn.Close()
 
-	type lineMsg struct {
-		line []byte
-		err  error
-	}
-	lines := make(chan lineMsg, 8)
+	lines := make(chan connLine, 8)
 	go func() {
 		defer close(lines)
 		scanner := bufio.NewScanner(conn)
@@ -320,7 +336,7 @@ func (s *Server) handleConn(ctx context.Context, conn *net.UnixConn) {
 			if !scanner.Scan() {
 				if err := scanner.Err(); err != nil && !errors.Is(err, io.EOF) {
 					select {
-					case lines <- lineMsg{err: err}:
+					case lines <- connLine{err: err}:
 					case <-ctx.Done():
 					}
 				}
@@ -328,16 +344,16 @@ func (s *Server) handleConn(ctx context.Context, conn *net.UnixConn) {
 			}
 			line := append([]byte(nil), scanner.Bytes()...)
 			select {
-			case lines <- lineMsg{line: line}:
+			case lines <- connLine{line: line}:
 			case <-ctx.Done():
 				return
 			}
 		}
 	}()
 
-	var queued []lineMsg
+	var queued []connLine
 	for {
-		var msg lineMsg
+		var msg connLine
 		if len(queued) > 0 {
 			msg = queued[0]
 			queued = queued[1:]
@@ -361,11 +377,17 @@ func (s *Server) handleConn(ctx context.Context, conn *net.UnixConn) {
 			continue
 		}
 		var req rpcRequest
-		if err := json.Unmarshal(line, &req); err != nil {
+		err := json.Unmarshal(line, &req)
+		zeroBytes(line)
+		if err != nil {
 			if err := writeResponse(conn, errorResponse("invalid")); err != nil {
 				return
 			}
 			continue
+		}
+		if req.Op == "watch" {
+			s.serveWatch(ctx, conn, lines)
+			return
 		}
 		reqCtx, cancel := context.WithCancel(ctx)
 		done := make(chan rpcResponse, 1)
@@ -419,14 +441,17 @@ func (s *Server) dispatch(ctx context.Context, req rpcRequest) rpcResponse {
 		if err := s.mem.Remember(req.Mailbox, req.Inputs, req.Values, expires); err != nil {
 			return failResponse(err)
 		}
+		s.emitStatus()
 		return rpcResponse{OK: true}
 	case "forget":
 		s.mem.Forget(req.Mailbox)
+		s.emitStatus()
 		return rpcResponse{OK: true}
 	case "unlock":
 		if err := s.vault.Unlock(req.Pin); err != nil {
 			return failResponse(err)
 		}
+		s.emitStatus()
 		return rpcResponse{OK: true}
 	case "lock":
 		s.lockVault()
@@ -443,6 +468,14 @@ func (s *Server) dispatch(ctx context.Context, req rpcRequest) rpcResponse {
 			return failResponse(err)
 		}
 		return rpcResponse{OK: true, Decision: &dec}
+	case "gui_decide":
+		if req.Approved == nil {
+			for i := range req.Values {
+				req.Values[i] = ""
+			}
+			return errorResponse("invalid")
+		}
+		return s.guiDecide(req.ID, *req.Approved, req.Values)
 	case "vault_create":
 		if err := s.vault.Create(req.Pin); err != nil {
 			return failResponse(err)
@@ -452,11 +485,13 @@ func (s *Server) dispatch(ctx context.Context, req rpcRequest) rpcResponse {
 		if err := s.vault.Add(req.Name, req.Type, req.Value); err != nil {
 			return failResponse(err)
 		}
+		s.emitStatus()
 		return rpcResponse{OK: true}
 	case "vault_remove":
 		if err := s.vault.Remove(req.Name); err != nil {
 			return failResponse(err)
 		}
+		s.emitStatus()
 		return rpcResponse{OK: true}
 	case "vault_list":
 		entries, err := s.vault.List()
@@ -471,6 +506,9 @@ func (s *Server) dispatch(ctx context.Context, req rpcRequest) rpcResponse {
 
 func (s *Server) status() Status {
 	count, names := s.mem.Snapshot()
+	if names == nil {
+		names = []string{}
+	}
 	return Status{VaultOpen: s.vault.IsOpen(), Remembered: count, Saved: names}
 }
 
@@ -478,11 +516,13 @@ func (s *Server) lockAll() {
 	s.cancelApprovals()
 	s.mem.Clear()
 	s.vault.Lock()
+	s.emitStatus()
 }
 
 func (s *Server) lockVault() {
 	s.vault.Lock()
 	s.cancelApprovals()
+	s.emitStatus()
 }
 
 func (s *Server) registerApproval(parent context.Context) (context.Context, func(), error) {

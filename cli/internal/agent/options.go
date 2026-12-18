@@ -45,6 +45,9 @@ var (
 	ErrAlreadyRunning = errors.New("el agente ya está en ejecución")
 	// ErrNotRunning means no agent answers on the socket.
 	ErrNotRunning = errors.New("el agente no está en ejecución; inicia 'vb agente iniciar'")
+	// ErrTooMany means the agent already has the maximum number of watch
+	// connections from the desktop app.
+	ErrTooMany = errors.New("demasiadas conexiones de la app")
 )
 
 // maxRemember is the maximum time a value may stay in memory.
@@ -86,7 +89,38 @@ type SessionWatcher interface {
 type Status struct {
 	VaultOpen  bool     `json:"vaultOpen"`
 	Remembered int      `json:"remembered"`
-	Saved      []string `json:"saved,omitempty"`
+	Saved      []string `json:"saved"`
+}
+
+// PendingInput is the non-secret description of one pending input sent to
+// the desktop app. It never carries the value.
+type PendingInput struct {
+	Name      string `json:"name"`
+	Label     string `json:"label"`
+	Type      string `json:"type"`
+	Saved     string `json:"saved"`
+	FromVault bool   `json:"fromVault"`
+}
+
+// PendingInfo describes one local request waiting for a decision from the
+// desktop app. It never carries input values.
+type PendingInfo struct {
+	ID        string         `json:"id"`
+	Reason    string         `json:"reason"`
+	Requester string         `json:"requester"`
+	Command   []string       `json:"command"`
+	Cwd       string         `json:"cwd"`
+	Inputs    []PendingInput `json:"inputs"`
+	Expires   string         `json:"expires"`
+}
+
+// Event is one line sent by the agent over a watch connection.
+type Event struct {
+	Event   string       `json:"event"`
+	Status  *Status      `json:"status,omitempty"`
+	Pending *PendingInfo `json:"pending,omitempty"`
+	ID      string       `json:"id,omitempty"`
+	Outcome string       `json:"outcome,omitempty"`
 }
 
 // LocalRequest describes a same-PC request shown in the local approval window.
