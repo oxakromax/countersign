@@ -24,5 +24,4 @@ Pedir secretos y aprobaciones desde el PC y responderlos en el celular con huell
 
 ## Pendientes
 - iOS: pospuesto (sin cuenta de desarrollador de Apple).
-- Compilación del CLI para Windows.
-- Probar el Secret Service real en Linux.
+- CLI en Windows: compila (`GOOS=windows go build ./...`); falta probarlo en un Windows real. El agente del PC (`vb agente`) es solo para Linux.
