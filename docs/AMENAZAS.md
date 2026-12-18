@@ -29,5 +29,17 @@ el Worker no obtiene ninguna llave.
 uso muestra el comando exacto, exige huella y advierte si el programa es nuevo para esa credencial. Perder el celular
 significa perder las credenciales guardadas, no exponerlas.
 
+**Entrega automática (v2):** quitas la huella para las credenciales con regla vigente, por decisión tuya. Mientras dure la
+regla, un agente engañado obtiene esa credencial para **cualquier** comando sin que nadie lo vea antes; solo te enteras por
+el aviso posterior. `phAuto` no pide huella: cualquier código que corra como la app en el celular puede firmar con ella. El
+PC limita el daño: no acepta `ES256A` sin campos ni con campos que no sean credenciales guardadas, así que nunca aprueba
+"a secas" un comando. Quitar las reglas deja de responder de inmediato en el celular; el PC olvida `phAuto` en la siguiente
+aprobación con huella.
+
+**Recordar en el PC y bóveda del escritorio:** mientras un valor está recordado o la bóveda está abierta, cualquier proceso con
+tu usuario puede pedirlos al agente (igual que ya puede leer el Secret Service). El agente escucha solo en un socket de tu
+usuario (0600, se verifica el UID del otro lado) y guarda los valores en memoria, nunca en disco. La bóveda en disco solo es
+tan fuerte como el PIN: con el archivo y un PIN corto, se puede adivinar sin límite fuera del PC.
+
 **Regla para `sudo` (etapa 2):** la clave pública del celular vive en un archivo de root, y la solicitud y la
 verificación ocurren en el helper de root. Nunca se confía en un "aprobado" que informe un proceso del usuario.

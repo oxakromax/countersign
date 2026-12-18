@@ -1,4 +1,4 @@
-# Protocolo vistobueno v1
+# Protocolo vistobueno v1 y v2
 
 Contrato único entre `cli/` (PC), `worker/` (intermediario) y `app/` (celular). Si el código y este
 documento difieren, manda este documento. La implementación de referencia es `cli/internal/protocol`
@@ -122,7 +122,8 @@ Viven solo en el celular, por emparejamiento, y el PC únicamente conoce el nomb
 
 - Si existe una credencial con el nombre `saved`, la app ofrece usarla; si no, muestra el campo vacío con la opción
   "Guardar en este celular", **apagada** por defecto. La persona siempre puede escribir otro valor.
-- **Cada uso requiere huella** y ver la solicitud completa. No hay aprobación automática ni "recordar permiso".
+- En v1, **cada uso requiere huella** y ver la solicitud completa. La v2 agrega dos excepciones que la persona activa
+  a propósito: ver "Versión 2".
 - La app guarda con cada credencial los pares (ejecutable `command[0]`, `name`) ya aprobados y advierte cuando el par es nuevo.
 - Cada credencial recuerda su tipo, `secret` o `text`: el del campo con que se guardó, o el que eligió la persona al
   agregarla a mano (por defecto `secret`). Una credencial `secret` **nunca** se ofrece ni se acepta en un campo `text`,
@@ -133,6 +134,55 @@ Viven solo en el celular, por emparejamiento, y el PC únicamente conoce el nomb
   reemplazan, renombran o borran. Desemparejar las borra.
 - Orden para pedir una sola huella: `initSign` → `BiometricPrompt` con `CryptoObject(Signature)` → descifrar credenciales →
   cifrar la respuesta → `update` y `sign`.
+
+## Versión 2: entrega automática y recordar en el PC
+
+La v2 cambia solo la versión de `P`, dos campos de `B` y un algoritmo nuevo. Sobres, cajas, cifrado de valores y API del
+Worker siguen iguales. Todo lo de v1 que no se menciona aquí sigue vigente.
+
+**Negociación.** Un PC con v2 envía `"v":2` en `P`. El celular acepta `P` con `v` 1 o 2 (lo demás se rechaza) y responde
+con la misma `v` que trae `P`. El PC rechaza una respuesta cuya `v` no sea la de su solicitud.
+
+**Campos nuevos de `B` en v2**, siempre presentes (en v1 no existen y se rechazan):
+
+- `remember`: entero en segundos, de 0 a 28800. Distinto de 0 solo en `approve` con `ES256` y solo si al menos un campo
+  tiene `saved`. Pide al PC recordar esos valores en memoria ("Recordar en el PC").
+- `autoKey`: b64 del SPKI P-256 de `phAuto`, o `""`. Solo puede ser distinto de `""` en `approve` con `ES256`.
+
+**Clave `phAuto`**: ECDSA P-256 en Android Keystore, no exportable, **sin** biometría. Se crea al activar la primera regla
+automática y se borra al quitar la última o al desemparejar. Es distinta de `phSig` y nunca firma con `ES256`.
+
+**Entrega de `phAuto` al PC.** Cada `approve` v2 con `ES256` lleva en `autoKey` la clave vigente o `""`. El PC verifica la
+firma y **reemplaza** la `autoKey` guardada de ese emparejamiento por la recibida; `""` la borra. Así, la clave solo llega
+firmada por `phSig` con huella, y quitar las reglas se propaga en la siguiente aprobación con huella. El celular marca el
+emparejamiento como "clave entregada" solo cuando el Worker aceptó esa respuesta (204).
+
+**Algoritmo `ES256A`**: firma ECDSA P-256/SHA-256 en DER con `phAuto` sobre el mismo mensaje de respuesta. Solo `approve`.
+El PC lo acepta **solo si** todo esto se cumple; si no, falla cerrado:
+
+1. Tiene una `autoKey` guardada para ese emparejamiento y la firma verifica con ella.
+2. La solicitud tiene al menos un campo y **todos** tienen `saved` distinto de `""`.
+3. `remember` es 0 y `autoKey` es `""`.
+
+**Reglas automáticas (celular).** Una regla pertenece a una credencial guardada de un emparejamiento y vence a la hora que
+elige la persona (1 h, 8 h, 24 h, 7 días o "hasta que la quite"). La app responde sola con `ES256A` solo si todos los campos
+tienen `saved`, cada uno nombra una credencial con regla vigente y tipo compatible (las reglas de tipo de "Credenciales
+guardadas" siguen igual), el emparejamiento tiene "clave entregada" y la solicitud pasó todas las validaciones de siempre.
+Si falta algo, sigue el flujo normal con huella. Nunca hay respuesta automática sin campos. Cada entrega automática deja
+una notificación en el celular con la credencial y el PC, y queda en el registro de uso de la credencial.
+
+**Recordar en el PC.** Si `remember` > 0, `vb` entrega a `vb agente` (proceso local del mismo usuario) los valores de los
+campos con `saved`, con su tipo y vencimiento `decidedAt + remember`. El agente los guarda solo en memoria y los borra al
+vencer, al bloquear la sesión, al cerrar sesión o con `vb olvidar`. Una solicitud cuyos campos tengan todos `saved`
+recordados y de tipo compatible se responde desde el agente sin contactar al celular. `vb` lo dice en stderr y con un aviso de
+escritorio. Una credencial `secret` recordada nunca llena un campo `text`.
+
+## Aprobación en el escritorio (local, fuera del protocolo)
+
+`vb agente` puede abrir una bóveda local cifrada con una clave derivada de un PIN (Argon2id) que se escribe una vez por sesión.
+Con la bóveda abierta, una solicitud de **este mismo PC** muestra además una ventana para aprobar o rechazar con los valores
+de la bóveda o escritos ahí. Gana la primera respuesta, del celular o del escritorio; la otra se cancela. No pasa por el
+Worker ni sirve para otros PC. Bloquear la sesión cierra la bóveda.
 
 ## API del Worker
 
