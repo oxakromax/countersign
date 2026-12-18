@@ -31,7 +31,7 @@ significa perder las credenciales guardadas, no exponerlas.
 
 **Entrega automática (v2):** quitas la huella para las credenciales con regla vigente, por decisión tuya. Mientras dure la
 regla, un agente engañado obtiene esa credencial para **cualquier** comando sin que nadie lo vea antes; solo te enteras por
-el aviso posterior. `phAuto` no pide huella: cualquier código que corra como la app en el celular puede firmar con ella. El
+el aviso posterior, que queda 8 h en la bandeja del celular. `phAuto` no pide huella: cualquier código que corra como la app en el celular puede firmar con ella. El
 PC limita el daño: no acepta `ES256A` sin campos ni con campos que no sean credenciales guardadas, así que nunca aprueba
 "a secas" un comando. Quitar las reglas deja de responder de inmediato en el celular; el PC olvida `phAuto` en la siguiente
 aprobación con huella.

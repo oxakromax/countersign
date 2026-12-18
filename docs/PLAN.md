@@ -23,8 +23,6 @@ Pedir secretos y aprobaciones desde el PC y responderlos en el celular con huell
 - Sin huella no hay aprobación posible.
 
 ## Pendientes
-- Aviso de entrega automática: hoy dura 72 h en la bandeja; acortarlo.
 - iOS: pospuesto (sin cuenta de desarrollador de Apple).
 - Compilación del CLI para Windows.
 - Probar el Secret Service real en Linux.
-- Limpiar los worktrees y ramas `oxakromax/vb2-*` de Orca.

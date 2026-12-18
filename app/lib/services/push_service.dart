@@ -3,7 +3,7 @@ import 'dart:convert';
 import 'dart:ui' as ui;
 
 import 'package:firebase_core/firebase_core.dart';
-import 'package:flutter/foundation.dart' show kDebugMode;
+import 'package:flutter/foundation.dart' show kDebugMode, visibleForTesting;
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
@@ -204,13 +204,22 @@ AndroidNotificationDetails _pendingDetails() =>
       timeoutAfter: 900000,
     );
 
-AndroidNotificationDetails _autoDetails() => const AndroidNotificationDetails(
+/// Cuánto queda en la bandeja el aviso de una entrega automática. Es la única
+/// señal de que una credencial salió sin huella (docs/AMENAZAS.md), así que
+/// dura lo suficiente para verlo en el día, pero no se acumula para siempre.
+const Duration autoDeliveredNoticeLifetime = Duration(hours: 8);
+
+@visibleForTesting
+AndroidNotificationDetails autoDeliveredDetails() => _autoDetails();
+
+AndroidNotificationDetails _autoDetails() => AndroidNotificationDetails(
   _autoChannelId,
   _autoChannelName,
   channelDescription: _autoChannelDescription,
   importance: Importance.high,
   priority: Priority.high,
   autoCancel: true,
+  timeoutAfter: autoDeliveredNoticeLifetime.inMilliseconds,
 );
 
 int _notificationIdFor(PushTarget target) {

@@ -15,6 +15,17 @@ import 'support/fakes.dart';
 
 void main() {
   group('push', () {
+    test('el aviso de entrega automática se va solo de la bandeja', () {
+      final details = autoDeliveredDetails();
+      expect(details.timeoutAfter, isNotNull);
+      expect(details.timeoutAfter, autoDeliveredNoticeLifetime.inMilliseconds);
+      expect(autoDeliveredNoticeLifetime, lessThan(const Duration(days: 1)));
+      expect(
+        autoDeliveredNoticeLifetime,
+        greaterThanOrEqualTo(const Duration(hours: 1)),
+      );
+    });
+
     test('notificación genérica y payload solo con m e id', () {
       expect(pendingNotificationText, 'Tienes una solicitud pendiente');
       expect(pendingNotificationText, isNot(contains('motivo')));
