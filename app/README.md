@@ -31,9 +31,10 @@ flutter test --update-goldens test/golden_test.dart
 ```
 
 `minSdk` es 31. Cualquier compilación release **falla** con un mensaje claro si falta
-`android/key.properties`; nunca se firma con la llave de depuración. Para firmar en serio,
-crea `android/key.properties` con `storeFile`, `storePassword`, `keyAlias` y `keyPassword`
-(no lo subas al repositorio).
+`android/key.properties`; nunca se firma con la llave de depuración. La llave de firma vive
+solo en Bitwarden: `scripts/llave-firma.sh crear` la genera una vez y
+`scripts/llave-firma.sh compilar` la baja a memoria (`/run/user`), escribe
+`android/key.properties`, compila el APK release y borra ambos al terminar.
 
 ## Seguridad y comportamiento
 
