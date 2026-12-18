@@ -222,6 +222,8 @@ class AppController extends ChangeNotifier {
     required this.push,
     DateTime Function()? clock,
     this.pollInterval = const Duration(seconds: 4),
+    this.fallbackPollInterval = const Duration(seconds: 60),
+    bool? fcmConfigured,
     bool? allowLocalHttp,
     this.retryBaseDelay = const Duration(seconds: 2),
     this.retryMaxDelay = const Duration(seconds: 30),
@@ -229,6 +231,7 @@ class AppController extends ChangeNotifier {
     this.pairingTimeout = const Duration(minutes: 5),
     this.pairingRandom,
   }) : _clock = clock ?? DateTime.now,
+       _fcmConfigured = fcmConfigured ?? FcmConfig.isConfigured,
        _allowLocalHttp = allowLocalHttp ?? kDebugMode;
 
   static const String _stateKey = 'vb_state_v1';
@@ -237,7 +240,12 @@ class AppController extends ChangeNotifier {
   final WorkerClient worker;
   final PushService push;
   final DateTime Function() _clock;
+  /// Reintento rápido sin conexión y respaldo cuando no hay avisos push.
   final Duration pollInterval;
+
+  /// Respaldo lento cuando FCM y el token de push están disponibles.
+  final Duration fallbackPollInterval;
+  final bool _fcmConfigured;
   final bool _allowLocalHttp;
   final Duration retryBaseDelay;
   final Duration retryMaxDelay;
@@ -271,6 +279,7 @@ class AppController extends ChangeNotifier {
   StateLoadProblem _stateLoadProblem = StateLoadProblem.none;
   bool _approvalInProgress = false;
   bool _pushSetupDone = false;
+  bool _hasPushToken = false;
   final Map<String, _PendingUpload> _pendingUploads =
       <String, _PendingUpload>{};
   final Map<String, StoredPendingResponse> _pendingResponses =
@@ -296,6 +305,13 @@ class AppController extends ChangeNotifier {
   SecurityStatus? get securityStatus => _securityStatus;
   int? get lastConnectedAt => _lastConnectedAt;
   bool get debugAllowsLocalHttp => _allowLocalHttp;
+
+  /// Hay FCM configurado y el celular tiene un token de push válido.
+  bool get pushAvailable => _fcmConfigured && _hasPushToken;
+
+  /// Intervalo que corresponde ahora a la pantalla principal.
+  Duration get effectivePollInterval =>
+      pushAvailable ? fallbackPollInterval : pollInterval;
   List<StoredPairing> get pairings =>
       List<StoredPairing>.unmodifiable(_pairings);
   List<PendingPairing> get pendingPairings =>
@@ -565,6 +581,7 @@ class AppController extends ChangeNotifier {
     );
     _subscriptions.add(
       push.onTokenRefresh.listen((token) {
+        _setHasPushToken(token.isNotEmpty);
         unawaited(updatePushTokens(token));
       }),
     );
@@ -573,15 +590,27 @@ class AppController extends ChangeNotifier {
     } catch (_) {
       // El push es opcional; la app sigue funcionando.
     }
-    if (_pairings.isNotEmpty) {
-      try {
-        final token = await push.getToken();
-        if (token != null && token.isNotEmpty) {
-          await updatePushTokens(token);
-        }
-      } catch (_) {
-        // Sin token de push.
+    try {
+      final token = await push.getToken();
+      final hasToken = token != null && token.isNotEmpty;
+      _setHasPushToken(hasToken);
+      if (hasToken && _pairings.isNotEmpty) {
+        await updatePushTokens(token);
       }
+    } catch (_) {
+      // Sin token de push.
+      _setHasPushToken(false);
+    }
+  }
+
+  void _setHasPushToken(bool hasToken) {
+    if (_hasPushToken == hasToken) {
+      return;
+    }
+    final before = effectivePollInterval;
+    _hasPushToken = hasToken;
+    if (effectivePollInterval != before) {
+      _notify();
     }
   }
 

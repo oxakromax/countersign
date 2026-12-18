@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../protocol/protocol.dart' show inputTypeSecret;
+import '../services/connectivity_service.dart';
 import '../state/app_controller.dart';
 import '../text/untrusted.dart' show escapeUntrustedReason;
 import 'common.dart';
@@ -13,10 +14,16 @@ import 'state_views.dart';
 import 'theme.dart';
 
 class HomeScreen extends StatefulWidget {
-  const HomeScreen({super.key, required this.controller, this.onOpenPc});
+  const HomeScreen({
+    super.key,
+    required this.controller,
+    this.onOpenPc,
+    this.connectivity,
+  });
 
   final AppController controller;
   final VoidCallback? onOpenPc;
+  final ConnectivityMonitor? connectivity;
 
   @override
   State<HomeScreen> createState() => _HomeScreenState();
@@ -25,6 +32,10 @@ class HomeScreen extends StatefulWidget {
 class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   Timer? _tickTimer;
   Timer? _pollTimer;
+  Duration? _scheduledPollInterval;
+  StreamSubscription<bool>? _connectivitySubscription;
+  bool? _lastConnected;
+  bool _appActive = true;
 
   AppController get controller => widget.controller;
 
@@ -32,23 +43,20 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    _tickTimer = Timer.periodic(const Duration(seconds: 1), (_) {
-      if (!mounted) {
-        return;
-      }
-      controller.expireLocally();
-      setState(() {});
-    });
-    _pollTimer = Timer.periodic(controller.pollInterval, (_) {
-      if (!mounted) {
-        return;
-      }
-      unawaited(controller.refresh());
-    });
+    controller.addListener(_handleControllerChanged);
+    final connectivity = widget.connectivity ?? createConnectivityMonitor();
+    _connectivitySubscription = connectivity.onConnectedChanged.listen(
+      _handleConnectivityChanged,
+      onError: (Object _) {
+        // Sin señal de conectividad seguimos con el respaldo periódico.
+      },
+    );
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) {
-        unawaited(controller.refresh());
+      if (!mounted) {
+        return;
       }
+      _syncTimers();
+      unawaited(controller.refresh());
     });
   }
 
@@ -56,15 +64,98 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   void dispose() {
     _tickTimer?.cancel();
     _pollTimer?.cancel();
+    unawaited(_connectivitySubscription?.cancel());
+    controller.removeListener(_handleControllerChanged);
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed && mounted) {
-      unawaited(controller.refresh().whenComplete(controller.resyncNotifications));
-      setState(() {});
+    switch (state) {
+      case AppLifecycleState.resumed:
+        _appActive = true;
+        _syncTimers();
+        if (mounted) {
+          unawaited(
+            controller.refresh().whenComplete(controller.resyncNotifications),
+          );
+          setState(() {});
+        }
+      case AppLifecycleState.inactive:
+      case AppLifecycleState.hidden:
+      case AppLifecycleState.paused:
+      case AppLifecycleState.detached:
+        _appActive = false;
+        _syncTimers();
+    }
+  }
+
+  void _handleControllerChanged() {
+    _syncTimers();
+  }
+
+  void _handleConnectivityChanged(bool connected) {
+    final wasConnected = _lastConnected;
+    _lastConnected = connected;
+    if (connected && wasConnected == false && _appActive && mounted) {
+      unawaited(controller.refresh());
+    }
+  }
+
+  bool _hasVisibleCountdown() {
+    final now = controller.nowSeconds();
+    for (final pending in controller.pending) {
+      if (now >= pending.expiresAt) {
+        continue;
+      }
+      final finalState = controller.finalStateFor(pending.mailbox, pending.id);
+      if (finalState != null) {
+        continue;
+      }
+      if (!controller.isAnswered(pending.mailbox, pending.id)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  void _syncTimers() {
+    if (!mounted) {
+      return;
+    }
+    if (!_appActive) {
+      _pollTimer?.cancel();
+      _pollTimer = null;
+      _scheduledPollInterval = null;
+      _tickTimer?.cancel();
+      _tickTimer = null;
+      return;
+    }
+    final interval = controller.effectivePollInterval;
+    if (_pollTimer == null || _scheduledPollInterval != interval) {
+      _pollTimer?.cancel();
+      _scheduledPollInterval = interval;
+      _pollTimer = Timer.periodic(interval, (_) {
+        if (!mounted || !_appActive) {
+          return;
+        }
+        unawaited(controller.refresh());
+      });
+    }
+    if (_hasVisibleCountdown()) {
+      _tickTimer ??= Timer.periodic(const Duration(seconds: 1), (_) {
+        if (!mounted) {
+          return;
+        }
+        controller.expireLocally();
+        if (mounted) {
+          setState(() {});
+        }
+      });
+    } else {
+      _tickTimer?.cancel();
+      _tickTimer = null;
     }
   }
 
