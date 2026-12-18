@@ -129,7 +129,7 @@ class NoopPushService implements PushService {
 }
 
 const AndroidInitializationSettings _androidInitSettings =
-    AndroidInitializationSettings('@mipmap/ic_launcher');
+    AndroidInitializationSettings('@drawable/ic_stat_vistobueno');
 const InitializationSettings _initSettings = InitializationSettings(
   android: _androidInitSettings,
 );

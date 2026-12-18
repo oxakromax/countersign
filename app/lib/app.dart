@@ -82,7 +82,7 @@ class _VistobuenoAppState extends State<VistobuenoApp>
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'vistobueno',
+      title: 'Visto Bueno',
       debugShowCheckedModeBanner: false,
       navigatorKey: _navigatorKey,
       scaffoldMessengerKey: _messengerKey,
