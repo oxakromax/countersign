@@ -208,6 +208,8 @@ Los eventos posibles son:
 - `{"event":"pending","pending":{"id":"…","reason":"…","requester":"…","command":["…"],"cwd":"…","inputs":[{"name":"","label":"","type":"","saved":"","fromVault":bool}],"expires":"RFC3339"}}` —
   una solicitud local esperando decisión. `id` son 16 bytes aleatorios en b64url sin relleno (22 caracteres). `fromVault`
   es `true` si la bóveda está abierta y tiene una entrada con ese nombre y tipo compatible. **Nunca incluye valores.**
+  Tras cada `status` (abrir o cerrar la bóveda, agregar o quitar entradas…), el agente vuelve a enviar `pending` de
+  cada solicitud en curso con `fromVault` recalculado; la app reemplaza la que tenga el mismo `id`.
 - `{"event":"resolved","id":"…","outcome":"approved"|"denied"|"cancelled"|"expired"}` — una solicitud terminó.
   `cancelled` es cuando `vb` canceló la espera (por ejemplo, porque ganó el celular o se cortó la conexión).
 

@@ -191,10 +191,23 @@ func (s *Server) finishDetached(removed []*watchConn, fallback []*guiPending) {
 	}
 }
 
+// emitStatus sends the new status and then re-sends every pending request:
+// opening or closing the vault changes which inputs are fromVault, and the
+// app replaces a pending request when it sees the same id again.
 func (s *Server) emitStatus() {
 	s.watchMu.Lock()
 	st := s.status()
 	removed, fallback := s.emitLocked(Event{Event: "status", Status: &st})
+	if len(fallback) == 0 {
+		for _, p := range s.sortedPendingLocked() {
+			r, f := s.emitLocked(s.pendingEventLocked(p))
+			removed = append(removed, r...)
+			fallback = append(fallback, f...)
+			if len(f) > 0 {
+				break
+			}
+		}
+	}
 	s.watchMu.Unlock()
 	s.finishDetached(removed, fallback)
 }

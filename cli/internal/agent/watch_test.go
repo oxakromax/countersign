@@ -513,8 +513,14 @@ func TestGUIDecideInvalidAndVaultMissing(t *testing.T) {
 	if err := c.RemoveVaultEntry(ctx, "token-npm"); err != nil {
 		t.Fatal(err)
 	}
-	if err := c.GUIDecide(ctx, id, true, []string{"", "x"}); !errors.Is(err, ErrNotFound) {
-		t.Fatalf("entrada de bóveda faltante debió dar not_found, got %v", err)
+	// Al quitarla, la solicitud se reenvía sin fromVault: la app debe pedir
+	// el valor, y un valor vacío ya no se completa desde la bóveda.
+	waitWatchEvent(t, events, "pending reenviado sin bóveda", func(ev Event) bool {
+		return ev.Event == "pending" && ev.Pending != nil && ev.Pending.ID == id &&
+			!ev.Pending.Inputs[0].FromVault
+	})
+	if err := c.GUIDecide(ctx, id, true, []string{"", "x"}); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("entrada de bóveda faltante debió dar invalid, got %v", err)
 	}
 	if err := c.AddVaultEntry(ctx, "token-npm", typeSecret, "nuevo-valor"); err != nil {
 		t.Fatal(err)
@@ -960,12 +966,14 @@ func TestWatchStatusChangesAndLocksKeepPending(t *testing.T) {
 		err error
 	}
 	resCh := make(chan localResult, 1)
+	doneCh := make(chan struct{})
 	go func() {
 		dec, err := c.ApproveLocal(ctx, LocalRequest{
 			Mailbox: "mb", Reason: "motivo", Requester: "claude",
 			Expires: time.Now().Add(2 * time.Minute),
 		})
 		resCh <- localResult{dec: dec, err: err}
+		close(doneCh)
 	}()
 	pev := waitWatchEvent(t, events, "pending", func(ev Event) bool {
 		return ev.Event == "pending"
@@ -980,13 +988,7 @@ func TestWatchStatusChangesAndLocksKeepPending(t *testing.T) {
 	if st.Status.Remembered != 1 {
 		t.Fatalf("bloquear la bóveda no debe borrar la memoria: %+v", st.Status)
 	}
-	select {
-	case res := <-resCh:
-		t.Fatalf("bloquear la bóveda no debe cancelar pending: %+v %v", res.dec, res.err)
-	case ev := <-events:
-		t.Fatalf("evento inesperado tras bloquear bóveda: %+v", ev)
-	case <-time.After(120 * time.Millisecond):
-	}
+	expectOnlyResentPending(t, events, doneCh, id, "bloquear la bóveda")
 	if err := c.GUIDecide(ctx, id, true, nil); !errors.Is(err, ErrUnavailable) {
 		t.Fatalf("aprobar con bóveda bloqueada debió dar unavailable, got %v", err)
 	}
@@ -996,13 +998,7 @@ func TestWatchStatusChangesAndLocksKeepPending(t *testing.T) {
 	waitWatchEvent(t, events, "status bloqueo sesión", func(ev Event) bool {
 		return ev.Event == "status" && ev.Status != nil && !ev.Status.VaultOpen && ev.Status.Remembered == 0
 	})
-	select {
-	case res := <-resCh:
-		t.Fatalf("bloquear la sesión no debe cancelar pending: %+v %v", res.dec, res.err)
-	case ev := <-events:
-		t.Fatalf("evento inesperado tras bloquear sesión: %+v", ev)
-	case <-time.After(120 * time.Millisecond):
-	}
+	expectOnlyResentPending(t, events, doneCh, id, "bloquear la sesión")
 
 	if err := c.Unlock(ctx, "123456"); err != nil {
 		t.Fatal(err)
@@ -1024,4 +1020,88 @@ func TestWatchStatusChangesAndLocksKeepPending(t *testing.T) {
 	waitWatchEvent(t, events, "resolved approved", func(ev Event) bool {
 		return ev.Event == "resolved" && ev.ID == id && ev.Outcome == "approved"
 	})
+}
+
+// expectOnlyResentPending checks that, after a status change, the request is
+// still waiting and the only extra events are the same request sent again.
+func expectOnlyResentPending(t *testing.T, events <-chan Event, done <-chan struct{}, id, what string) {
+	t.Helper()
+	deadline := time.After(150 * time.Millisecond)
+	for {
+		select {
+		case <-done:
+			t.Fatalf("%s no debe cancelar la solicitud pendiente", what)
+		case ev := <-events:
+			if ev.Event == "pending" && ev.Pending != nil && ev.Pending.ID == id {
+				continue
+			}
+			t.Fatalf("evento inesperado tras %s: %+v", what, ev)
+		case <-deadline:
+			return
+		}
+	}
+}
+
+func TestWatchResendsPendingWhenVaultOpens(t *testing.T) {
+	_, opts, _ := testEnv(t)
+	ctx, cancel, done := startServer(t, opts)
+	defer func() {
+		cancel()
+		<-done
+	}()
+	c, err := Dial(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.CreateVault(ctx, "123456"); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Unlock(ctx, "123456"); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.AddVaultEntry(ctx, "token-x", typeSecret, "valor-boveda"); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Lock(ctx); err != nil {
+		t.Fatal(err)
+	}
+	events, stopWatch := openWatch(t, ctx, c)
+	defer stopWatch()
+	waitWatchEvent(t, events, "status inicial", func(ev Event) bool { return ev.Event == "status" })
+
+	resCh := make(chan LocalDecision, 1)
+	go func() {
+		dec, _ := c.ApproveLocal(ctx, LocalRequest{
+			Mailbox: "mb", Reason: "motivo", Requester: "claude",
+			Inputs:  []protocol.Input{{Name: "A", Type: typeSecret, Saved: "token-x"}},
+			Expires: time.Now().Add(2 * time.Minute),
+		})
+		resCh <- dec
+	}()
+	first := waitWatchEvent(t, events, "pending con bóveda cerrada", func(ev Event) bool {
+		return ev.Event == "pending"
+	})
+	if first.Pending.Inputs[0].FromVault {
+		t.Fatal("con la bóveda cerrada no puede venir de la bóveda")
+	}
+	if err := c.Unlock(ctx, "123456"); err != nil {
+		t.Fatal(err)
+	}
+	again := waitWatchEvent(t, events, "pending reenviado", func(ev Event) bool {
+		return ev.Event == "pending" && ev.Pending != nil && ev.Pending.ID == first.Pending.ID
+	})
+	if !again.Pending.Inputs[0].FromVault {
+		t.Fatal("tras abrir la bóveda, la entrada debió marcarse fromVault")
+	}
+	if err := c.GUIDecide(ctx, first.Pending.ID, true, []string{""}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case dec := <-resCh:
+		if !dec.Approved || len(dec.Values) != 1 || dec.Values[0] != "valor-boveda" {
+			t.Fatalf("decisión inesperada: aprobada=%v largo=%d", dec.Approved, len(dec.Values))
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("ApproveLocal no volvió")
+	}
 }
