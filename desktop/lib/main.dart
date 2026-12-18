@@ -20,8 +20,9 @@ Future<void> main(List<String> args) async {
   final host = DesktopHost(controller: controller);
 
   controller.onPendingArrived = (_) {
-    unawaited(host.showWindow());
+    unawaited(host.showWindowForRequest());
   };
+  controller.onAllResolvedElsewhere = (_) => host.dismissAutoShown();
 
   // Una sola copia por sesión: si ya hay otra, se le pide mostrar la ventana
   // (salvo al arrancar oculta, p. ej. desde el inicio de sesión) y se sale.

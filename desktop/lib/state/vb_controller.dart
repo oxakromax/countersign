@@ -20,6 +20,11 @@ class VbController extends ChangeNotifier {
   /// Se llama cuando llega una solicitud nueva (para mostrar la ventana).
   void Function(PendingRequest request)? onPendingArrived;
 
+  /// Se llama cuando una solicitud termina sin que se decidiera aquí
+  /// (respondida en el celular, cancelada o vencida) y ya no queda ninguna
+  /// pendiente. Sirve para esconder la ventana si se abrió solo por ella.
+  void Function(String id)? onAllResolvedElsewhere;
+
   bool _agentOnline = false;
   AgentStatus _status = const AgentStatus.empty();
   final Map<String, PendingRequest> _requests = <String, PendingRequest>{};
@@ -139,7 +144,12 @@ class VbController extends ChangeNotifier {
     }
     _outcomes[id] = outcome;
     notifyListeners();
+    if (_resolvedElsewhere.contains(outcome) && pendingRequests.isEmpty) {
+      onAllResolvedElsewhere?.call(id);
+    }
   }
+
+  static const Set<String> _resolvedElsewhere = {'cancelled', 'expired'};
 
   /// Marca como vencidas las solicitudes cuya hora ya pasó, por si el agente
   /// no alcanzó a mandar el evento `resolved`.

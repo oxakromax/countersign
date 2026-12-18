@@ -23,6 +23,7 @@ class DesktopHost {
   bool _quitting = false;
   bool _listeningController = false;
   bool _shouldShow = false;
+  bool _autoShown = false;
 
   Future<void> init({required bool hidden}) async {
     _window = await _findWindow();
@@ -175,7 +176,35 @@ class DesktopHost {
         : 'Abrir bóveda…';
   }
 
+  /// Muestra la ventana por una solicitud nueva. Si estaba escondida, la
+  /// vuelve a esconder cuando todas las solicitudes terminan en otro lado.
+  Future<void> showWindowForRequest() async {
+    final window = _window;
+    final wasHidden = window != null && !window.isVisible;
+    _show();
+    _autoShown = _autoShown || wasHidden;
+  }
+
+  /// Esconde la ventana si se abrió sola por una solicitud que ya terminó en
+  /// otro lado (p. ej. el celular la respondió antes).
+  void dismissAutoShown() {
+    if (!_autoShown) {
+      return;
+    }
+    _autoShown = false;
+    _shouldShow = false;
+    controller.closeRequest();
+    _window?.hide();
+  }
+
+  /// Muestra la ventana a pedido de la persona (bandeja, menú): ya no se
+  /// esconde sola.
   Future<void> showWindow() async {
+    _autoShown = false;
+    _show();
+  }
+
+  void _show() {
     _shouldShow = true;
     final window = _window;
     if (window == null) {

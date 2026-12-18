@@ -111,6 +111,44 @@ void main() {
     },
   );
 
+  test('avisa cuando todo terminó en otro lado, no si se decidió aquí', () {
+    final api = FakeAgentApi();
+    final controller = VbController(api: api);
+    addTearDown(controller.dispose);
+    final calls = <String>[];
+    controller.onAllResolvedElsewhere = calls.add;
+
+    controller.handleWatchMessage(WatchPendingEvent(makeRequest('uno')));
+    controller.handleWatchMessage(WatchPendingEvent(makeRequest('dos')));
+    // Queda otra pendiente: todavía no.
+    controller.handleWatchMessage(
+      const WatchResolvedEvent(id: 'uno', outcome: 'cancelled'),
+    );
+    expect(calls, isEmpty);
+    controller.handleWatchMessage(
+      const WatchResolvedEvent(id: 'dos', outcome: 'cancelled'),
+    );
+    expect(calls, <String>['dos']);
+
+    // Decidida aquí (aprobada o rechazada): la ventana muestra el resultado.
+    controller.handleWatchMessage(WatchPendingEvent(makeRequest('tres')));
+    controller.handleWatchMessage(
+      const WatchResolvedEvent(id: 'tres', outcome: 'approved'),
+    );
+    controller.handleWatchMessage(WatchPendingEvent(makeRequest('cuatro')));
+    controller.handleWatchMessage(
+      const WatchResolvedEvent(id: 'cuatro', outcome: 'denied'),
+    );
+    expect(calls, <String>['dos']);
+
+    // Vencida también cuenta como terminada en otro lado.
+    controller.handleWatchMessage(WatchPendingEvent(makeRequest('cinco')));
+    controller.handleWatchMessage(
+      const WatchResolvedEvent(id: 'cinco', outcome: 'expired'),
+    );
+    expect(calls, <String>['dos', 'cinco']);
+  });
+
   test('expireLocal marca vencidas las solicitudes que ya pasaron', () {
     final api = FakeAgentApi();
     final controller = VbController(api: api);
