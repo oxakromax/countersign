@@ -809,7 +809,23 @@ func (a *app) executeRequest(opts requestOptions) int {
 			Inputs:    pending.Inputs,
 			Expires:   time.Unix(pending.Expires, 0),
 		}
+		// Si todo lo pedido son credenciales guardadas, el celular puede
+		// entregarlas solo: el escritorio espera lo mismo que el aviso para no
+		// abrir una ventana que se cerraría sola un segundo después.
+		var localDelay time.Duration
+		if allInputsSaved(pending.Inputs) {
+			localDelay = a.deps.NoticeDelay
+		}
 		go func() {
+			if localDelay > 0 {
+				t := time.NewTimer(localDelay)
+				select {
+				case <-t.C:
+				case <-localCtx.Done():
+					t.Stop()
+					return
+				}
+			}
 			d, err := a.deps.Local.ApproveLocal(localCtx, lreq)
 			if err == nil && localCtx.Err() == nil {
 				localDone <- d

@@ -179,3 +179,58 @@ func assertNoFile(t *testing.T, path string) {
 		t.Fatalf("el comando se ejecutó (existe %s)", path)
 	}
 }
+
+// Si todo lo pedido es guardado, el celular puede entregarlo solo: el
+// escritorio no recibe la solicitud si la respuesta llega antes de la espera.
+func TestLocalWaitsForSavedInputsAndSkipsWhenPhoneAnswers(t *testing.T) {
+	fx := newFixture(t)
+	local := newFakeLocal()
+	deps := defaultTestDeps()
+	deps.Local = local
+	deps.NoticeDelay = time.Hour
+	args := []string{"pedir", "--motivo", "auto", "--env", "TOKEN=@cred", "--", "sh", "-c", "true"}
+	done, _, _ := startCLI(t, args, &mockTerminal{}, deps)
+	env, err := fx.fake.WaitForPendingRequest(fx.mailbox, 3*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req, hash := openPending(t, fx, env)
+	res, err := fx.phone.ApproveV2(req, hash, []string{"v"}, time.Now(), 0, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := fx.fake.PhonePutResponse(fx.phone, fx.mailbox, env.ID, res); err != nil {
+		t.Fatal(err)
+	}
+	out := awaitResult(t, done, 5*time.Second)
+	if out.code != ExitOK {
+		t.Fatalf("código %d, err=%q", out.code, out.err)
+	}
+	if n := local.calls.Load(); n != 0 {
+		t.Fatalf("el escritorio recibió la solicitud %d veces; no debió", n)
+	}
+}
+
+// Con datos que no están guardados no hay espera: el escritorio la recibe ya.
+func TestLocalImmediateWhenInputsNotSaved(t *testing.T) {
+	fx := newFixture(t)
+	local := newFakeLocal()
+	deps := defaultTestDeps()
+	deps.Local = local
+	deps.NoticeDelay = time.Hour
+	args := []string{"pedir", "--motivo", "dato", "--env", "TOKEN", "--", "sh", "-c", "true"}
+	done, _, _ := startCLI(t, args, &mockTerminal{}, deps)
+	if _, err := fx.fake.WaitForPendingRequest(fx.mailbox, 3*time.Second); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-local.got:
+	case <-time.After(3 * time.Second):
+		t.Fatal("el escritorio no recibió la solicitud de inmediato")
+	}
+	local.release <- agent.LocalDecision{Approved: false}
+	out := awaitResult(t, done, 5*time.Second)
+	if out.code != ExitDenied {
+		t.Fatalf("código %d", out.code)
+	}
+}
