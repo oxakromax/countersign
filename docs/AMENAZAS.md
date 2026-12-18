@@ -49,5 +49,8 @@ bóveda abierta equivale a confiar en los procesos de tu usuario, y aprobar con 
 valores solo viajan en `gui_decide` y en la respuesta a `vb`; el agente no los incluye en eventos ni errores y los borra
 de memoria cuando puede.
 
-**Regla para `sudo` (etapa 2):** la clave pública del celular vive en un archivo de root, y la solicitud y la
-verificación ocurren en el helper de root. Nunca se confía en un "aprobado" que informe un proceso del usuario.
+**Regla para `sudo` (`root-lease`):** la clave pública del celular vive en un archivo de root. El helper de root define el motivo
+y el comando, y verifica él mismo la firma `ES256` sobre los bytes exactos de la solicitud, su contenido, su vigencia y que no se
+repita. `vb aprobar --comprobante` solo transporta los mensajes, como el usuario: nunca se confía en un "aprobado" que informe un
+proceso del usuario. No valen `ES256A` ni el escritorio. Un proceso con tu usuario sí puede pedir root y elegir el nombre del
+solicitante que ves: si no esperabas la solicitud, recházala.

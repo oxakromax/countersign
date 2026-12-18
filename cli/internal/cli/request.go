@@ -57,6 +57,7 @@ type requestOptions struct {
 	cmd        []string
 	hasCmd     bool
 	stdinIndex int
+	proof      bool
 }
 
 func splitFlag(arg string) (name, val string, hasVal bool) {
@@ -303,6 +304,11 @@ func parseAprobarArgs(args []string) (requestOptions, bool, error) {
 				return opts, false, errors.New("duración inválida para --vence")
 			}
 			opts.vence = d
+		case "--comprobante":
+			if hasVal {
+				return opts, false, errors.New("--comprobante no lleva valor")
+			}
+			opts.proof = true
 		case "--env", "--texto", "--stdin", "--etiqueta":
 			return opts, false, errors.New("aprobar no acepta campos")
 		default:
@@ -417,12 +423,17 @@ con los nombres.
 }
 
 func (a *app) printAprobarHelp(w io.Writer) {
-	fmt.Fprint(w, `Uso: vb aprobar --motivo TEXTO [--vence 5m] [-- comando args...]
+	fmt.Fprint(w, `Uso: vb aprobar --motivo TEXTO [--vence 5m] [--comprobante] [-- comando args...]
 
 Pide una aprobación sin campos. Si se indica un comando, lo ejecuta al aprobar;
 sin comando, sale con 0 si se aprueba y 120 si se rechaza. El comando recibe
 /dev/null como entrada estándar. Se verifica el SHA-256 del ejecutable al pedir
 y antes de ejecutar. La vigencia de --vence debe estar entre 30s y 15m.
+
+Con --comprobante no ejecuta el comando: solo lo muestra en el celular y, al
+aprobarse, imprime por stdout un objeto JSON con la solicitud exacta y la
+respuesta firmada, para que otro programa (por ejemplo root-lease, como root)
+verifique la firma por su cuenta. Solo se puede aprobar desde el celular.
 `)
 }
 
@@ -799,7 +810,7 @@ func (a *app) executeRequest(opts requestOptions) int {
 	localCtx, stopLocal := context.WithCancel(ctx)
 	defer stopLocal()
 	localDone := make(chan agent.LocalDecision, 1)
-	if a.deps.Local != nil {
+	if a.deps.Local != nil && !opts.proof { // el escritorio no puede firmar un comprobante
 		lreq := agent.LocalRequest{
 			Mailbox:   cfg.Mailbox,
 			Reason:    req.Reason,
@@ -979,8 +990,37 @@ func (a *app) executeRequest(opts requestOptions) int {
 				fmt.Fprintln(a.streams.Err, "Aviso: no se pudieron guardar los valores recordados en este PC.")
 			}
 		}
+		if opts.proof {
+			cleanup()
+			return a.printProof(req, pending, *res)
+		}
 		return deliver(pending.Inputs, result.Values, cleanup)
 	}
+}
+
+// approvalProof es lo que necesita otro programa para verificar la aprobación
+// sin confiar en vb: los bytes exactos de la solicitud y la respuesta firmada.
+type approvalProof struct {
+	Request  string            `json:"request"`
+	Response protocol.Response `json:"response"`
+}
+
+func (a *app) printProof(req protocol.Request, pending *protocol.Pending, res protocol.Response) int {
+	req.V, req.ID, req.Inputs, req.EphPub = pending.V, pending.ID, pending.Inputs, ""
+	p, err := json.Marshal(req)
+	if err != nil {
+		return a.fail(ExitVerification, "No se pudo preparar el comprobante.")
+	}
+	// Se reconstruyen los bytes que firmó el PC; si no son los mismos, el
+	// comprobante no serviría.
+	h := sha256.Sum256(protocol.LP([]byte("vistobueno/v1/request"), []byte(pending.Mailbox), []byte(pending.ID), p))
+	if !bytes.Equal(h[:], pending.Hash) {
+		return a.fail(ExitVerification, "No se pudo preparar el comprobante.")
+	}
+	if err := json.NewEncoder(a.streams.Out).Encode(approvalProof{Request: protocol.B64(p), Response: res}); err != nil {
+		return a.fail(ExitVerification, "No se pudo imprimir el comprobante.")
+	}
+	return ExitOK
 }
 
 func allInputsSaved(inputs []protocol.Input) bool {

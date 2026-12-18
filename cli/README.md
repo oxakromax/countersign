@@ -95,6 +95,12 @@ se informa y no se pide.
 `aprobar` no acepta campos. Si se indica comando, lo ejecuta al aprobar; sin
 comando, sale con `0` si se aprueba y con `120` si se rechaza.
 
+`aprobar --comprobante` no ejecuta el comando: lo muestra en el celular y, al
+aprobarse, imprime `{"request":"b64(P)","response":{"body","alg","sig"}}`. Sirve
+para que un programa con más privilegios (`root-lease`, como root) verifique la
+firma con su propia copia de la clave pública del celular, sin confiar en el
+código de salida de `vb`. No se puede aprobar desde el escritorio.
+
 `preguntar` no ejecuta comandos, solo acepta campos `text` y, al aprobarse,
 imprime por stdout un objeto JSON `{"NOMBRE":"valor"}` solo con esos campos.
 Rechaza campos secretos (`--env` o `--stdin`) bajo cualquier forma. Acepta

@@ -15,7 +15,7 @@ Pedir secretos y aprobaciones desde el PC y responderlos en el celular con huell
 3. **Revisión de seguridad** independiente y correcciones.
 4. **Prueba en el celular** con valores falsos contra el Worker local.
 5. **Publicación** del Worker y activación de FCM. Requiere confirmación de la persona dueña.
-6. **`sudo`:** aprobación firmada en `root-lease`, verificada como root. Requiere confirmación.
+6. **`sudo`:** aprobación firmada en `root-lease`, verificada como root. Hecho: `vb aprobar --comprobante` + `root-lease link-phone`.
 
 ## Listo cuando
 - El secreto nunca aparece en la salida de `vb`, en sus registros, en argumentos ni en el Worker.

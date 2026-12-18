@@ -230,9 +230,11 @@ Comandos:
       un texto visible y lo entrega por variable de entorno; --stdin (máximo
       uno, campo STDIN) entrega su secreto por la entrada estándar.
 
-  aprobar --motivo TEXTO [--vence 5m] [-- comando args...]
+  aprobar --motivo TEXTO [--vence 5m] [--comprobante] [-- comando args...]
       Pide una aprobación sin campos. Si hay comando, lo ejecuta al aprobar;
-      sin comando, sale con 0 si se aprueba y 120 si se rechaza.
+      sin comando, sale con 0 si se aprueba y 120 si se rechaza. Con
+      --comprobante no ejecuta nada: imprime la aprobación firmada por el
+      celular para que otro programa la verifique.
 
   preguntar --motivo TEXTO --texto NOMBRE[=@credencial]... [--etiqueta NOMBRE=descripción]...
             [--vence 5m]
