@@ -280,7 +280,8 @@ export function validateCreateRequestBody(body: Record<string, unknown>): Create
 
 export function validateResponseBody(body: Record<string, unknown>): ResponseInput | null {
   if (!isB64InRange(body.body, 1, MAX_RESPONSE_BODY_BYTES)) return null;
-  if (body.alg !== "ES256" && body.alg !== "HS256") return null;
+  // ES256A es la entrega automática de la v2 (firmada con la llave sin huella).
+  if (body.alg !== "ES256" && body.alg !== "ES256A" && body.alg !== "HS256") return null;
   if (!isB64InRange(body.sig, 1, MAX_SIGNATURE_BYTES)) return null;
   return { body: body.body, alg: body.alg, sig: body.sig };
 }

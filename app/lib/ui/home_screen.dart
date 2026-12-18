@@ -63,7 +63,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed && mounted) {
-      unawaited(controller.refresh());
+      unawaited(controller.refresh().whenComplete(controller.resyncNotifications));
       setState(() {});
     }
   }

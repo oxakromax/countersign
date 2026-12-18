@@ -374,6 +374,33 @@ class AppController extends ChangeNotifier {
     );
   }
 
+  /// Vuelve a revisar los avisos del sistema aunque la lista de solicitudes
+  /// abiertas no haya cambiado: un aviso pudo publicarse en segundo plano para
+  /// una solicitud que luego se resolvió sola, venció o canceló el PC.
+  void resyncNotifications() {
+    _syncedNotificationKeys = null;
+    _syncNotifications();
+  }
+
+  /// Llega un aviso con la app a la vista: se consulta el buzón y, si la
+  /// solicitud sigue esperando respuesta (no se entregó sola), se abre.
+  Future<void> _handleForegroundMessage(PushTarget target) async {
+    await refresh();
+    if (_disposed) {
+      return;
+    }
+    resyncNotifications();
+    final isOpen = _pending.any(
+      (p) =>
+          p.mailbox == target.mailbox &&
+          p.id == target.requestId &&
+          !_requestFinals.containsKey(p.key),
+    );
+    if (isOpen && !_openTargetController.isClosed) {
+      _openTargetController.add(target);
+    }
+  }
+
   Future<void> initialize() {
     if (_initialized) {
       return Future<void>.value();
@@ -525,8 +552,8 @@ class AppController extends ChangeNotifier {
     }
     _pushSetupDone = true;
     _subscriptions.add(
-      push.onMessage.listen((_) {
-        unawaited(refresh());
+      push.onMessage.listen((target) {
+        unawaited(_handleForegroundMessage(target));
       }),
     );
     _subscriptions.add(
@@ -2636,51 +2663,60 @@ class AppController extends ChangeNotifier {
     _notify();
   }
 
+  /// Deja en el registro del sistema solo un código corto de por qué no se
+  /// entregó sola una solicitud; nunca nombres, valores ni identificadores.
+  bool _autoSkip(String reason) {
+    if (kDebugMode) {
+      debugPrint('vistobueno auto: $reason');
+    }
+    return false;
+  }
+
   Future<bool> _tryAutoApprove(PendingRequest pending) async {
     final payload = pending.payload;
     if (payload.v != requestVersionV2) {
-      return false;
+      return _autoSkip('r1');
     }
     if (payload.inputs.isEmpty) {
-      return false;
+      return _autoSkip('r2');
     }
     if (!payload.inputs.every((input) => input.saved.isNotEmpty)) {
-      return false;
+      return _autoSkip('r3');
     }
     if (storageBlocked || _requiresRepair) {
-      return false;
+      return _autoSkip('r4');
     }
     final key = pending.key;
     if (_requestFinals.containsKey(key) ||
         isResponsePending(pending.mailbox, pending.id)) {
-      return false;
+      return _autoSkip('r5');
     }
     final now = nowSeconds();
     if (now >= pending.expiresAt) {
-      return false;
+      return _autoSkip('r6');
     }
     if (_answered.isAnswered(pending.mailbox, pending.id, now)) {
-      return false;
+      return _autoSkip('r7');
     }
     if (_hasOppositeSignedDecision(pending, RequestFinalState.approved)) {
-      return false;
+      return _autoSkip('r8');
     }
     final pairing = pairingForMailbox(pending.mailbox);
     if (pairing == null) {
-      return false;
+      return _autoSkip('r9');
     }
     for (final input in payload.inputs) {
       final credential = pairing.credentialByName(input.saved);
       if (credential == null || !_isRuleActive(credential, now)) {
-        return false;
+        return _autoSkip('r10');
       }
       if (input.type == inputTypeText && credential.type != inputTypeText) {
-        return false;
+        return _autoSkip('r11');
       }
     }
     final delivered = pairing.activeDeliveredAutoKey;
     if (delivered == null) {
-      return false;
+      return _autoSkip('r12');
     }
     Uint8List? currentSpki;
     try {
@@ -2690,37 +2726,37 @@ class AppController extends ChangeNotifier {
     }
     if (currentSpki == null) {
       await _invalidateDeliveredAutoKey(pending.mailbox);
-      return false;
+      return _autoSkip('r13');
     }
     final currentSpkiB64 = b64Encode(currentSpki);
     if (!constantTimeEquals(utf8Bytes(currentSpkiB64), utf8Bytes(delivered))) {
       await _invalidateDeliveredAutoKey(pending.mailbox);
-      return false;
+      return _autoSkip('r14');
     }
     if (!_activeResponses.add(key)) {
-      return false;
+      return _autoSkip('r15');
     }
     try {
       final decidedAt = nowSeconds();
       if (decidedAt >= pending.expiresAt) {
-        return false;
+        return _autoSkip('r16');
       }
       final currentPairing = pairingForMailbox(pending.mailbox);
       if (currentPairing == null) {
-        return false;
+        return _autoSkip('r17');
       }
       final values = <String>[];
       for (final input in payload.inputs) {
         final credential = currentPairing.credentialByName(input.saved);
         if (credential == null) {
-          return false;
+          return _autoSkip('r18');
         }
         final rule = credential.autoRule;
         if (rule == null || !rule.isActiveAt(decidedAt)) {
-          return false;
+          return _autoSkip('r19');
         }
         if (input.type == inputTypeText && credential.type != inputTypeText) {
-          return false;
+          return _autoSkip('r20');
         }
         final Uint8List plain;
         try {
@@ -2729,15 +2765,15 @@ class AppController extends ChangeNotifier {
             aad: autoRuleAad(pending.mailbox, credential.name),
           );
         } on SecurityException {
-          return false;
+          return _autoSkip('r21');
         }
         try {
           if (plain.contains(0)) {
-            return false;
+            return _autoSkip('r22');
           }
           final value = _decodeUtf8(plain);
           if (value == null || value.isEmpty) {
-            return false;
+            return _autoSkip('r23');
           }
           values.add(value);
         } finally {
@@ -2745,10 +2781,10 @@ class AppController extends ChangeNotifier {
         }
       }
       if (_isCancelledByPc(pending)) {
-        return false;
+        return _autoSkip('r24');
       }
       if (utf8.encode(jsonEncode(values)).length > maxValuesBytes) {
-        return false;
+        return _autoSkip('r25');
       }
       PreparedApproval prepared;
       try {
@@ -2761,20 +2797,20 @@ class AppController extends ChangeNotifier {
           autoKey: '',
         );
       } on ProtocolException {
-        return false;
+        return _autoSkip('r26');
       }
       if (_isCancelledByPc(pending)) {
-        return false;
+        return _autoSkip('r27');
       }
       if (nowSeconds() >= pending.expiresAt) {
-        return false;
+        return _autoSkip('r28');
       }
       final signOutcome = await security.signWithAutoKey(
         mailbox: pending.mailbox,
         data: prepared.signingMessage,
       );
       if (!signOutcome.succeeded) {
-        return false;
+        return _autoSkip('r29');
       }
       final WireResponse wire;
       try {
@@ -2784,7 +2820,7 @@ class AppController extends ChangeNotifier {
           alg: algES256A,
         );
       } on ProtocolException {
-        return false;
+        return _autoSkip('r30');
       }
       final choices = <_OwnedChoice>[
         for (final input in payload.inputs)
@@ -2819,7 +2855,7 @@ class AppController extends ChangeNotifier {
         );
         if (!persisted) {
           _signedDecisions.remove(key);
-          return false;
+          return _autoSkip('r31');
         }
         signedUnsent = false;
         await _upload(

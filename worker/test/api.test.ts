@@ -884,6 +884,24 @@ describe("API del Worker", () => {
     await expectJsonError(pcAttempt, 401, "unauthorized");
   });
 
+  it("acepta y entrega tal cual una respuesta automática ES256A de la v2", async () => {
+    const mailbox = await createConfirmedMailbox();
+    const request = await postRequest(mailbox);
+    expect(request.response.status).toBe(201);
+
+    const auto = vectors.v2.approveAuto;
+    expect(auto.alg).toBe("ES256A");
+    const put = await putResponse(mailbox, request.body.id, auto);
+    expect(put.status).toBe(204);
+
+    const got = await api(
+      `/v1/mailboxes/${mailbox.mailbox}/requests/${request.body.id}/response`,
+      { headers: mailbox.pcHeaders },
+    );
+    expect(got.status).toBe(200);
+    expect(await got.json()).toEqual(auto);
+  });
+
   it("consulta respuestas, valida wait y despierta una espera larga sin sondear", async () => {
     const mailbox = await createConfirmedMailbox();
     const pending = await postRequest(mailbox);

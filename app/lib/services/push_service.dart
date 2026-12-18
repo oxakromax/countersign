@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:ui' as ui;
 
 import 'package:firebase_core/firebase_core.dart';
+import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
@@ -381,7 +382,10 @@ Future<void> vistobuenoFcmBackgroundHandler(RemoteMessage message) async {
     if (!handled) {
       await showPendingNotification(target);
     }
-  } catch (_) {
+  } catch (error) {
+    if (kDebugMode) {
+      debugPrint('vistobueno auto: bg ${error.runtimeType}');
+    }
     // Un fallo de push nunca muestra detalles ni rompe la app. Si el aviso
     // tiene destino, se deja la notificación genérica para abrir la app.
     if (target != null) {
@@ -471,11 +475,9 @@ class FcmPushService implements PushService {
       if (target == null) {
         return;
       }
-      try {
-        await _showPendingOn(_localNotifications, target);
-      } catch (_) {
-        // El aviso local es opcional.
-      }
+      // Con la app a la vista no se publica aviso del sistema: la propia app
+      // abre la solicitud. Un aviso de pantalla completa aquí queda fijo
+      // arriba aunque la solicitud ya se haya resuelto.
       if (!_messageController.isClosed) {
         _messageController.add(target);
       }
