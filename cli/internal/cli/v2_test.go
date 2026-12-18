@@ -16,7 +16,6 @@ import (
 	"time"
 
 	"github.com/oxakromax/vistobueno/cli/internal/config"
-	"github.com/oxakromax/vistobueno/cli/internal/desktop"
 	"github.com/oxakromax/vistobueno/cli/internal/protocol"
 )
 
@@ -140,6 +139,8 @@ func TestES256AAutoDeliveryNoticeAndKeepAutoKey(t *testing.T) {
 	rec := &noticeRecorder{}
 	deps := defaultTestDeps()
 	deps.Notify = rec.notify
+	// Todo lo pedido es guardado: el aviso espera y la entrega llega antes.
+	deps.NoticeDelay = 5 * time.Second
 	secret := "SECRETO-V2-AUTOMATICO-123"
 	witness := filepath.Join(t.TempDir(), "witness")
 	script := `printf '%s' "$TOKEN" > "$1"; printf '%s' "$TOKEN"`
@@ -170,22 +171,11 @@ func TestES256AAutoDeliveryNoticeAndKeepAutoKey(t *testing.T) {
 	}
 	assertNoSecret(t, "stdout", out.out, []byte(secret))
 	assertNoSecret(t, "stderr", out.err, []byte(secret))
-	shown, _ := rec.snapshot()
-	var autoNotice *desktop.Notice
-	for i := range shown {
-		if shown[i].Summary == "Visto Bueno: entrega automática" {
-			autoNotice = &shown[i]
-		}
+	// Una entrega automática no deja avisos de escritorio: ni "revisa tu
+	// celular" (llegó antes de la espera) ni uno de entrega automática.
+	if shown, _ := rec.snapshot(); len(shown) != 0 {
+		t.Fatalf("no debió avisar en el escritorio: %+v", shown)
 	}
-	if autoNotice == nil {
-		t.Fatalf("no se mostró el aviso de entrega automática: %+v", shown)
-	}
-	for _, want := range []string{"cred-falsa", "sh"} {
-		if !strings.Contains(autoNotice.Body, want) {
-			t.Fatalf("falta %q en el aviso: %q", want, autoNotice.Body)
-		}
-	}
-	assertNoSecret(t, "aviso", autoNotice.Body, []byte(secret))
 	cfg, err := config.LoadConfig()
 	if err != nil {
 		t.Fatal(err)
@@ -367,16 +357,10 @@ func TestAgentLookupAvoidsWorkerAndExecutes(t *testing.T) {
 	}
 	assertNoSecret(t, "stdout", out.out, []byte(secret))
 	assertNoSecret(t, "stderr", out.err, []byte(secret))
-	shown, _ := rec.snapshot()
-	if len(shown) != 1 {
-		t.Fatalf("avisos=%d, quiero 1", len(shown))
+	// Con valores recordados no hay nada que revisar: sin aviso de escritorio.
+	if shown, _ := rec.snapshot(); len(shown) != 0 {
+		t.Fatalf("no debió avisar en el escritorio: %+v", shown)
 	}
-	for _, want := range []string{"cred", "sh"} {
-		if !strings.Contains(shown[0].Body, want) {
-			t.Fatalf("falta %q en el aviso: %q", want, shown[0].Body)
-		}
-	}
-	assertNoSecret(t, "aviso", shown[0].Body, []byte(secret))
 	calls := agent.lookupCalls()
 	if len(calls) != 1 || calls[0].mailbox != fx.mailbox {
 		t.Fatalf("Lookup inesperado: %+v", calls)
@@ -455,11 +439,4 @@ func TestAgentLookupErrorsFallBackToPhone(t *testing.T) {
 			t.Fatalf("no avisó: %q", out.err)
 		}
 	})
-}
-
-// Comprueba que el aviso de escritorio no se muestre si no hay Notify.
-func TestAutoNoticeWithoutNotifyIsNoop(t *testing.T) {
-	a := &app{deps: &Deps{}}
-	a.showAutoNotice([]protocol.Input{{Name: "A", Saved: "cred"}}, []string{"/bin/sh"})
-	_ = desktop.Notice{}
 }

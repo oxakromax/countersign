@@ -106,3 +106,83 @@ func TestOneLine(t *testing.T) {
 		t.Fatalf("%q", got)
 	}
 }
+
+func TestPendingNoticeDelayedOnlyWhenAllInputsSaved(t *testing.T) {
+	t.Run("guardadas: espera y aparece si nadie responde", func(t *testing.T) {
+		fx := newFixture(t)
+		rec := &noticeRecorder{}
+		deps := defaultTestDeps()
+		deps.Notify = rec.notify
+		deps.NoticeDelay = 300 * time.Millisecond
+		args := []string{"pedir", "--motivo", "x", "--env", "TOKEN=@cred-falsa", "--", "sh", "-c", "true"}
+		done, _, _ := startCLI(t, args, &mockTerminal{}, deps)
+		env, err := fx.fake.WaitForPendingRequest(fx.mailbox, 3*time.Second)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if shown, _ := rec.snapshot(); len(shown) != 0 {
+			t.Fatalf("avisó antes de la espera: %+v", shown)
+		}
+		deadline := time.Now().Add(3 * time.Second)
+		for {
+			if shown, _ := rec.snapshot(); len(shown) == 1 {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatal("el aviso no apareció tras la espera")
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+		_, res := denyPending(t, fx, env)
+		if err := fx.fake.PhonePutResponse(fx.phone, fx.mailbox, env.ID, res); err != nil {
+			t.Fatal(err)
+		}
+		awaitResult(t, done, 5*time.Second)
+		if _, closed := rec.snapshot(); closed != 1 {
+			t.Fatalf("el aviso no se cerró: %d", closed)
+		}
+	})
+	t.Run("no guardadas: aparece de inmediato", func(t *testing.T) {
+		fx := newFixture(t)
+		rec := &noticeRecorder{}
+		deps := defaultTestDeps()
+		deps.Notify = rec.notify
+		deps.NoticeDelay = time.Hour
+		args := []string{"pedir", "--motivo", "x", "--env", "TOKEN", "--", "sh", "-c", "true"}
+		done, _, _ := startCLI(t, args, &mockTerminal{}, deps)
+		env, err := fx.fake.WaitForPendingRequest(fx.mailbox, 3*time.Second)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if shown, _ := rec.snapshot(); len(shown) != 1 {
+			t.Fatalf("debió avisar de inmediato: %d", len(shown))
+		}
+		_, res := denyPending(t, fx, env)
+		if err := fx.fake.PhonePutResponse(fx.phone, fx.mailbox, env.ID, res); err != nil {
+			t.Fatal(err)
+		}
+		awaitResult(t, done, 5*time.Second)
+	})
+	t.Run("guardadas: respuesta antes de la espera no avisa nunca", func(t *testing.T) {
+		fx := newFixture(t)
+		rec := &noticeRecorder{}
+		deps := defaultTestDeps()
+		deps.Notify = rec.notify
+		deps.NoticeDelay = 400 * time.Millisecond
+		args := []string{"pedir", "--motivo", "x", "--env", "TOKEN=@cred-falsa", "--", "sh", "-c", "true"}
+		done, _, _ := startCLI(t, args, &mockTerminal{}, deps)
+		env, err := fx.fake.WaitForPendingRequest(fx.mailbox, 3*time.Second)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, res := denyPending(t, fx, env)
+		if err := fx.fake.PhonePutResponse(fx.phone, fx.mailbox, env.ID, res); err != nil {
+			t.Fatal(err)
+		}
+		awaitResult(t, done, 5*time.Second)
+		time.Sleep(600 * time.Millisecond)
+		if shown, _ := rec.snapshot(); len(shown) != 0 {
+			t.Fatalf("avisó aunque la respuesta llegó antes: %+v", shown)
+		}
+	})
+}

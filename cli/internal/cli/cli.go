@@ -57,6 +57,9 @@ type Deps struct {
 	// Notify muestra un aviso de escritorio y devuelve cómo cerrarlo. Nil en
 	// pruebas; Main usa el de D-Bus.
 	Notify func(desktop.Notice) func()
+	// NoticeDelay retrasa el aviso de escritorio cuando todo lo pedido son
+	// credenciales guardadas, que el celular puede entregar solo. 0 = sin espera.
+	NoticeDelay time.Duration
 	// Agent habla con el proceso local `vb agente`. Nil significa sin agente.
 	Agent AgentClient
 	// Local muestra la ventana de aprobación del escritorio. Nil significa sin ventana.
@@ -168,6 +171,7 @@ func Main(args []string) int {
 func productionDeps() *Deps {
 	d := DefaultDeps()
 	d.Notify = desktop.Notify
+	d.NoticeDelay = 8 * time.Second
 	d.Agent = agentBridge{}
 	d.Local = agentBridge{}
 	return d

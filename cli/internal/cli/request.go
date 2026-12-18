@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -710,7 +711,6 @@ func (a *app) executeRequest(opts requestOptions) int {
 				fmt.Fprintln(a.streams.Err, "Aviso: no se pudieron usar los valores recordados en este PC.")
 			} else {
 				fmt.Fprintln(a.streams.Err, "Usando valores recordados en este PC.")
-				a.showAutoNotice(inputs, command)
 				return deliver(inputs, vals, func() {})
 			}
 		}
@@ -954,7 +954,6 @@ func (a *app) executeRequest(opts requestOptions) int {
 		}
 		if result.Alg == protocol.AlgES256A {
 			fmt.Fprintln(a.streams.Err, "Entregado automáticamente por el celular.")
-			a.showAutoNotice(pending.Inputs, command)
 		}
 		if result.Alg == protocol.AlgES256 && result.Remember > 0 && a.deps.Agent != nil {
 			expires := time.Unix(result.DecidedAt+result.Remember, 0)
@@ -980,45 +979,45 @@ func allInputsSaved(inputs []protocol.Input) bool {
 	return true
 }
 
-// showAutoNotice avisa en el escritorio que una entrega se hizo sin huella
-// (por el celular o por valores recordados en el PC), mostrando solo las
-// credenciales `saved` y el comando, nunca valores.
-func (a *app) showAutoNotice(inputs []protocol.Input, command []string) {
-	if a.deps.Notify == nil {
-		return
-	}
-	var saved []string
-	for _, in := range inputs {
-		if in.Saved != "" {
-			saved = append(saved, in.Saved)
-		}
-	}
-	var b strings.Builder
-	if len(saved) > 0 {
-		b.WriteString("Credenciales: ")
-		b.WriteString(oneLine(strings.Join(saved, ", "), 120))
-	}
-	if len(command) > 0 {
-		if b.Len() > 0 {
-			b.WriteString("\n")
-		}
-		cmd := append([]string{filepath.Base(command[0])}, command[1:]...)
-		b.WriteString("$ ")
-		b.WriteString(oneLine(strings.Join(cmd, " "), 160))
-	}
-	a.deps.Notify(desktop.Notice{
-		Summary: "Visto Bueno: entrega automática",
-		Body:    b.String(),
-	})
-}
-
 // showPendingNotice avisa en el escritorio que hay una solicitud esperando en
 // el celular. Solo muestra lo mismo que verá el celular: motivo, comando y
 // nombres de campos; nunca valores.
+//
+// Si todo lo pedido son credenciales guardadas, el celular puede entregarlas
+// solo en un par de segundos; entonces el aviso espera NoticeDelay y no se
+// muestra si la respuesta llega antes. Las entregas automáticas no avisan en
+// el escritorio: basta la línea en la terminal.
 func (a *app) showPendingNotice(req protocol.Request, expires int64) func() {
 	if a.deps.Notify == nil {
 		return func() {}
 	}
+	notice := pendingNotice(req, expires)
+	if a.deps.NoticeDelay <= 0 || !allInputsSaved(req.Inputs) {
+		return a.deps.Notify(notice)
+	}
+	var mu sync.Mutex
+	finished := false
+	var closeShown func()
+	timer := time.AfterFunc(a.deps.NoticeDelay, func() {
+		mu.Lock()
+		defer mu.Unlock()
+		if !finished {
+			closeShown = a.deps.Notify(notice)
+		}
+	})
+	return func() {
+		timer.Stop()
+		mu.Lock()
+		finished = true
+		c := closeShown
+		mu.Unlock()
+		if c != nil {
+			c()
+		}
+	}
+}
+
+func pendingNotice(req protocol.Request, expires int64) desktop.Notice {
 	var b strings.Builder
 	b.WriteString(oneLine(req.Reason, 200))
 	if len(req.Command) > 0 {
@@ -1036,10 +1035,10 @@ func (a *app) showPendingNotice(req protocol.Request, expires int64) func() {
 	}
 	b.WriteString("\nVence a las ")
 	b.WriteString(time.Unix(expires, 0).Format("15:04"))
-	return a.deps.Notify(desktop.Notice{
+	return desktop.Notice{
 		Summary: "Visto Bueno: revisa tu celular",
 		Body:    b.String(),
-	})
+	}
 }
 
 // oneLine quita saltos y caracteres de control y recorta a max runas.
