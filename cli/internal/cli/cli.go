@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/oxakromax/vistobueno/cli/internal/config"
+	"github.com/oxakromax/vistobueno/cli/internal/desktop"
 	"github.com/oxakromax/vistobueno/cli/internal/worker"
 	"golang.org/x/term"
 )
@@ -52,6 +53,9 @@ type Deps struct {
 	PendingDelay time.Duration
 	RetryBase    time.Duration
 	OnQR         func(uri string)
+	// Notify muestra un aviso de escritorio y devuelve cómo cerrarlo. Nil en
+	// pruebas; Main usa el de D-Bus.
+	Notify func(desktop.Notice) func()
 }
 
 // DefaultDeps returns production defaults.
@@ -153,7 +157,13 @@ func Main(args []string) int {
 		Out:      os.Stdout,
 		Err:      os.Stderr,
 		Terminal: newRealTerminal(os.Stdin, os.Stdout),
-	}, DefaultDeps())
+	}, productionDeps())
+}
+
+func productionDeps() *Deps {
+	d := DefaultDeps()
+	d.Notify = desktop.Notify
+	return d
 }
 
 // Run executes the CLI with injected streams and dependencies, returning the

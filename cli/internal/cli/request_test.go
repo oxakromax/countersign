@@ -39,7 +39,17 @@ func resolvedPath(t *testing.T, name string) string {
 
 func runApprovedValues(t *testing.T, fx *testFixture, args []string, values []string) (cliResult, protocol.Request, protocol.Envelope) {
 	t.Helper()
-	deps := defaultTestDeps()
+	return runApprovedValuesWithDeps(t, fx, args, values, defaultTestDeps())
+}
+
+func runApprovedWithDeps(t *testing.T, fx *testFixture, args []string, deps *Deps) cliResult {
+	t.Helper()
+	res, _, _ := runApprovedValuesWithDeps(t, fx, args, nil, deps)
+	return res
+}
+
+func runApprovedValuesWithDeps(t *testing.T, fx *testFixture, args []string, values []string, deps *Deps) (cliResult, protocol.Request, protocol.Envelope) {
+	t.Helper()
 	done, _, _ := startCLI(t, args, &mockTerminal{}, deps)
 	env, err := fx.fake.WaitForPendingRequest(fx.mailbox, 3*time.Second)
 	if err != nil {

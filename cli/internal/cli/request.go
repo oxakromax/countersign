@@ -14,9 +14,11 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/oxakromax/vistobueno/cli/internal/config"
+	"github.com/oxakromax/vistobueno/cli/internal/desktop"
 	"github.com/oxakromax/vistobueno/cli/internal/proc"
 	"github.com/oxakromax/vistobueno/cli/internal/protocol"
 	"github.com/oxakromax/vistobueno/cli/internal/runner"
@@ -664,6 +666,8 @@ func (a *app) executeRequest(opts requestOptions) int {
 		}
 		return a.fail(ExitNetwork, "No se pudo crear la solicitud en el Worker.")
 	}
+	closeNotice := a.showPendingNotice(req, pending.Expires)
+	defer closeNotice()
 
 	var waitBackoff time.Duration
 	for {
@@ -847,4 +851,50 @@ func (a *app) executeRequest(opts requestOptions) int {
 			return code
 		}
 	}
+}
+
+// showPendingNotice avisa en el escritorio que hay una solicitud esperando en
+// el celular. Solo muestra lo mismo que verá el celular: motivo, comando y
+// nombres de campos; nunca valores.
+func (a *app) showPendingNotice(req protocol.Request, expires int64) func() {
+	if a.deps.Notify == nil {
+		return func() {}
+	}
+	var b strings.Builder
+	b.WriteString(oneLine(req.Reason, 200))
+	if len(req.Command) > 0 {
+		cmd := append([]string{filepath.Base(req.Command[0])}, req.Command[1:]...)
+		b.WriteString("\n$ ")
+		b.WriteString(oneLine(strings.Join(cmd, " "), 160))
+	}
+	if len(req.Inputs) > 0 {
+		names := make([]string, len(req.Inputs))
+		for i, in := range req.Inputs {
+			names[i] = in.Name
+		}
+		b.WriteString("\nPide: ")
+		b.WriteString(oneLine(strings.Join(names, ", "), 120))
+	}
+	b.WriteString("\nVence a las ")
+	b.WriteString(time.Unix(expires, 0).Format("15:04"))
+	return a.deps.Notify(desktop.Notice{
+		Summary: "Visto Bueno: revisa tu celular",
+		Body:    b.String(),
+	})
+}
+
+// oneLine quita saltos y caracteres de control y recorta a max runas.
+func oneLine(s string, max int) string {
+	out := make([]rune, 0, len(s))
+	for _, r := range s {
+		if unicode.IsControl(r) || r == '\u2028' || r == '\u2029' {
+			r = ' '
+		}
+		out = append(out, r)
+		if len(out) >= max {
+			out = append(out[:max-1], '…')
+			break
+		}
+	}
+	return strings.TrimSpace(string(out))
 }
