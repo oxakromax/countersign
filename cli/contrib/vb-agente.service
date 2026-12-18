@@ -1,0 +1,12 @@
+[Unit]
+Description=Agente local de Visto Bueno
+After=graphical-session.target
+
+[Service]
+Type=simple
+ExecStart=%h/.local/bin/vb agente iniciar
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=default.target
