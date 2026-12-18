@@ -175,10 +175,10 @@ func (s *Server) askValue(ctx context.Context, in protocol.Input) (string, bool,
 	}
 }
 
-// ApproveLocal shows the local approval window. If the vault is closed it
-// returns ErrUnavailable without starting zenity. After approval, inputs whose
-// Saved name exists in the vault with a compatible type are filled from it;
-// the rest are prompted for with zenity.
+// ApproveLocal handles a same-PC approval. With at least one desktop app
+// watching, the request is registered and sent to the app without starting
+// zenity; otherwise it uses the local zenity window (which requires an open
+// vault).
 func (s *Server) ApproveLocal(ctx context.Context, req LocalRequest) (LocalDecision, error) {
 	if len(req.Inputs) > maxInputs {
 		return LocalDecision{}, ErrInvalid
@@ -188,6 +188,24 @@ func (s *Server) ApproveLocal(ctx context.Context, req LocalRequest) (LocalDecis
 			return LocalDecision{}, ErrInvalid
 		}
 	}
+	if !req.Expires.IsZero() && !s.now().Before(req.Expires) {
+		return LocalDecision{}, ErrExpired
+	}
+	p, viaGUI, err := s.registerPending(req)
+	if err != nil {
+		return LocalDecision{}, err
+	}
+	if viaGUI {
+		return s.waitPending(ctx, p, req)
+	}
+	return s.approveWithZenity(ctx, req)
+}
+
+// approveWithZenity shows the local approval window. If the vault is closed
+// it returns ErrUnavailable without starting zenity. After approval, inputs
+// whose Saved name exists in the vault with a compatible type are filled from
+// it; the rest are prompted for with zenity.
+func (s *Server) approveWithZenity(ctx context.Context, req LocalRequest) (LocalDecision, error) {
 	if !req.Expires.IsZero() && !s.now().Before(req.Expires) {
 		return LocalDecision{}, ErrExpired
 	}

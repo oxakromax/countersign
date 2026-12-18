@@ -2,6 +2,7 @@ package agent
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -61,6 +62,8 @@ func errorFromCode(code string) error {
 		return ErrCorruptVault
 	case "unavailable":
 		return ErrUnavailable
+	case "too_many":
+		return ErrTooMany
 	case "too_large":
 		return ErrInvalid
 	default:
@@ -91,6 +94,7 @@ func (c *Client) call(ctx context.Context, req rpcRequest, out *rpcResponse) err
 		return ErrInvalid
 	}
 	raw = append(raw, '\n')
+	defer zeroBytes(raw)
 	if _, err := conn.Write(raw); err != nil {
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -222,4 +226,85 @@ func (c *Client) ListVault(ctx context.Context) ([]VaultEntry, error) {
 		return nil, err
 	}
 	return resp.Entries, nil
+}
+
+// Watch opens a long-lived watch connection for the desktop app. The returned
+// channel receives status, pending, resolved and ping events, and is closed
+// when ctx is canceled or the connection ends. The connection has no call
+// timeout.
+func (c *Client) Watch(ctx context.Context) (<-chan Event, error) {
+	conn, err := (&net.Dialer{}).DialContext(ctx, "unix", c.path)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOENT) || errors.Is(err, syscall.ECONNREFUSED) {
+			return nil, ErrNotRunning
+		}
+		return nil, fmt.Errorf("no se pudo conectar con el agente: %w", err)
+	}
+	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
+	raw := []byte(`{"op":"watch"}` + "\n")
+	_ = conn.SetWriteDeadline(time.Now().Add(callTimeout))
+	if _, err := conn.Write(raw); err != nil {
+		stop()
+		_ = conn.Close()
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		return nil, fmt.Errorf("no se pudo iniciar la conexión de eventos: %w", err)
+	}
+	reader := bufio.NewReader(conn)
+	line, err := reader.ReadBytes('\n')
+	if err != nil {
+		stop()
+		_ = conn.Close()
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		return nil, errors.New("no se pudo leer la respuesta del agente")
+	}
+	var resp rpcResponse
+	if err := json.Unmarshal(line, &resp); err != nil {
+		stop()
+		_ = conn.Close()
+		return nil, errors.New("respuesta inválida del agente")
+	}
+	if !resp.OK {
+		stop()
+		_ = conn.Close()
+		return nil, errorFromCode(resp.Error)
+	}
+	_ = conn.SetWriteDeadline(time.Time{})
+	out := make(chan Event, 32)
+	go func() {
+		defer close(out)
+		defer stop()
+		defer conn.Close()
+		// Continue reading from the same buffered reader so any event bytes
+		// already buffered behind the initial response are not lost.
+		scanner := bufio.NewScanner(reader)
+		scanner.Buffer(make([]byte, 64*1024), maxMessageBytes)
+		for scanner.Scan() {
+			line := bytes.TrimSpace(scanner.Bytes())
+			if len(line) == 0 {
+				continue
+			}
+			var ev Event
+			if err := json.Unmarshal(line, &ev); err != nil {
+				return
+			}
+			select {
+			case out <- ev:
+			case <-ctx.Done():
+				return
+			}
+		}
+	}()
+	return out, nil
+}
+
+// GUIDecide sends the desktop app's decision for a pending local request.
+// When approved is true, values must have one entry per input; fromVault
+// inputs send "" and are filled by the agent from the open vault.
+func (c *Client) GUIDecide(ctx context.Context, id string, approved bool, values []string) error {
+	var resp rpcResponse
+	return c.call(ctx, rpcRequest{Op: "gui_decide", ID: id, Approved: &approved, Values: values}, &resp)
 }
