@@ -103,8 +103,9 @@ compilar() {
 f={x["name"]:x["value"] for x in json.load(sys.stdin)["fields"]}
 print("storePassword="+f["storePassword"]); print("keyPassword="+f["storePassword"])
 print("keyAlias="+f["keyAlias"]); print("storeFile="+sys.argv[1])' "$tmp/$ADJUNTO" > "$props" )
-  ( cd "$raiz/app" && "$flutter_bin" build apk --release --dart-define-from-file="$fcm_env" )
-  echo "APK firmado: $raiz/app/build/app/outputs/flutter-apk/app-release.apk"
+  ( cd "$raiz/app" && "$flutter_bin" build apk --release --split-per-abi --dart-define-from-file="$fcm_env" )
+  echo "APK firmados (uno por arquitectura; los celulares actuales usan arm64-v8a):"
+  ls -1 "$raiz"/app/build/app/outputs/flutter-apk/app-*-release.apk
 }
 
 case "${1:-}" in
