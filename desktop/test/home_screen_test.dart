@@ -37,34 +37,39 @@ Future<void> disposeHome(WidgetTester tester) async {
 }
 
 void main() {
-  testWidgets('muestra agente caído, comandos y solicitudes más recientes arriba', (
-    tester,
-  ) async {
-    final api = FakeAgentApi();
-    final controller = VbController(api: api);
-    addTearDown(controller.dispose);
-    controller.handleWatchMessage(WatchPendingEvent(pending('vieja', 'Primera')));
-    controller.handleWatchMessage(WatchPendingEvent(pending('nueva', 'Segunda')));
-    await pumpHome(tester, controller);
+  testWidgets(
+    'muestra agente caído, comandos y solicitudes más recientes arriba',
+    (tester) async {
+      final api = FakeAgentApi();
+      final controller = VbController(api: api);
+      addTearDown(controller.dispose);
+      controller.handleWatchMessage(
+        WatchPendingEvent(pending('vieja', 'Primera')),
+      );
+      controller.handleWatchMessage(
+        WatchPendingEvent(pending('nueva', 'Segunda')),
+      );
+      await pumpHome(tester, controller);
 
-    expect(find.text('El agente no está en ejecución'), findsOneWidget);
-    expect(find.text('systemctl --user start vb-agente'), findsOneWidget);
-    expect(find.text('Bóveda cerrada'), findsOneWidget);
-    expect(find.text('No hay valores recordados.'), findsOneWidget);
+      expect(find.text('El agente no está en ejecución'), findsOneWidget);
+      expect(find.text('systemctl --user start vb-agente'), findsOneWidget);
+      expect(find.text('Bóveda cerrada'), findsOneWidget);
+      expect(find.text('No hay valores recordados.'), findsOneWidget);
 
-    final newer = tester.getTopLeft(
-      find.byKey(const ValueKey('pending-reason-nueva')),
-    );
-    final older = tester.getTopLeft(
-      find.byKey(const ValueKey('pending-reason-vieja')),
-    );
-    expect(newer.dy, lessThan(older.dy));
+      final newer = tester.getTopLeft(
+        find.byKey(const ValueKey('pending-reason-nueva')),
+      );
+      final older = tester.getTopLeft(
+        find.byKey(const ValueKey('pending-reason-vieja')),
+      );
+      expect(newer.dy, lessThan(older.dy));
 
-    await tester.tap(find.byKey(const ValueKey('pending-vieja')));
-    await tester.pump();
-    expect(controller.activeRequest?.id, 'vieja');
-    await disposeHome(tester);
-  });
+      await tester.tap(find.byKey(const ValueKey('pending-vieja')));
+      await tester.pump();
+      expect(controller.activeRequest?.id, 'vieja');
+      await disposeHome(tester);
+    },
+  );
 
   testWidgets('agente en línea permite olvidar lo recordado', (tester) async {
     final api = FakeAgentApi();
@@ -100,10 +105,7 @@ void main() {
     addTearDown(controller.dispose);
     await pumpHome(tester, controller);
 
-    await tester.enterText(
-      find.byKey(const ValueKey('unlock-pin')),
-      '123456',
-    );
+    await tester.enterText(find.byKey(const ValueKey('unlock-pin')), '123456');
     await tester.tap(find.byKey(const ValueKey('unlock-button')));
     await tester.pump();
     await tester.pump();
@@ -112,10 +114,7 @@ void main() {
     expect(find.byKey(const ValueKey('unlock-pin')), findsNothing);
     expect(api.calls.contains('unlock'), isTrue);
 
-    await tester.enterText(
-      find.byKey(const ValueKey('create-pin')),
-      '123456',
-    );
+    await tester.enterText(find.byKey(const ValueKey('create-pin')), '123456');
     await tester.enterText(
       find.byKey(const ValueKey('create-pin-confirm')),
       '654321',
@@ -126,10 +125,7 @@ void main() {
     expect(api.calls.contains('vault_create'), isFalse);
 
     api.unlockError = null;
-    await tester.enterText(
-      find.byKey(const ValueKey('create-pin')),
-      '123456',
-    );
+    await tester.enterText(find.byKey(const ValueKey('create-pin')), '123456');
     await tester.enterText(
       find.byKey(const ValueKey('create-pin-confirm')),
       '123456',
@@ -171,10 +167,7 @@ void main() {
     expect(find.text('npm-token'), findsOneWidget);
     expect(find.text('Secreto'), findsWidgets);
 
-    await tester.enterText(
-      find.byKey(const ValueKey('vault-name')),
-      'nueva',
-    );
+    await tester.enterText(find.byKey(const ValueKey('vault-name')), 'nueva');
     await tester.enterText(
       find.byKey(const ValueKey('vault-value')),
       'valor-oculto',
@@ -191,10 +184,7 @@ void main() {
 
     await tester.tap(find.byKey(const ValueKey('vault-remove-npm-token')));
     await tester.pump();
-    expect(
-      find.text('¿Quitar «npm-token» de la bóveda?'),
-      findsOneWidget,
-    );
+    expect(find.text('¿Quitar «npm-token» de la bóveda?'), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('remove-confirm')));
     await tester.pump();
     await tester.pump();
@@ -221,7 +211,10 @@ void main() {
     await tester.tap(find.text('Bóveda'));
     await tester.pump();
 
-    await tester.enterText(find.byKey(const ValueKey('vault-name')), 'Mayúscula');
+    await tester.enterText(
+      find.byKey(const ValueKey('vault-name')),
+      'Mayúscula',
+    );
     await tester.enterText(find.byKey(const ValueKey('vault-value')), 'x');
     await tester.tap(find.byKey(const ValueKey('vault-add')));
     await tester.pump();

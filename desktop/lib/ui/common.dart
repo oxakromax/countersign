@@ -104,8 +104,7 @@ String agentErrorMessage(Object error) {
       'entry_exists' => 'Ya existe una entrada con ese nombre.',
       'not_found' => 'La solicitud ya no está pendiente.',
       'invalid' => 'Los datos de la solicitud no son válidos.',
-      'unavailable' =>
-        'La bóveda está cerrada. Ábrela para poder aprobar.',
+      'unavailable' => 'La bóveda está cerrada. Ábrela para poder aprobar.',
       'locked' || 'vault_locked' => 'La bóveda está cerrada.',
       'offline' =>
         'No se pudo conectar con el agente. Revisa que esté en ejecución.',

@@ -85,6 +85,32 @@ void main() {
     expect(controller.remembered, 0);
   });
 
+  test(
+    'un reenvío de la misma solicitud no la trae al frente ni cambia la activa',
+    () {
+      final api = FakeAgentApi();
+      final arrived = <String>[];
+      final controller = VbController(
+        api: api,
+        onPendingArrived: (r) => arrived.add(r.id),
+      );
+      addTearDown(controller.dispose);
+
+      controller.handleWatchMessage(WatchPendingEvent(makeRequest('uno')));
+      controller.handleWatchMessage(WatchPendingEvent(makeRequest('dos')));
+      expect(arrived, <String>['uno', 'dos']);
+      expect(controller.activeRequest?.id, 'dos');
+
+      // El agente reenvía 'uno' tras abrir la bóveda: solo se actualiza.
+      controller.handleWatchMessage(
+        WatchPendingEvent(makeRequest('uno', reason: 'reenviada')),
+      );
+      expect(arrived, <String>['uno', 'dos']);
+      expect(controller.activeRequest?.id, 'dos');
+      expect(controller.requestById('uno')?.reason, 'reenviada');
+    },
+  );
+
   test('expireLocal marca vencidas las solicitudes que ya pasaron', () {
     final api = FakeAgentApi();
     final controller = VbController(api: api);
@@ -185,11 +211,7 @@ void main() {
 
     api.decideError = const AgentException('unavailable');
     await expectLater(
-      controller.decide(
-        id: 'sol',
-        approved: true,
-        values: const <String>[''],
-      ),
+      controller.decide(id: 'sol', approved: true, values: const <String>['']),
       throwsA(isA<AgentException>()),
     );
     expect(controller.outcomeFor('sol'), isNull);
@@ -207,5 +229,4 @@ void main() {
     expect(controller.outcomeFor('sol'), 'approved');
     expect(controller.pendingRequests, isEmpty);
   });
-
 }

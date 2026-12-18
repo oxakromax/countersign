@@ -57,17 +57,12 @@ void main() {
       server.onRequest = (socket, request) {
         expect(request['op'], 'unlock');
         expect(request['pin'], 'secreto123');
-        server.respond(socket, <String, Object?>{
-          'ok': false,
-          'error': code,
-        });
+        server.respond(socket, <String, Object?>{'ok': false, 'error': code});
       };
       final client = AgentClient(socketPath: server.path);
       await expectLater(
         client.unlock('secreto123'),
-        throwsA(
-          isA<AgentException>().having((e) => e.code, 'code', code),
-        ),
+        throwsA(isA<AgentException>().having((e) => e.code, 'code', code)),
       );
       server.requests.clear();
     }
@@ -84,7 +79,8 @@ void main() {
   });
 
   test('respuestas malformadas no filtran su contenido', () async {
-    const secretRaw = '{"ok":false,"error":"MALO","detalle":"TOKEN_SUPER_SECRETO"}';
+    const secretRaw =
+        '{"ok":false,"error":"MALO","detalle":"TOKEN_SUPER_SECRETO"}';
     final cases = <String>[secretRaw, 'esto no es json', '{"ok":"si"}', ''];
 
     for (final raw in cases) {
@@ -139,60 +135,67 @@ void main() {
     );
   });
 
-  test('vault_list, vault_add, vault_remove y gui_decide usan el protocolo', () async {
-    server.onRequest = (socket, request) {
-      switch (request['op']) {
-        case 'vault_list':
-          server.respond(socket, <String, Object?>{
-            'ok': true,
-            'entries': <Object?>[
-              <String, Object?>{'name': 'npm-token', 'type': 'secret'},
-              <String, Object?>{'name': 'usuario', 'type': 'text'},
-            ],
-          });
-        case 'vault_add':
-          expect(request, <String, Object?>{
-            'op': 'vault_add',
-            'name': 'nueva',
-            'type': 'secret',
-            'value': 'valor-secreto',
-          });
-          server.respond(socket, <String, Object?>{'ok': true});
-        case 'vault_remove':
-          expect(request, <String, Object?>{
-            'op': 'vault_remove',
-            'name': 'nueva',
-          });
-          server.respond(socket, <String, Object?>{'ok': true});
-        case 'gui_decide':
-          expect(request, <String, Object?>{
-            'op': 'gui_decide',
-            'id': 'sol-1',
-            'approved': true,
-            'values': <String>['', 'ana'],
-          });
-          server.respond(socket, <String, Object?>{'ok': true});
-        default:
-          fail('Orden inesperada: ${request['op']}');
-      }
-    };
-    final client = AgentClient(socketPath: server.path);
+  test(
+    'vault_list, vault_add, vault_remove y gui_decide usan el protocolo',
+    () async {
+      server.onRequest = (socket, request) {
+        switch (request['op']) {
+          case 'vault_list':
+            server.respond(socket, <String, Object?>{
+              'ok': true,
+              'entries': <Object?>[
+                <String, Object?>{'name': 'npm-token', 'type': 'secret'},
+                <String, Object?>{'name': 'usuario', 'type': 'text'},
+              ],
+            });
+          case 'vault_add':
+            expect(request, <String, Object?>{
+              'op': 'vault_add',
+              'name': 'nueva',
+              'type': 'secret',
+              'value': 'valor-secreto',
+            });
+            server.respond(socket, <String, Object?>{'ok': true});
+          case 'vault_remove':
+            expect(request, <String, Object?>{
+              'op': 'vault_remove',
+              'name': 'nueva',
+            });
+            server.respond(socket, <String, Object?>{'ok': true});
+          case 'gui_decide':
+            expect(request, <String, Object?>{
+              'op': 'gui_decide',
+              'id': 'sol-1',
+              'approved': true,
+              'values': <String>['', 'ana'],
+            });
+            server.respond(socket, <String, Object?>{'ok': true});
+          default:
+            fail('Orden inesperada: ${request['op']}');
+        }
+      };
+      final client = AgentClient(socketPath: server.path);
 
-    final entries = await client.vaultList();
-    expect(entries.length, 2);
-    expect(entries[0].name, 'npm-token');
-    expect(entries[0].isSecret, isTrue);
-    expect(entries[1].isSecret, isFalse);
+      final entries = await client.vaultList();
+      expect(entries.length, 2);
+      expect(entries[0].name, 'npm-token');
+      expect(entries[0].isSecret, isTrue);
+      expect(entries[1].isSecret, isFalse);
 
-    await client.vaultAdd(name: 'nueva', type: 'secret', value: 'valor-secreto');
-    await client.vaultRemove('nueva');
-    await client.guiDecide(
-      id: 'sol-1',
-      approved: true,
-      values: const <String>['', 'ana'],
-    );
-    expect(server.connections, 4);
-  });
+      await client.vaultAdd(
+        name: 'nueva',
+        type: 'secret',
+        value: 'valor-secreto',
+      );
+      await client.vaultRemove('nueva');
+      await client.guiDecide(
+        id: 'sol-1',
+        approved: true,
+        values: const <String>['', 'ana'],
+      );
+      expect(server.connections, 4);
+    },
+  );
 
   test('errores de orden conocidos se propagan por código', () async {
     server.onRequest = (socket, request) {
@@ -210,7 +213,9 @@ void main() {
     final client = AgentClient(socketPath: server.path);
     await expectLater(
       client.vaultAdd(name: 'a', type: 'text', value: 'b'),
-      throwsA(isA<AgentException>().having((e) => e.code, 'code', 'entry_exists')),
+      throwsA(
+        isA<AgentException>().having((e) => e.code, 'code', 'entry_exists'),
+      ),
     );
     await expectLater(
       client.vaultRemove('a'),
@@ -218,11 +223,15 @@ void main() {
     );
     await expectLater(
       client.guiDecide(id: 'x', approved: false, values: const <String>[]),
-      throwsA(isA<AgentException>().having((e) => e.code, 'code', 'unavailable')),
+      throwsA(
+        isA<AgentException>().having((e) => e.code, 'code', 'unavailable'),
+      ),
     );
     await expectLater(
       client.vaultCreate('123456'),
-      throwsA(isA<AgentException>().having((e) => e.code, 'code', 'vault_exists')),
+      throwsA(
+        isA<AgentException>().having((e) => e.code, 'code', 'vault_exists'),
+      ),
     );
   });
 

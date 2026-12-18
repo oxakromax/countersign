@@ -289,7 +289,8 @@ class _VaultViewState extends State<VaultView> {
                     enableSuggestions: false,
                     decoration: InputDecoration(
                       labelText: 'Nombre',
-                      helperText: 'Minúsculas, números, puntos, guiones y '
+                      helperText:
+                          'Minúsculas, números, puntos, guiones y '
                           'guion bajo.',
                       errorText: _nameError,
                     ),

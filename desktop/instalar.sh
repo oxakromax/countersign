@@ -29,11 +29,11 @@ cp -a "$BUNDLE/." "$DEST/"
 
 echo "Instalando entradas de menú y arranque automático…"
 mkdir -p "$HOME/.local/share/applications" "$HOME/.config/autostart"
-# Se guarda la ruta real del usuario en las copias instaladas (los .desktop
-# de packaging usan %h como marcador del directorio personal).
-sed "s|%h|$HOME|g" "$SCRIPT_DIR/linux/packaging/vb-escritorio.desktop" \
+# Los .desktop del repo son plantillas con @HOME@: los archivos instalados
+# llevan la ruta absoluta real del usuario (KDE/XDG no expande %h).
+sed "s|@HOME@|$HOME|g" "$SCRIPT_DIR/linux/packaging/vb-escritorio.desktop" \
   > "$HOME/.local/share/applications/vb-escritorio.desktop"
-sed "s|%h|$HOME|g" "$SCRIPT_DIR/linux/packaging/vb-escritorio-autostart.desktop" \
+sed "s|@HOME@|$HOME|g" "$SCRIPT_DIR/linux/packaging/vb-escritorio-autostart.desktop" \
   > "$HOME/.config/autostart/vb-escritorio-autostart.desktop"
 chmod 0644 "$HOME/.local/share/applications/vb-escritorio.desktop" \
   "$HOME/.config/autostart/vb-escritorio-autostart.desktop"

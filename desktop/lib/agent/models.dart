@@ -45,7 +45,11 @@ class AgentStatus {
   final int remembered;
   final List<String> saved;
 
-  AgentStatus copyWith({bool? vaultOpen, int? remembered, List<String>? saved}) {
+  AgentStatus copyWith({
+    bool? vaultOpen,
+    int? remembered,
+    List<String>? saved,
+  }) {
     return AgentStatus(
       vaultOpen: vaultOpen ?? this.vaultOpen,
       remembered: remembered ?? this.remembered,

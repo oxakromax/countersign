@@ -63,10 +63,7 @@ class FakeAgentApi implements AgentApi {
     if (error != null) {
       throw error;
     }
-    statusValue = statusValue.copyWith(
-      remembered: 0,
-      saved: const <String>[],
-    );
+    statusValue = statusValue.copyWith(remembered: 0, saved: const <String>[]);
   }
 
   @override

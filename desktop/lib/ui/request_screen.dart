@@ -23,25 +23,24 @@ class RequestScreen extends StatefulWidget {
 
 class _RequestScreenState extends State<RequestScreen> {
   final TextEditingController _pinController = TextEditingController();
-  final Map<int, TextEditingController> _inputControllers =
-      <int, TextEditingController>{};
+  final Map<String, TextEditingController> _inputControllers =
+      <String, TextEditingController>{};
   Timer? _ticker;
   bool _busy = false;
   bool _askingPin = false;
   String? _error;
   String? _pinError;
 
-  PendingRequest get request => widget.request;
+  /// La versión más reciente de la solicitud: el agente la reenvía cuando
+  /// cambia la bóveda y entonces `fromVault` puede cambiar.
+  PendingRequest get request =>
+      controller.requestById(widget.request.id) ?? widget.request;
   VbController get controller => widget.controller;
 
   @override
   void initState() {
     super.initState();
-    for (var i = 0; i < request.inputs.length; i++) {
-      if (!request.inputs[i].fromVault) {
-        _inputControllers[i] = TextEditingController();
-      }
-    }
+    controller.addListener(_syncInputControllers);
     _ticker = Timer.periodic(const Duration(seconds: 1), (_) {
       if (!mounted) {
         return;
@@ -58,6 +57,7 @@ class _RequestScreenState extends State<RequestScreen> {
 
   @override
   void dispose() {
+    controller.removeListener(_syncInputControllers);
     _ticker?.cancel();
     _clearAllFields();
     _pinController.dispose();
@@ -65,6 +65,24 @@ class _RequestScreenState extends State<RequestScreen> {
       inputController.dispose();
     }
     super.dispose();
+  }
+
+  TextEditingController _fieldFor(PendingInput input) =>
+      _inputControllers.putIfAbsent(input.name, TextEditingController.new);
+
+  /// Si una entrada pasa a `fromVault` (o desaparece) al reenviarse la
+  /// solicitud, se borra lo escrito para que no quede un valor viejo en
+  /// memoria ni reaparezca si la entrada vuelve a pedirse a mano.
+  void _syncInputControllers() {
+    final typedNames = <String>{
+      for (final input in request.inputs)
+        if (!input.fromVault) input.name,
+    };
+    for (final entry in _inputControllers.entries) {
+      if (!typedNames.contains(entry.key) && entry.value.text.isNotEmpty) {
+        entry.value.clear();
+      }
+    }
   }
 
   void _clearAllFields() {
@@ -76,20 +94,20 @@ class _RequestScreenState extends State<RequestScreen> {
 
   List<String> _typedValues() {
     return List<String>.generate(request.inputs.length, (index) {
-      if (request.inputs[index].fromVault) {
+      final input = request.inputs[index];
+      if (input.fromVault) {
         return '';
       }
-      return _inputControllers[index]?.text ?? '';
+      return _fieldFor(input).text;
     });
   }
 
   bool get _fieldsComplete {
-    for (var i = 0; i < request.inputs.length; i++) {
-      if (request.inputs[i].fromVault) {
+    for (final input in request.inputs) {
+      if (input.fromVault) {
         continue;
       }
-      final value = _inputControllers[i]?.text ?? '';
-      if (value.isEmpty) {
+      if (_fieldFor(input).text.isEmpty) {
         return false;
       }
     }
@@ -253,10 +271,7 @@ class _RequestScreenState extends State<RequestScreen> {
             automaticallyImplyLeading: false,
             title: const Text('Solicitud'),
           ),
-          body: _ResultView(
-            outcome: outcome,
-            onClose: controller.closeRequest,
-          ),
+          body: _ResultView(outcome: outcome, onClose: controller.closeRequest),
         );
       },
     );
@@ -318,9 +333,7 @@ class _RequestScreenState extends State<RequestScreen> {
                         const SizedBox(height: VbSpace.s14),
                         Text(
                           'Comando',
-                          style: VbType.label.copyWith(
-                            color: colors.secondary,
-                          ),
+                          style: VbType.label.copyWith(color: colors.secondary),
                         ),
                         const SizedBox(height: VbSpace.s4),
                         _MonoBox(
@@ -332,14 +345,14 @@ class _RequestScreenState extends State<RequestScreen> {
                         const SizedBox(height: VbSpace.s14),
                         Text(
                           'Carpeta',
-                          style: VbType.label.copyWith(
-                            color: colors.secondary,
-                          ),
+                          style: VbType.label.copyWith(color: colors.secondary),
                         ),
                         const SizedBox(height: VbSpace.s4),
                         _MonoBox(
                           key: const ValueKey('request-cwd'),
-                          text: request.cwd.isEmpty ? 'Sin carpeta' : request.cwd,
+                          text: request.cwd.isEmpty
+                              ? 'Sin carpeta'
+                              : request.cwd,
                         ),
                       ],
                     ),
@@ -424,7 +437,7 @@ class _RequestScreenState extends State<RequestScreen> {
     }
     return TextField(
       key: ValueKey('input-${input.name}'),
-      controller: _inputControllers[index],
+      controller: _fieldFor(input),
       obscureText: input.isSecret,
       enableSuggestions: !input.isSecret,
       autocorrect: !input.isSecret,
@@ -535,9 +548,7 @@ class _RequestScreenState extends State<RequestScreen> {
                   Expanded(
                     child: FilledButton(
                       key: const ValueKey('request-approve'),
-                      onPressed: (_busy || !_fieldsComplete)
-                          ? null
-                          : _approve,
+                      onPressed: (_busy || !_fieldsComplete) ? null : _approve,
                       child: Text(_busy ? 'Enviando…' : 'Aprobar'),
                     ),
                   ),
@@ -560,9 +571,7 @@ class _CountdownBar extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = VbColors.of(context);
     final expired = remaining <= 0;
-    final text = expired
-        ? 'Venció'
-        : 'Vence en ${formatRemaining(remaining)}';
+    final text = expired ? 'Venció' : 'Vence en ${formatRemaining(remaining)}';
     return Semantics(
       label: expired
           ? 'Tiempo restante: vencido'
@@ -580,11 +589,7 @@ class _CountdownBar extends StatelessWidget {
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(
-              Icons.timer_outlined,
-              size: 18,
-              color: colors.warningText,
-            ),
+            Icon(Icons.timer_outlined, size: 18, color: colors.warningText),
             const SizedBox(width: VbSpace.s6),
             Text(
               text,
@@ -660,34 +665,38 @@ class _ResultView extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = VbColors.of(context);
-    final (IconData icon, String title, String message, Color color) =
-        switch (outcome) {
-          'approved' => (
-            Icons.check_circle_outline,
-            'Solicitud aprobada',
-            'El agente recibió la aprobación y los valores.',
-            colors.primary,
-          ),
-          'denied' => (
-            Icons.block,
-            'Solicitud rechazada',
-            'No se envió ningún valor al agente.',
-            colors.bad,
-          ),
-          'cancelled' => (
-            Icons.cancel_outlined,
-            'Solicitud cancelada',
-            'Se respondió desde otro lado, por ejemplo el celular. '
-                'Esta ventana ya no puede responderla.',
-            colors.secondary,
-          ),
-          _ => (
-            Icons.timer_off_outlined,
-            'Solicitud vencida',
-            'Pasó el tiempo para responder. No se aprobó ni se rechazó.',
-            colors.secondary,
-          ),
-        };
+    final (
+      IconData icon,
+      String title,
+      String message,
+      Color color,
+    ) = switch (outcome) {
+      'approved' => (
+        Icons.check_circle_outline,
+        'Solicitud aprobada',
+        'El agente recibió la aprobación y los valores.',
+        colors.primary,
+      ),
+      'denied' => (
+        Icons.block,
+        'Solicitud rechazada',
+        'No se envió ningún valor al agente.',
+        colors.bad,
+      ),
+      'cancelled' => (
+        Icons.cancel_outlined,
+        'Solicitud cancelada',
+        'Se respondió desde otro lado, por ejemplo el celular. '
+            'Esta ventana ya no puede responderla.',
+        colors.secondary,
+      ),
+      _ => (
+        Icons.timer_off_outlined,
+        'Solicitud vencida',
+        'Pasó el tiempo para responder. No se aprobó ni se rechazó.',
+        colors.secondary,
+      ),
+    };
     return Center(
       child: SingleChildScrollView(
         padding: const EdgeInsets.all(VbSpace.screenPadding),

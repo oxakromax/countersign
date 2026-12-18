@@ -9,11 +9,7 @@ import '../agent/models.dart';
 /// Estado de la app: refleja lo que dice el agente y guarda solo en memoria
 /// las solicitudes pendientes y sus resultados recientes.
 class VbController extends ChangeNotifier {
-  VbController({
-    required this.api,
-    this.watch,
-    this.onPendingArrived,
-  }) {
+  VbController({required this.api, this.watch, this.onPendingArrived}) {
     _watchSubscription = watch?.messages.listen(handleWatchMessage);
   }
 
@@ -86,7 +82,8 @@ class VbController extends ChangeNotifier {
         }
         unawaited(_refreshStatusQuietly());
       case WatchDisconnectedEvent():
-        final hadData = _agentOnline || _status.vaultOpen || _status.remembered != 0;
+        final hadData =
+            _agentOnline || _status.vaultOpen || _status.remembered != 0;
         _agentOnline = false;
         // Si el agente se cayó, su memoria se perdió: falla cerrado.
         _status = const AgentStatus.empty();
@@ -114,10 +111,15 @@ class VbController extends ChangeNotifier {
     }
     final isNew = !_requests.containsKey(pending.id);
     _requests[pending.id] = pending;
-    if (isNew) {
-      _nextSequence += 1;
-      _sequence[pending.id] = _nextSequence;
+    if (!isNew) {
+      // El agente reenvía las solicitudes en curso tras cada cambio de
+      // estado (p. ej. abrir la bóveda) con fromVault recalculado: solo se
+      // actualiza, sin cambiar de solicitud ni traer la ventana al frente.
+      notifyListeners();
+      return;
     }
+    _nextSequence += 1;
+    _sequence[pending.id] = _nextSequence;
     _activeRequestId = pending.id;
     notifyListeners();
     onPendingArrived?.call(pending);
@@ -235,10 +237,7 @@ class VbController extends ChangeNotifier {
 
   Future<void> forget() async {
     await api.forget();
-    _status = _status.copyWith(
-      remembered: 0,
-      saved: const <String>[],
-    );
+    _status = _status.copyWith(remembered: 0, saved: const <String>[]);
     notifyListeners();
     try {
       final newStatus = await api.status();

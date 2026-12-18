@@ -233,9 +233,7 @@ void main() {
         });
       } else {
         server.respond(socket, <String, Object?>{'ok': true});
-        server.respond(socket, <String, Object?>{
-          'event': 'ping',
-        });
+        server.respond(socket, <String, Object?>{'event': 'ping'});
       }
     };
     final watch = AgentWatch(
@@ -248,9 +246,7 @@ void main() {
     watch.messages.listen(events.add);
     watch.start();
 
-    await eventually(
-      () => events.whereType<WatchPingEvent>().isNotEmpty,
-    );
+    await eventually(() => events.whereType<WatchPingEvent>().isNotEmpty);
     expect(watches, greaterThanOrEqualTo(2));
     expect(events.whereType<WatchConnectedEvent>().length, 1);
   });

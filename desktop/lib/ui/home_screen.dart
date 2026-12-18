@@ -230,11 +230,7 @@ class _HomeScreenState extends State<HomeScreen> {
           appBar: AppBar(
             title: Row(
               children: [
-                Image.asset(
-                  'assets/icons/app_icon.png',
-                  width: 30,
-                  height: 30,
-                ),
+                Image.asset('assets/icons/app_icon.png', width: 30, height: 30),
                 const SizedBox(width: VbSpace.s10),
                 const Text('Visto Bueno'),
               ],
@@ -305,9 +301,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   Icon(
                     Icons.circle,
                     size: 12,
-                    color: controller.agentOnline
-                        ? colors.primary
-                        : colors.bad,
+                    color: controller.agentOnline ? colors.primary : colors.bad,
                   ),
                   const SizedBox(width: VbSpace.s10),
                   Expanded(
@@ -399,8 +393,7 @@ class _HomeScreenState extends State<HomeScreen> {
         const SizedBox(height: VbSpace.s12),
         OutlinedButton.icon(
           key: const ValueKey('forget-button'),
-          onPressed:
-              (controller.agentOnline && remembered > 0 && !_forgetting)
+          onPressed: (controller.agentOnline && remembered > 0 && !_forgetting)
               ? _forget
               : null,
           icon: const Icon(Icons.delete_sweep_outlined),
@@ -609,9 +602,7 @@ class _PendingCard extends StatelessWidget {
                     const SizedBox(height: VbSpace.s4),
                     Text(
                       'Pide: ${escapeUntrusted(request.requester.isEmpty ? 'sin nombre' : request.requester)}',
-                      style: VbType.secondary.copyWith(
-                        color: colors.secondary,
-                      ),
+                      style: VbType.secondary.copyWith(color: colors.secondary),
                     ),
                     const SizedBox(height: VbSpace.s4),
                     Text(

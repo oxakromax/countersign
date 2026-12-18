@@ -23,9 +23,7 @@ PendingRequest makeRequest({
     command: command,
     cwd: cwd,
     inputs: inputs,
-    expires:
-        expires ??
-        DateTime.now().toUtc().add(const Duration(minutes: 5)),
+    expires: expires ?? DateTime.now().toUtc().add(const Duration(minutes: 5)),
   );
 }
 
@@ -93,10 +91,7 @@ void main() {
     expect(find.text('claude'), findsOneWidget);
     expect(find.text('/usr/bin/npm publish'), findsOneWidget);
     expect(find.text('/home/ana/proyecto'), findsOneWidget);
-    expect(
-      find.text('Se usará «npm-token» de la bóveda'),
-      findsOneWidget,
-    );
+    expect(find.text('Se usará «npm-token» de la bóveda'), findsOneWidget);
     expect(find.byKey(const ValueKey('input-NPM_TOKEN')), findsNothing);
     expect(find.textContaining('Vence en '), findsOneWidget);
 
@@ -114,14 +109,8 @@ void main() {
     );
     expect(approve.onPressed, isNull);
 
-    await tester.enterText(
-      find.byKey(const ValueKey('input-USUARIO')),
-      'ana',
-    );
-    await tester.enterText(
-      find.byKey(const ValueKey('input-CLAVE')),
-      's3cret',
-    );
+    await tester.enterText(find.byKey(const ValueKey('input-USUARIO')), 'ana');
+    await tester.enterText(find.byKey(const ValueKey('input-CLAVE')), 's3cret');
     await tester.pump();
     approve = tester.widget<FilledButton>(
       find.byKey(const ValueKey('request-approve')),
@@ -144,6 +133,54 @@ void main() {
     await disposeRequest(tester);
   });
 
+  testWidgets('el reenvío con fromVault actualiza la pantalla abierta', (
+    tester,
+  ) async {
+    final api = FakeAgentApi();
+    final controller = VbController(api: api);
+    addTearDown(controller.dispose);
+    PendingRequest withVault(bool fromVault) => makeRequest(
+      inputs: <PendingInput>[
+        PendingInput(
+          name: 'NPM_TOKEN',
+          label: 'Token de npm',
+          type: inputTypeSecret,
+          saved: 'npm-token',
+          fromVault: fromVault,
+        ),
+      ],
+    );
+    final first = withVault(false);
+    controller.handleWatchMessage(WatchPendingEvent(first));
+    await pumpRequest(tester, controller, first);
+    expect(find.byKey(const ValueKey('input-NPM_TOKEN')), findsOneWidget);
+    expect(find.text('Se usará «npm-token» de la bóveda'), findsNothing);
+    await tester.enterText(
+      find.byKey(const ValueKey('input-NPM_TOKEN')),
+      'valor-viejo',
+    );
+    await tester.pump();
+
+    // Se abrió la bóveda: el agente reenvía la solicitud con fromVault.
+    controller.handleWatchMessage(WatchPendingEvent(withVault(true)));
+    await tester.pump();
+    expect(find.byKey(const ValueKey('input-NPM_TOKEN')), findsNothing);
+    expect(find.text('Se usará «npm-token» de la bóveda'), findsOneWidget);
+
+    // Y al revés, si se quita de la bóveda vuelve a pedir el valor, vacío.
+    controller.handleWatchMessage(WatchPendingEvent(withVault(false)));
+    await tester.pump();
+    final field = tester.widget<TextField>(
+      find.byKey(const ValueKey('input-NPM_TOKEN')),
+    );
+    expect(field.controller!.text, isEmpty);
+    final approve = tester.widget<FilledButton>(
+      find.byKey(const ValueKey('request-approve')),
+    );
+    expect(approve.onPressed, isNull);
+    await disposeRequest(tester);
+  });
+
   testWidgets('con la bóveda cerrada pide el PIN en la misma pantalla', (
     tester,
   ) async {
@@ -159,10 +196,7 @@ void main() {
     controller.handleWatchMessage(WatchPendingEvent(request));
     await pumpRequest(tester, controller, request);
 
-    expect(
-      find.byKey(const ValueKey('vault-closed-hint')),
-      findsOneWidget,
-    );
+    expect(find.byKey(const ValueKey('vault-closed-hint')), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('request-approve')));
     await tester.pump();
     expect(find.text('Abre la bóveda para aprobar'), findsOneWidget);
@@ -172,10 +206,7 @@ void main() {
     expect(pinField.obscureText, isTrue);
 
     api.unlockError = const AgentException('wrong_pin');
-    await tester.enterText(
-      find.byKey(const ValueKey('request-pin')),
-      '654321',
-    );
+    await tester.enterText(find.byKey(const ValueKey('request-pin')), '654321');
     await tester.tap(find.byKey(const ValueKey('pin-approve')));
     await tester.pump();
     await tester.pump();
@@ -193,10 +224,7 @@ void main() {
     expect(find.text('Abre la bóveda para aprobar'), findsOneWidget);
 
     api.unlockError = null;
-    await tester.enterText(
-      find.byKey(const ValueKey('request-pin')),
-      '123456',
-    );
+    await tester.enterText(find.byKey(const ValueKey('request-pin')), '123456');
     await tester.tap(find.byKey(const ValueKey('pin-approve')));
     await tester.pump();
     await tester.pump();
@@ -234,10 +262,7 @@ void main() {
     controller.handleWatchMessage(WatchPendingEvent(request));
     await pumpRequest(tester, controller, request);
 
-    await tester.enterText(
-      find.byKey(const ValueKey('input-CLAVE')),
-      'algo',
-    );
+    await tester.enterText(find.byKey(const ValueKey('input-CLAVE')), 'algo');
     await tester.pump();
     await tester.tap(find.byKey(const ValueKey('request-deny')));
     await tester.pump();
@@ -248,10 +273,7 @@ void main() {
     expect(api.lastApproved, isFalse);
     expect(api.lastValues, <String>['']);
     expect(find.text('Solicitud rechazada'), findsOneWidget);
-    expect(
-      find.text('No se envió ningún valor al agente.'),
-      findsOneWidget,
-    );
+    expect(find.text('No se envió ningún valor al agente.'), findsOneWidget);
     expect(controller.outcomeFor('sol-3'), 'denied');
     await disposeRequest(tester);
   });
@@ -335,16 +357,15 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('request-approve')));
     await tester.pump();
     api.unlockError = const AgentException('no_vault');
-    await tester.enterText(
-      find.byKey(const ValueKey('request-pin')),
-      '123456',
-    );
+    await tester.enterText(find.byKey(const ValueKey('request-pin')), '123456');
     await tester.tap(find.byKey(const ValueKey('pin-approve')));
     await tester.pump();
     await tester.pump();
 
     expect(
-      find.text('No hay bóveda en este PC. Créala desde la pantalla principal.'),
+      find.text(
+        'No hay bóveda en este PC. Créala desde la pantalla principal.',
+      ),
       findsOneWidget,
     );
     expect(api.calls.contains('gui_decide'), isFalse);
@@ -365,10 +386,7 @@ void main() {
 
     await tester.tap(find.byKey(const ValueKey('request-approve')));
     await tester.pump();
-    await tester.enterText(
-      find.byKey(const ValueKey('request-pin')),
-      '123456',
-    );
+    await tester.enterText(find.byKey(const ValueKey('request-pin')), '123456');
     await tester.tap(find.byKey(const ValueKey('pin-cancel')));
     await tester.pump();
 

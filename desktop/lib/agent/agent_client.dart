@@ -18,10 +18,8 @@ String defaultAgentSocketPath() {
 /// Cliente del socket Unix de `vb agente`: JSON por líneas, una orden por
 /// conexión. Los errores solo llevan un código corto; nunca el cuerpo crudo.
 class AgentClient implements AgentApi {
-  AgentClient({
-    String? socketPath,
-    this.timeout = const Duration(seconds: 10),
-  }) : socketPath = socketPath ?? defaultAgentSocketPath();
+  AgentClient({String? socketPath, this.timeout = const Duration(seconds: 10)})
+    : socketPath = socketPath ?? defaultAgentSocketPath();
 
   static const int _maxResponseBytes = 1024 * 1024;
 
@@ -169,9 +167,7 @@ class AgentClient implements AgentApi {
       if (entries is! List) {
         throw const FormatException('entries');
       }
-      return List<VaultEntry>.unmodifiable(
-        entries.map(VaultEntry.fromJson),
-      );
+      return List<VaultEntry>.unmodifiable(entries.map(VaultEntry.fromJson));
     } on Object {
       throw const AgentException('malformed');
     }
