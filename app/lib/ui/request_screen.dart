@@ -540,7 +540,7 @@ class _RequestScreenState extends State<RequestScreen>
       _handleResult(result, approving: true);
     } finally {
       for (final bytes in buffers) {
-        bytes.fillRange(0, bytes.length, 0);
+        zeroBytes(bytes);
       }
       if (mounted) {
         setState(() {

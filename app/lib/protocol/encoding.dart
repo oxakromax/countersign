@@ -78,9 +78,15 @@ Uint8List lp(List<List<int>> fields) {
   return out;
 }
 
+/// Sobrescribe con ceros. Nunca falla: una vista de solo lectura se deja igual.
 void zeroBytes(Uint8List? bytes) {
-  if (bytes != null) {
+  if (bytes == null) {
+    return;
+  }
+  try {
     bytes.fillRange(0, bytes.length, 0);
+  } on UnsupportedError {
+    // Vista inmutable del canal nativo; no hay copia propia que borrar.
   }
 }
 

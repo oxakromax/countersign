@@ -209,11 +209,7 @@ FakeP256Key _makeFakeP256Key(List<int> seed) {
   final point = domain.G * d;
   final x = _bigIntTo32(point!.x!.toBigInteger()!);
   final y = _bigIntTo32(point.y!.toBigInteger()!);
-  final spki = Uint8List.fromList(<int>[
-    ..._p256SpkiHeader,
-    ...x,
-    ...y,
-  ]);
+  final spki = Uint8List.fromList(<int>[..._p256SpkiHeader, ...x, ...y]);
   return FakeP256Key(
     spki: spki,
     privateKey: ECPrivateKey(d, domain),
@@ -229,7 +225,10 @@ Uint8List _signFakeP256(FakeP256Key key, Uint8List data) {
   final random = SecureRandom('Fortuna')..seed(KeyParameter(nonceSeed));
   signer.init(
     true,
-    ParametersWithRandom(PrivateKeyParameter<ECPrivateKey>(key.privateKey), random),
+    ParametersWithRandom(
+      PrivateKeyParameter<ECPrivateKey>(key.privateKey),
+      random,
+    ),
   );
   final signature = signer.generateSignature(data) as ECSignature;
   return _encodeDerSignature(signature.r, signature.s);
@@ -490,7 +489,8 @@ class FakeSecurityService implements SecurityService {
   }) async {
     decryptAutoRuleCalls++;
     callOrder.add('decryptAutoRule');
-    return fakeDecode(ciphertext, aad);
+    // Como el canal real: una vista de solo lectura.
+    return fakeDecode(ciphertext, aad).asUnmodifiableView();
   }
 
   @override
@@ -538,7 +538,8 @@ class FakeSecurityService implements SecurityService {
     if (handler != null) {
       return handler(ciphertext, aad, prompt);
     }
-    return fakeDecode(ciphertext, aad);
+    // Como el canal real: una vista de solo lectura.
+    return fakeDecode(ciphertext, aad).asUnmodifiableView();
   }
 
   @override
@@ -836,11 +837,21 @@ class FakePushService implements PushService {
   @override
   Stream<String> get onTokenRefresh => tokenController.stream;
 
+  final List<Set<String>> syncedNotifications = <Set<String>>[];
+
+  @override
+  Future<void> syncPendingNotifications(
+    Iterable<PushTarget> stillPending,
+  ) async {
+    syncedNotifications.add(
+      stillPending.map((t) => '${t.mailbox}/${t.requestId}').toSet(),
+    );
+  }
+
   bool fullScreen = true;
   bool grantOnRequest = true;
   int fullScreenRequests = 0;
-  final List<AutoDeliveredNotice> autoDelivered =
-      <AutoDeliveredNotice>[];
+  final List<AutoDeliveredNotice> autoDelivered = <AutoDeliveredNotice>[];
 
   @override
   Future<bool> fullScreenAllowed() async => fullScreen;

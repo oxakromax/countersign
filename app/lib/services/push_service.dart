@@ -29,9 +29,7 @@ String autoDeliveredNotificationText(
   List<String> credentialNames,
   String pcName,
 ) {
-  final credentials = credentialNames
-      .map(escapeUntrusted)
-      .join(', ');
+  final credentials = credentialNames.map(escapeUntrusted).join(', ');
   return 'Entregado automáticamente: $credentials a ${escapeUntrusted(pcName)}';
 }
 
@@ -131,6 +129,9 @@ abstract class PushService {
   /// Abre el ajuste del sistema para permitirlo. Devuelve el estado final.
   Future<bool> requestFullScreen();
 
+  /// Cancela los avisos de solicitudes que ya no están en [stillPending].
+  Future<void> syncPendingNotifications(Iterable<PushTarget> stillPending);
+
   /// Aviso posterior cuando una regla automática respondió una solicitud.
   Future<void> notifyAutoDelivered({
     required List<String> credentialNames,
@@ -167,6 +168,11 @@ class NoopPushService implements PushService {
   Future<bool> requestFullScreen() async => true;
 
   @override
+  Future<void> syncPendingNotifications(
+    Iterable<PushTarget> stillPending,
+  ) async {}
+
+  @override
   Future<void> notifyAutoDelivered({
     required List<String> credentialNames,
     required String pcName,
@@ -193,25 +199,25 @@ AndroidNotificationDetails _pendingDetails() =>
       priority: Priority.high,
       autoCancel: true,
       fullScreenIntent: true,
+      // Ninguna solicitud dura más de 15 minutos: el aviso se va solo.
+      timeoutAfter: 900000,
     );
 
-AndroidNotificationDetails _autoDetails() =>
-    const AndroidNotificationDetails(
-      _autoChannelId,
-      _autoChannelName,
-      channelDescription: _autoChannelDescription,
-      importance: Importance.high,
-      priority: Priority.high,
-      autoCancel: true,
-    );
+AndroidNotificationDetails _autoDetails() => const AndroidNotificationDetails(
+  _autoChannelId,
+  _autoChannelName,
+  channelDescription: _autoChannelDescription,
+  importance: Importance.high,
+  priority: Priority.high,
+  autoCancel: true,
+);
 
 int _notificationIdFor(PushTarget target) {
   return (target.mailbox.hashCode * 31 + target.requestId.hashCode) &
       0x7fffffff;
 }
 
-int _autoNotificationId() =>
-    DateTime.now().microsecondsSinceEpoch & 0x7fffffff;
+int _autoNotificationId() => DateTime.now().microsecondsSinceEpoch & 0x7fffffff;
 
 Future<void> _showPendingOn(
   FlutterLocalNotificationsPlugin plugin,
@@ -236,7 +242,9 @@ Future<void> _showAutoDeliveredOn(
   if (mailbox != null && requestId != null) {
     try {
       await plugin.cancel(
-        id: _notificationIdFor(PushTarget(mailbox: mailbox, requestId: requestId)),
+        id: _notificationIdFor(
+          PushTarget(mailbox: mailbox, requestId: requestId),
+        ),
       );
     } catch (_) {
       // No había aviso pendiente que cancelar.
@@ -299,6 +307,11 @@ class _BackgroundPushService implements PushService {
 
   @override
   Future<bool> requestFullScreen() async => true;
+
+  @override
+  Future<void> syncPendingNotifications(
+    Iterable<PushTarget> stillPending,
+  ) async {}
 
   @override
   Future<void> notifyAutoDelivered({
@@ -523,6 +536,31 @@ class FcmPushService implements PushService {
     } catch (_) {
       // Si no se puede saber, no molestamos con un aviso que no aplica.
       return true;
+    }
+  }
+
+  @override
+  Future<void> syncPendingNotifications(
+    Iterable<PushTarget> stillPending,
+  ) async {
+    final keep = stillPending.map(_notificationIdFor).toSet();
+    final androidPlugin = _localNotifications
+        .resolvePlatformSpecificImplementation<
+          AndroidFlutterLocalNotificationsPlugin
+        >();
+    if (androidPlugin == null) {
+      return;
+    }
+    try {
+      final active = await androidPlugin.getActiveNotifications();
+      for (final n in active) {
+        final id = n.id;
+        if (n.channelId == _channelId && id != null && !keep.contains(id)) {
+          await _localNotifications.cancel(id: id);
+        }
+      }
+    } catch (_) {
+      // Si no se puede leer la lista, el vencimiento del aviso lo quita igual.
     }
   }
 

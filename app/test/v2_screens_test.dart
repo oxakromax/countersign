@@ -283,6 +283,25 @@ void main() {
       );
       final rule = h.controller.autoRuleFor(testMailbox, 'npm-publicar')!;
       expect(rule.expiresAt, baseNow + 604800);
+      // Al activar vuelve a la lista, avisa y marca la credencial.
+      expect(
+        find.byKey(const ValueKey('enable-auto-rule-button')),
+        findsNothing,
+      );
+      expect(
+        find.textContaining('Entrega automática activada para npm-publicar'),
+        findsOneWidget,
+      );
+      expect(
+        find.textContaining('próxima aprobación con huella'),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(ValueKey('credential-auto-$testMailbox-npm-publicar')),
+        findsOneWidget,
+      );
+      await tester.tap(row);
+      await tester.pumpAndSettle();
       expect(find.byKey(const ValueKey('auto-rule-active')), findsOneWidget);
       expect(find.text('Vence en 7 días'), findsOneWidget);
 
@@ -293,9 +312,16 @@ void main() {
       expect(h.controller.autoRuleFor(testMailbox, 'npm-publicar'), isNull);
       expect(h.security.autoKeys.containsKey(testMailbox), isFalse);
       expect(h.security.deleteAutoKeyCalls, 1);
-      expect(find.text('Entrega automática activa'), findsNothing);
+      expect(
+        find.textContaining('npm-publicar vuelve a pedir tu huella'),
+        findsOneWidget,
+      );
       expect(
         find.byKey(const ValueKey('remove-auto-rule-button')),
+        findsNothing,
+      );
+      expect(
+        find.byKey(ValueKey('credential-auto-$testMailbox-npm-publicar')),
         findsNothing,
       );
       await cleanup(tester, h.controller);
@@ -327,7 +353,11 @@ void main() {
         h.controller.autoRuleFor(testMailbox, 'npm-publicar')!.expiresAt,
         isNull,
       );
-      expect(find.text('Hasta que la quites'), findsOneWidget);
+      expect(find.textContaining('hasta que la quites'), findsWidgets);
+      expect(
+        find.text('Entrega sin preguntar, hasta que la quites'),
+        findsOneWidget,
+      );
       await cleanup(tester, h.controller);
     },
   );

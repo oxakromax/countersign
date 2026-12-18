@@ -382,6 +382,27 @@ class _CredentialRow extends StatelessWidget {
                           color: colors.secondary,
                         ),
                       ),
+                      if (_autoRuleLabel(credential) case final label?) ...[
+                        const SizedBox(height: VbSpace.s4),
+                        Row(
+                          key: ValueKey(
+                            'credential-auto-${entry.pairing.mailbox}-${credential.name}',
+                          ),
+                          children: [
+                            Icon(Icons.bolt, size: 18, color: colors.primary),
+                            const SizedBox(width: VbSpace.s4),
+                            Flexible(
+                              child: Text(
+                                label,
+                                style: VbType.secondary.copyWith(
+                                  color: colors.text,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
                     ],
                   ),
                 ),
@@ -425,8 +446,7 @@ String _credentialErrorMessage(String code) {
     'noHardware' =>
       'Este teléfono no puede guardar credenciales con protección de hardware.',
     'invalidDuration' => 'Elige una duración válida.',
-    'keyDeleteFailed' =>
-      'No se pudo borrar la clave automática del teléfono.',
+    'keyDeleteFailed' => 'No se pudo borrar la clave automática del teléfono.',
     _ => 'No se pudo completar la operación.',
   };
 }
@@ -831,4 +851,24 @@ class _RenameCredentialDialogState extends State<_RenameCredentialDialog> {
       ],
     );
   }
+}
+
+/// Texto de la regla automática vigente, o null si no hay.
+String? _autoRuleLabel(StoredCredential credential) {
+  final rule = credential.autoRule;
+  if (rule == null) {
+    return null;
+  }
+  final expiresAt = rule.expiresAt;
+  if (expiresAt == null) {
+    return 'Entrega sin preguntar, hasta que la quites';
+  }
+  final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+  if (!rule.isActiveAt(now)) {
+    return null;
+  }
+  final t = DateTime.fromMillisecondsSinceEpoch(expiresAt * 1000);
+  final hh = t.hour.toString().padLeft(2, '0');
+  final mm = t.minute.toString().padLeft(2, '0');
+  return 'Entrega sin preguntar hasta las $hh:$mm';
 }

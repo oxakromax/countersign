@@ -22,6 +22,9 @@ const List<_RuleDuration> _ruleDurations = <_RuleDuration>[
   _RuleDuration(null, 'Hasta que la quite'),
 ];
 
+String _clock(DateTime t) =>
+    '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
+
 String _autoRuleErrorMessage(String code) {
   return switch (code) {
     'invalidDuration' => 'Elige una duración válida.',
@@ -31,8 +34,7 @@ String _autoRuleErrorMessage(String code) {
     'unavailable' => 'La huella no está disponible.',
     'changed' => 'Las huellas cambiaron. Vuelve a emparejar tu PC.',
     'locked' => 'Demasiados intentos fallidos. Espera un momento.',
-    'keyDeleteFailed' =>
-      'No se pudo borrar la clave automática del teléfono.',
+    'keyDeleteFailed' => 'No se pudo borrar la clave automática del teléfono.',
     'noHardware' =>
       'Este teléfono no puede guardar credenciales con protección de hardware.',
     'secureStore' => 'No se pudo guardar en el almacén seguro.',
@@ -102,11 +104,27 @@ class _CredentialDetailScreenState extends State<CredentialDetailScreen> {
       if (!mounted) {
         return;
       }
+      final seconds = _ruleDurations[_selectedDuration].seconds;
+      final ready =
+          controller
+              .pairingForMailbox(widget.mailbox)
+              ?.activeDeliveredAutoKey !=
+          null;
+      final until = seconds == null
+          ? 'hasta que la quites'
+          : 'hasta las ${_clock(DateTime.now().add(Duration(seconds: seconds)))}';
       ScaffoldMessenger.of(context)
         ..clearSnackBars()
         ..showSnackBar(
-          const SnackBar(content: Text('Entrega automática activada.')),
+          SnackBar(
+            content: Text(
+              'Entrega automática activada para ${widget.credentialName}, $until.'
+              '${ready ? '' : ' Empieza a funcionar después de tu próxima aprobación con huella de ese PC.'}',
+            ),
+            duration: const Duration(seconds: 6),
+          ),
         );
+      Navigator.of(context).maybePop();
     } on CredentialException catch (error) {
       if (!mounted) {
         return;
@@ -114,6 +132,12 @@ class _CredentialDetailScreenState extends State<CredentialDetailScreen> {
       setState(() {
         _error = _autoRuleErrorMessage(error.code);
       });
+    } catch (_) {
+      if (mounted) {
+        setState(() {
+          _error = _autoRuleErrorMessage('error');
+        });
+      }
     } finally {
       if (mounted) {
         setState(() {
@@ -142,8 +166,13 @@ class _CredentialDetailScreenState extends State<CredentialDetailScreen> {
       ScaffoldMessenger.of(context)
         ..clearSnackBars()
         ..showSnackBar(
-          const SnackBar(content: Text('Regla automática quitada.')),
+          SnackBar(
+            content: Text(
+              'Listo: ${widget.credentialName} vuelve a pedir tu huella.',
+            ),
+          ),
         );
+      Navigator.of(context).maybePop();
     } on CredentialException catch (error) {
       if (!mounted) {
         return;
@@ -151,6 +180,12 @@ class _CredentialDetailScreenState extends State<CredentialDetailScreen> {
       setState(() {
         _error = _autoRuleErrorMessage(error.code);
       });
+    } catch (_) {
+      if (mounted) {
+        setState(() {
+          _error = _autoRuleErrorMessage('error');
+        });
+      }
     } finally {
       if (mounted) {
         setState(() {
@@ -276,7 +311,9 @@ class _CredentialDetailScreenState extends State<CredentialDetailScreen> {
                 const VbSectionLabel('Duración'),
                 for (var i = 0; i < _ruleDurations.length; i++)
                   _DurationOption(
-                    key: ValueKey('auto-rule-duration-${_ruleDurations[i].label}'),
+                    key: ValueKey(
+                      'auto-rule-duration-${_ruleDurations[i].label}',
+                    ),
                     selected: _selectedDuration == i,
                     label: _ruleDurations[i].label,
                     enabled: !_busy,

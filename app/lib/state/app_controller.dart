@@ -127,12 +127,7 @@ Uint8List autoRuleAad(String mailbox, String credentialName) => lp([
 ]);
 
 /// Duraciones permitidas para «Entregar sin preguntar».
-const List<int> autoRuleDurationOptions = <int>[
-  3600,
-  28800,
-  86400,
-  604800,
-];
+const List<int> autoRuleDurationOptions = <int>[3600, 28800, 86400, 604800];
 
 class AutoDeliveryNotice {
   const AutoDeliveryNotice({
@@ -343,7 +338,40 @@ class AppController extends ChangeNotifier {
   void _notify() {
     if (!_disposed) {
       notifyListeners();
+      _syncNotifications();
     }
+  }
+
+  String? _syncedNotificationKeys;
+
+  /// Quita del celular los avisos de solicitudes que ya no esperan respuesta
+  /// (respondidas, vencidas o canceladas por el PC). Solo llama al sistema
+  /// cuando cambia el conjunto de pendientes.
+  void _syncNotifications() {
+    if (!_initialized) {
+      return;
+    }
+    final now = nowSeconds();
+    final open = _pending
+        .where(
+          (p) =>
+              now < p.expiresAt &&
+              !_requestFinals.containsKey(p.key) &&
+              !_answered.isAnswered(p.mailbox, p.id, now),
+        )
+        .toList(growable: false);
+    final keys = (open.map((p) => p.key).toList()..sort()).join(',');
+    if (keys == _syncedNotificationKeys) {
+      return;
+    }
+    _syncedNotificationKeys = keys;
+    unawaited(
+      push
+          .syncPendingNotifications(
+            open.map((p) => PushTarget(mailbox: p.mailbox, requestId: p.id)),
+          )
+          .catchError((Object _) {}),
+    );
   }
 
   Future<void> initialize() {
@@ -1544,7 +1572,10 @@ class AppController extends ChangeNotifier {
       try {
         final current = await security.getAutoKeySpki(mailbox: mailbox);
         if (current != null &&
-            constantTimeEquals(utf8Bytes(b64Encode(current)), utf8Bytes(autoKeySent))) {
+            constantTimeEquals(
+              utf8Bytes(b64Encode(current)),
+              utf8Bytes(autoKeySent),
+            )) {
           delivered = autoKeySent;
         }
       } catch (_) {
@@ -1960,7 +1991,7 @@ class AppController extends ChangeNotifier {
     }
     final bytes = Uint8List.fromList(utf8.encode(value));
     if (bytes.length > maxValuesBytes) {
-      bytes.fillRange(0, bytes.length, 0);
+      zeroBytes(bytes);
       throw const CredentialException('tooLong');
     }
     return bytes;
@@ -2045,7 +2076,7 @@ class AppController extends ChangeNotifier {
       }
       throw CredentialException(_mappedSecurityError(error));
     } finally {
-      bytes.fillRange(0, bytes.length, 0);
+      zeroBytes(bytes);
     }
   }
 
@@ -2125,7 +2156,7 @@ class AppController extends ChangeNotifier {
       }
       throw CredentialException(_mappedSecurityError(error));
     } finally {
-      bytes.fillRange(0, bytes.length, 0);
+      zeroBytes(bytes);
     }
   }
 
@@ -2441,9 +2472,7 @@ class AppController extends ChangeNotifier {
       if (code == 'changed') {
         _flagRepair();
       }
-      throw CredentialException(
-        _mappedSecurityError(SecurityException(code)),
-      );
+      throw CredentialException(_mappedSecurityError(SecurityException(code)));
     }
     Uint8List? plain;
     final String autoCipher;
@@ -2645,8 +2674,7 @@ class AppController extends ChangeNotifier {
       if (credential == null || !_isRuleActive(credential, now)) {
         return false;
       }
-      if (input.type == inputTypeText &&
-          credential.type != inputTypeText) {
+      if (input.type == inputTypeText && credential.type != inputTypeText) {
         return false;
       }
     }
@@ -2665,10 +2693,7 @@ class AppController extends ChangeNotifier {
       return false;
     }
     final currentSpkiB64 = b64Encode(currentSpki);
-    if (!constantTimeEquals(
-      utf8Bytes(currentSpkiB64),
-      utf8Bytes(delivered),
-    )) {
+    if (!constantTimeEquals(utf8Bytes(currentSpkiB64), utf8Bytes(delivered))) {
       await _invalidateDeliveredAutoKey(pending.mailbox);
       return false;
     }
@@ -2694,8 +2719,7 @@ class AppController extends ChangeNotifier {
         if (rule == null || !rule.isActiveAt(decidedAt)) {
           return false;
         }
-        if (input.type == inputTypeText &&
-            credential.type != inputTypeText) {
+        if (input.type == inputTypeText && credential.type != inputTypeText) {
           return false;
         }
         final Uint8List plain;
@@ -2717,7 +2741,7 @@ class AppController extends ChangeNotifier {
           }
           values.add(value);
         } finally {
-          plain.fillRange(0, plain.length, 0);
+          zeroBytes(plain);
         }
       }
       if (_isCancelledByPc(pending)) {
@@ -3230,9 +3254,7 @@ class AppController extends ChangeNotifier {
         );
         if (hasActiveRulesForApproval) {
           try {
-            final spki = await security.ensureAutoKey(
-              mailbox: request.mailbox,
-            );
+            final spki = await security.ensureAutoKey(mailbox: request.mailbox);
             if (!isValidP256Spki(spki)) {
               return const SubmitResult(SubmitOutcome.failed);
             }
@@ -3329,10 +3351,10 @@ class AppController extends ChangeNotifier {
       }
     } finally {
       for (final bytes in decrypted) {
-        bytes.fillRange(0, bytes.length, 0);
+        zeroBytes(bytes);
       }
       for (final bytes in ownedCopies) {
-        bytes.fillRange(0, bytes.length, 0);
+        zeroBytes(bytes);
       }
       if (authorized && !finished) {
         try {

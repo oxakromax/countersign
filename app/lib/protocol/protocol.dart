@@ -1214,8 +1214,7 @@ Future<PreparedApproval> prepareApproval({
     if (remember < 0 || remember > maxRememberSeconds) {
       throw const ProtocolException();
     }
-    if (remember != 0 &&
-        payload.inputs.every((input) => input.saved.isEmpty)) {
+    if (remember != 0 && payload.inputs.every((input) => input.saved.isEmpty)) {
       throw const ProtocolException();
     }
     if (!_validateAutoKey(autoKey)) {

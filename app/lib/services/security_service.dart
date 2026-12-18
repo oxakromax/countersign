@@ -259,8 +259,9 @@ class MethodChannelSecurityService implements SecurityService {
   }
 
   Uint8List _asBytes(Object? raw) {
+    // El canal entrega vistas de solo lectura: se copian para poder borrarlas.
     if (raw is Uint8List) {
-      return raw;
+      return Uint8List.fromList(raw);
     }
     if (raw is List) {
       return Uint8List.fromList(raw.cast<int>());
@@ -429,7 +430,7 @@ class MethodChannelSecurityService implements SecurityService {
         'prompt': prompt,
       });
       if (raw is Uint8List) {
-        return raw;
+        return Uint8List.fromList(raw);
       }
       if (raw is List) {
         return Uint8List.fromList(raw.cast<int>());
