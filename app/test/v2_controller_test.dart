@@ -402,33 +402,36 @@ void main() {
     },
   );
 
-  test('aviso con la app abierta: abre la solicitud normal y resincroniza avisos', () async {
-    final h = await makeV2Harness(
-      pairings: <StoredPairing>[
-        testStoredPairing(credentials: <StoredCredential>[v2Credential()]),
-      ],
-    );
-    final payload = await v2Payload(h);
-    await enqueue(h, payload);
-    final opened = <PushTarget>[];
-    final sub = h.controller.openTargets.listen(opened.add);
-    h.push.syncedNotifications.clear();
+  test(
+    'aviso con la app abierta: abre la solicitud normal y resincroniza avisos',
+    () async {
+      final h = await makeV2Harness(
+        pairings: <StoredPairing>[
+          testStoredPairing(credentials: <StoredCredential>[v2Credential()]),
+        ],
+      );
+      final payload = await v2Payload(h);
+      await enqueue(h, payload);
+      final opened = <PushTarget>[];
+      final sub = h.controller.openTargets.listen(opened.add);
+      h.push.syncedNotifications.clear();
 
-    h.push.messageController.add(
-      PushTarget(mailbox: testMailbox, requestId: payload.id),
-    );
-    await pumpEventQueue();
+      h.push.messageController.add(
+        PushTarget(mailbox: testMailbox, requestId: payload.id),
+      );
+      await pumpEventQueue();
 
-    expect(opened, hasLength(1));
-    expect(opened.single.requestId, payload.id);
-    expect(h.push.syncedNotifications, isNotEmpty);
-    expect(
-      h.push.syncedNotifications.last,
-      contains('$testMailbox/${payload.id}'),
-    );
-    await sub.cancel();
-    h.controller.dispose();
-  });
+      expect(opened, hasLength(1));
+      expect(opened.single.requestId, payload.id);
+      expect(h.push.syncedNotifications, isNotEmpty);
+      expect(
+        h.push.syncedNotifications.last,
+        contains('$testMailbox/${payload.id}'),
+      );
+      await sub.cancel();
+      h.controller.dispose();
+    },
+  );
 
   test('aviso con la app abierta de una solicitud entregada sola: no la abre y borra el aviso', () async {
     final h = await deliveredRuleHarness();

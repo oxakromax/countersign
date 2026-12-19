@@ -154,27 +154,28 @@ void foregroundApp(WidgetTester tester) {
 }
 
 void main() {
-  testWidgets('con push disponible no consulta antes de 60 s y sí al pasar el respaldo', (
-    tester,
-  ) async {
-    final h = await makePollHarness(
-      fcmConfigured: true,
-      pushToken: 'token-push',
-    );
-    expect(h.controller.pushAvailable, isTrue);
-    expect(h.controller.effectivePollInterval, const Duration(seconds: 60));
-    await pumpHome(tester, h);
-    final before = h.worker.getRequestsCalls;
-    expect(before, greaterThan(0));
+  testWidgets(
+    'con push disponible no consulta antes de 60 s y sí al pasar el respaldo',
+    (tester) async {
+      final h = await makePollHarness(
+        fcmConfigured: true,
+        pushToken: 'token-push',
+      );
+      expect(h.controller.pushAvailable, isTrue);
+      expect(h.controller.effectivePollInterval, const Duration(seconds: 60));
+      await pumpHome(tester, h);
+      final before = h.worker.getRequestsCalls;
+      expect(before, greaterThan(0));
 
-    await tester.pump(const Duration(seconds: 59));
-    expect(h.worker.getRequestsCalls, before);
+      await tester.pump(const Duration(seconds: 59));
+      expect(h.worker.getRequestsCalls, before);
 
-    await tester.pump(const Duration(seconds: 1));
-    await tester.pump();
-    expect(h.worker.getRequestsCalls, greaterThan(before));
-    await cleanupHome(tester, h);
-  });
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump();
+      expect(h.worker.getRequestsCalls, greaterThan(before));
+      await cleanupHome(tester, h);
+    },
+  );
 
   testWidgets('sin push sigue consultando cada pollInterval', (tester) async {
     final h = await makePollHarness(fcmConfigured: true, pushToken: null);
@@ -319,39 +320,40 @@ void main() {
     await cleanupHome(tester, h);
   });
 
-  testWidgets('el tic de 1 s no corre sin solicitudes y sí con cuenta regresiva', (
-    tester,
-  ) async {
-    final empty = await makePollHarness(fcmConfigured: true, pushToken: null);
-    await pumpHome(tester, empty);
-    expect(empty.controller.expireCalls, 0);
-    await tester.pump(const Duration(seconds: 5));
-    expect(empty.controller.expireCalls, 0);
-    await cleanupHome(tester, empty);
+  testWidgets(
+    'el tic de 1 s no corre sin solicitudes y sí con cuenta regresiva',
+    (tester) async {
+      final empty = await makePollHarness(fcmConfigured: true, pushToken: null);
+      await pumpHome(tester, empty);
+      expect(empty.controller.expireCalls, 0);
+      await tester.pump(const Duration(seconds: 5));
+      expect(empty.controller.expireCalls, 0);
+      await cleanupHome(tester, empty);
 
-    final payload = await testPayload(
-      createdAt: baseNow,
-      expiresAt: baseNow + 125,
-    );
-    final envelope = await makeEnvelope(payload: payload);
-    final h = await makePollHarness(
-      fcmConfigured: true,
-      pushToken: null,
-      envelopes: <RequestEnvelope>[envelope],
-    );
-    await pumpHome(tester, h);
-    expect(find.text('Vence en 2:05'), findsOneWidget);
-    expect(h.controller.expireCalls, 0);
+      final payload = await testPayload(
+        createdAt: baseNow,
+        expiresAt: baseNow + 125,
+      );
+      final envelope = await makeEnvelope(payload: payload);
+      final h = await makePollHarness(
+        fcmConfigured: true,
+        pushToken: null,
+        envelopes: <RequestEnvelope>[envelope],
+      );
+      await pumpHome(tester, h);
+      expect(find.text('Vence en 2:05'), findsOneWidget);
+      expect(h.controller.expireCalls, 0);
 
-    await tester.pump(const Duration(seconds: 1));
-    expect(h.controller.expireCalls, 1);
+      await tester.pump(const Duration(seconds: 1));
+      expect(h.controller.expireCalls, 1);
 
-    h.clock.advance(const Duration(seconds: 130));
-    await tester.pump(const Duration(seconds: 1));
-    expect(find.text('1 solicitud'), findsNothing);
-    final afterExpiry = h.controller.expireCalls;
-    await tester.pump(const Duration(seconds: 5));
-    expect(h.controller.expireCalls, afterExpiry);
-    await cleanupHome(tester, h);
-  });
+      h.clock.advance(const Duration(seconds: 130));
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.text('1 solicitud'), findsNothing);
+      final afterExpiry = h.controller.expireCalls;
+      await tester.pump(const Duration(seconds: 5));
+      expect(h.controller.expireCalls, afterExpiry);
+      await cleanupHome(tester, h);
+    },
+  );
 }

@@ -22,9 +22,10 @@ class PluginConnectivityMonitor implements ConnectivityMonitor {
   final Connectivity _connectivity;
 
   @override
-  Stream<bool> get onConnectedChanged => _connectivity.onConnectivityChanged.map(
-    (results) => results.any((result) => result != ConnectivityResult.none),
-  );
+  Stream<bool> get onConnectedChanged =>
+      _connectivity.onConnectivityChanged.map(
+        (results) => results.any((result) => result != ConnectivityResult.none),
+      );
 }
 
 ConnectivityMonitor createConnectivityMonitor() {

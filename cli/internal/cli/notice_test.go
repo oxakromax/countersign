@@ -32,6 +32,22 @@ func (r *noticeRecorder) snapshot() ([]desktop.Notice, int) {
 	return append([]desktop.Notice(nil), r.shown...), r.closed
 }
 
+// waitShown espera el primer aviso. La solicitud llega al Worker un instante
+// antes de que vb lo muestre, así que mirar enseguida sería una carrera.
+func (r *noticeRecorder) waitShown(t *testing.T) ([]desktop.Notice, int) {
+	t.Helper()
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		if shown, closed := r.snapshot(); len(shown) > 0 {
+			return shown, closed
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("el aviso no apareció")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
 func TestPendingNoticeShownAndClosedOnDeny(t *testing.T) {
 	fx := newFixture(t)
 	rec := &noticeRecorder{}
@@ -43,7 +59,7 @@ func TestPendingNoticeShownAndClosedOnDeny(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	shown, closed := rec.snapshot()
+	shown, closed := rec.waitShown(t)
 	if len(shown) != 1 || closed != 0 {
 		t.Fatalf("aviso mientras espera: mostrados=%d cerrados=%d", len(shown), closed)
 	}
@@ -123,16 +139,7 @@ func TestPendingNoticeDelayedOnlyWhenAllInputsSaved(t *testing.T) {
 		if shown, _ := rec.snapshot(); len(shown) != 0 {
 			t.Fatalf("avisó antes de la espera: %+v", shown)
 		}
-		deadline := time.Now().Add(3 * time.Second)
-		for {
-			if shown, _ := rec.snapshot(); len(shown) == 1 {
-				break
-			}
-			if time.Now().After(deadline) {
-				t.Fatal("el aviso no apareció tras la espera")
-			}
-			time.Sleep(20 * time.Millisecond)
-		}
+		rec.waitShown(t)
 		_, res := denyPending(t, fx, env)
 		if err := fx.fake.PhonePutResponse(fx.phone, fx.mailbox, env.ID, res); err != nil {
 			t.Fatal(err)
@@ -154,9 +161,7 @@ func TestPendingNoticeDelayedOnlyWhenAllInputsSaved(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if shown, _ := rec.snapshot(); len(shown) != 1 {
-			t.Fatalf("debió avisar de inmediato: %d", len(shown))
-		}
+		rec.waitShown(t) // NoticeDelay es 1 h: si aparece, no esperó
 		_, res := denyPending(t, fx, env)
 		if err := fx.fake.PhonePutResponse(fx.phone, fx.mailbox, env.ID, res); err != nil {
 			t.Fatal(err)

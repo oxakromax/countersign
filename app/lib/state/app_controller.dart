@@ -240,6 +240,7 @@ class AppController extends ChangeNotifier {
   final WorkerClient worker;
   final PushService push;
   final DateTime Function() _clock;
+
   /// Reintento rápido sin conexión y respaldo cuando no hay avisos push.
   final Duration pollInterval;
 
