@@ -1,5 +1,6 @@
 import { hashToken, randomToken } from "./crypto";
 import { handleInstall, isInstallPath } from "./install";
+import { handleSkill, isSkillPath } from "./skill";
 import {
   IP_RATE_LIMIT_PERIOD_SECONDS,
   MAX_BODY_BYTES,
@@ -466,8 +467,9 @@ export async function handleFetch(request: Request, env: Env): Promise<Response>
       return errorResponse(413, "payload_too_large");
     }
     const url = new URL(request.url);
-    if (isInstallPath(url.pathname)) {
-      routeName = "install";
+    const skill = isSkillPath(url.pathname);
+    if (skill || isInstallPath(url.pathname)) {
+      routeName = skill ? "skill" : "install";
       if (request.method !== "GET" && request.method !== "HEAD") {
         return errorResponse(405, "method_not_allowed", { allow: "GET, HEAD" });
       }
@@ -476,7 +478,9 @@ export async function handleFetch(request: Request, env: Env): Promise<Response>
           "retry-after": String(IP_RATE_LIMIT_PERIOD_SECONDS),
         });
       }
-      return await handleInstall(request, env, buildHeaders());
+      return skill
+        ? await handleSkill(request, buildHeaders())
+        : await handleInstall(request, env, buildHeaders());
     }
     const match = matchRoute(request.method, url.pathname);
     if (!match.ok) {

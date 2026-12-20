@@ -205,6 +205,10 @@ ${download}
 <li>${text.scan}</li>
 </ol>
 <p class="s">${text.update}</p>
+<h2>${text.agentTitle}</h2>
+<p>${text.agentIntro}</p>
+<pre>npx skills add ${escapeHtml(new URL(origin).host)} -g</pre>
+<p class="s">${text.agentNote}</p>
 ${verify}
 </main>
 </body>

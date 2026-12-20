@@ -10,6 +10,9 @@ export interface InstallText {
   showQr: string;
   scan: string;
   update: string;
+  agentTitle: string;
+  agentIntro: string;
+  agentNote: string;
   verifyTitle: string;
   fileHash: string;
   certHash: string;
@@ -30,6 +33,10 @@ const es: InstallText = {
   scan: "En la app, escanea el código QR y escribe en el PC los 6 dígitos que muestra el celular.",
   update:
     "Si ya la tienes instalada, se actualiza encima y conserva el emparejamiento y tus credenciales.",
+  agentTitle: "Enseñarle a tu agente",
+  agentIntro:
+    "Instala la skill en Claude Code, Codex, Cursor, Gemini CLI, Antigravity, OpenCode y otros:",
+  agentNote: "Necesita Node.js. El instalador te pregunta en qué agentes ponerla.",
   verifyTitle: "Comprobar la descarga",
   fileHash: "SHA-256 del archivo:",
   certHash: "SHA-256 del certificado de firma:",
@@ -49,6 +56,10 @@ const en: InstallText = {
   scan: "In the app, scan the QR code, then type on your PC the 6 digits shown on your phone.",
   update:
     "If you already have it, this updates it in place and keeps your pairing and your credentials.",
+  agentTitle: "Teach your agent",
+  agentIntro:
+    "Install the skill in Claude Code, Codex, Cursor, Gemini CLI, Antigravity, OpenCode and others:",
+  agentNote: "Requires Node.js. The installer asks which agents to add it to.",
   verifyTitle: "Verify the download",
   fileHash: "SHA-256 of the file:",
   certHash: "SHA-256 of the signing certificate:",
@@ -69,6 +80,10 @@ const pt: InstallText = {
   scan: "No app, escaneie o código QR e digite no PC os 6 dígitos que aparecem no celular.",
   update:
     "Se você já tem o app, ele é atualizado e mantém o pareamento e as suas credenciais.",
+  agentTitle: "Ensinar seu agente",
+  agentIntro:
+    "Instale a skill no Claude Code, Codex, Cursor, Gemini CLI, Antigravity, OpenCode e outros:",
+  agentNote: "Requer Node.js. O instalador pergunta em quais agentes instalar.",
   verifyTitle: "Verificar o download",
   fileHash: "SHA-256 do arquivo:",
   certHash: "SHA-256 do certificado de assinatura:",

@@ -1,73 +1,82 @@
 ---
 name: countersign
-description: Pide al usuario contraseñas, tokens, datos o aprobaciones en su celular con el comando `csign`, sin que el secreto pase por el chat. Úsala cuando un comando necesite una credencial que no tienes, o cuando necesites un sí o un dato del usuario y puede que no esté frente al PC. No la uses para permisos de la propia herramienta, para sudo, ni para secretos que el proyecto ya obtiene por su cuenta.
+description: Ask the user for passwords, tokens, data or approvals on their phone with the `csign` command, so the secret never goes through the chat. Use it when a command needs a credential you don't have, or when you need a yes or a piece of data from the user and they may be away from the PC. Don't use it for your own tool permissions, for sudo, or for secrets the project already gets by itself.
 ---
 
-# countersign
+# Countersign
 
-`csign` envía una solicitud al celular del usuario. Él la aprueba con su huella y el valor llega solo al comando
-que indicaste. Tú nunca ves el secreto.
+`csign` sends a request to the user's phone. They approve it with their fingerprint and the value goes only to the
+command you named. You never see the secret.
 
-## Qué comando usar
+Subcommands and messages are in Spanish. Write `--motivo` and `--etiqueta` in the user's language.
 
-| Necesitas | Comando |
+## Before the first request
+
+Run `csign estado`. `Estado: emparejado` means it is ready. Otherwise, don't install or pair anything yourself:
+
+- `csign` not found: tell the user it isn't installed and point them to https://countersign.slimes.dev
+- `Sin emparejar`: ask the user to run `csign emparejar` and scan the QR code with the phone app.
+
+## Which command to use
+
+| You need | Command |
 |---|---|
-| Una o varias credenciales para un comando | `csign pedir` |
-| Un sí o un no | `csign aprobar` |
-| Datos que no son secretos | `csign preguntar` (devuelve JSON) |
+| One or more credentials for a command | `csign pedir` |
+| A yes or no | `csign aprobar` |
+| Data that isn't secret | `csign preguntar` (prints JSON) |
 
 ```sh
-csign pedir --motivo "publicar la versión 1.4 en npm" --env NPM_TOKEN -- npm publish
+csign pedir --motivo "publish version 1.4 to npm" --env NPM_TOKEN -- npm publish
 
-# varios datos; @nombre propone una credencial guardada en el celular
-csign pedir --motivo "subir el respaldo" \
-  --env AWS_ACCESS_KEY_ID=@aws-id --env AWS_SECRET_ACCESS_KEY=@aws-clave \
-  --etiqueta AWS_ACCESS_KEY_ID="ID de la llave de AWS" -- ./respaldo.sh
+# several values; @name suggests a credential saved on the phone
+csign pedir --motivo "upload the backup" \
+  --env AWS_ACCESS_KEY_ID=@aws-id --env AWS_SECRET_ACCESS_KEY=@aws-key \
+  --etiqueta AWS_ACCESS_KEY_ID="AWS key ID" -- ./backup.sh
 
-# el comando lee el secreto por la entrada estándar
-csign pedir --motivo "entrar al registro de imágenes" --stdin=@ghcr -- docker login ghcr.io -u USUARIO --password-stdin
+# the command reads the secret from standard input
+csign pedir --motivo "sign in to the image registry" --stdin=@ghcr -- docker login ghcr.io -u USER --password-stdin
 
-csign aprobar --motivo "borrar la rama vieja del servidor" -- git push origin --delete rama-vieja
-csign preguntar --motivo "datos del despliegue" --texto REGION --texto DOMINIO
+csign aprobar --motivo "delete the old branch on the server" -- git push origin --delete old-branch
+csign preguntar --motivo "deployment details" --texto REGION --texto DOMAIN
 ```
 
-`csign --help` muestra todas las opciones.
+`csign --help` lists every option.
 
-## Reglas
+## Rules
 
-1. Nunca pidas un secreto por el chat ni lo escribas en un comando o un archivo. `csign` no acepta valores literales.
-2. Pide solo lo que ese comando necesita, todo en una sola solicitud.
-3. En `--motivo` di qué vas a hacer y para qué, en una frase que se entienda sin ver el chat.
-4. Pon el comando real después de `--`. El usuario lo lee completo antes de aprobar: evita scripts largos en
-   `sh -c` y no pidas aprobar una cosa para hacer otra.
-5. No intentes mostrar, guardar, codificar ni transformar el secreto. `csign` oculta su valor exacto en la salida,
-   pero no puede reconocer una versión transformada.
-6. Con `@nombre`, usa el que el usuario te dio o el que ya se usó. Si la credencial es nueva, propón uno corto y
-   claro (minúsculas, números, `.`, `_` o `-`): el usuario decide si la guarda.
-7. Una aprobación vale para ese comando y esa vez.
+1. Never ask for a secret in the chat or write one in a command or file. `csign` doesn't accept literal values.
+2. Ask only for what that command needs, all in a single request.
+3. In `--motivo`, say what you will do and why, in one sentence that makes sense without seeing the chat.
+4. Put the real command after `--`. The user reads all of it before approving: avoid long scripts in `sh -c`, and
+   never ask to approve one thing in order to do another.
+5. Don't try to print, save, encode or transform the secret. `csign` hides its exact value in the output, but it
+   can't recognize a transformed version.
+6. With `@name`, use the one the user gave you or the one used before. For a new credential, suggest a short, clear
+   name (lowercase letters, digits, `.`, `_` or `-`): the user decides whether to save it.
+7. An approval is valid for that command, that one time.
 
-## Espera lo suficiente
+## Wait long enough
 
-`csign` espera la respuesta hasta que vence la solicitud: 5 minutos por omisión; `--vence` acepta de `30s` a `15m`.
-Si tu herramienta corta antes el comando, la solicitud se cancela. Dale el tiempo de `--vence` más lo que tarde
-el comando, o ejecútalo en segundo plano y espera a que termine:
+`csign` waits for the answer until the request expires: 5 minutes by default; `--vence` accepts `30s` to `15m`.
+If your tool stops the command earlier, the request is cancelled. Allow the `--vence` time plus however long the
+command takes, or run it in the background and wait for it to finish:
 
-- Claude Code: `timeout: 420000` en Bash (máximo 600000) o `run_in_background`.
-- OpenCode: `timeout: 420000` en shell (corta a los 2 minutos por omisión) o `background`.
-- Otras herramientas, como Antigravity o Codex: usa el tiempo de espera o el modo en segundo plano que ofrezcan.
+- Claude Code: `timeout: 420000` in Bash (600000 maximum) or `run_in_background`.
+- OpenCode: `timeout: 420000` in shell (it stops after 2 minutes by default) or `background`.
+- Other tools, such as Codex, Cursor, Gemini CLI or Antigravity: use whatever timeout or background mode they offer.
 
-Antes de llamar a `csign`, avisa al usuario en una línea que le llegará una solicitud al celular.
+Before calling `csign`, tell the user in one line that a request is about to reach their phone.
 
-## Códigos de salida
+## Exit codes
 
-| Código | Qué pasó | Qué hacer |
+| Code | What happened | What to do |
 |---|---|---|
-| 120 | El usuario la rechazó | Detente y pregunta. No repitas la solicitud ni busques otra vía |
-| 121 | Venció sin respuesta | Avisa. Repite solo si el usuario te lo pide |
-| 122 | Sin emparejar o llavero bloqueado | Pide al usuario desbloquear el llavero o ejecutar `csign emparejar` |
-| 123 | La respuesta no se pudo verificar | Detente y avisa: puede ser un problema de seguridad |
-| 124 | Falló la red o el servidor | Reintenta una vez; si sigue, avisa |
-| 2 | Opciones incorrectas | Corrige el comando |
+| 120 | The user denied it | Stop and ask. Don't repeat the request or look for another way |
+| 121 | It expired with no answer | Tell the user. Repeat it only if they ask |
+| 122 | Not paired, or the keyring is locked | Ask the user to unlock the keyring or run `csign emparejar` |
+| 123 | The answer couldn't be verified | Stop and tell the user: it may be a security problem |
+| 124 | The network or the server failed | Retry once; if it fails again, tell the user |
+| 2 | Wrong options | Fix the command |
 
-Cualquier otro código es el del comando que ejecutaste. No ejecutes `csign emparejar` ni `csign desemparejar` por tu
-cuenta: los hace el usuario.
+Any other code comes from the command you ran. Never run `csign emparejar` or `csign desemparejar` yourself: the user
+does that.
