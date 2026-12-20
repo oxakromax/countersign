@@ -16,8 +16,15 @@ csign aprobar --motivo "¿Borro la rama vieja?"
 ## Empezar
 
 1. Instala la app en el celular desde [countersign.slimes.dev](https://countersign.slimes.dev).
-2. En el PC, abre Countersign y toca «Mostrar código QR», o ejecuta `csign emparejar`.
-3. Escanéalo con la app y escribe en el PC los 6 dígitos que muestra el celular.
+2. Instala `csign` en el PC. No pide permisos de administrador:
+
+   ```sh
+   curl -fsSL https://countersign.slimes.dev/install.sh | sh     # Linux
+   irm https://countersign.slimes.dev/install.ps1 | iex          # Windows (PowerShell), en prueba
+   ```
+
+3. Ejecuta `csign emparejar`, o abre la app de escritorio y toca «Mostrar código QR».
+4. Escanéalo con la app y escribe en el PC los 6 dígitos que muestra el celular.
 
 Antes de instalar puedes comprobar que el APK está firmado por este proyecto. La huella SHA-256 del certificado es:
 

@@ -5,6 +5,12 @@ export interface InstallText {
   noRelease: string;
   download: string;
   version: (version: string, megabytes: number) => string;
+  csignTitle: string;
+  csignIntro: string;
+  csignLinux: string;
+  csignWindows: string;
+  csignNote: string;
+  csignManual: (version: string) => string;
   installTitle: string;
   openFile: string;
   showQr: string;
@@ -26,6 +32,14 @@ const es: InstallText = {
   download: "Descargar para Android",
   version: (version, megabytes) =>
     `Versión ${version}, ${megabytes} MB. Android 12 o superior, 64 bits (arm64).`,
+  csignTitle: "Instalar en el PC",
+  csignIntro:
+    "Tu agente usa el comando <code>csign</code>. El instalador comprueba la descarga, lo deja en tu carpeta de usuario y no pide permisos de administrador.",
+  csignLinux: "En Linux, en una terminal:",
+  csignWindows: "En Windows, en PowerShell:",
+  csignNote:
+    "En Windows está en prueba y el programa no tiene firma de editor, así que Windows puede mostrar una advertencia. Aprobar desde el PC y recordar credenciales en él solo funciona en Linux.",
+  csignManual: (version) => `Descargar a mano la versión ${version}`,
   installTitle: "Instalar y emparejar",
   openFile:
     "Abre el archivo descargado. Si Android lo pide, permite instalar apps desde tu navegador.",
@@ -50,6 +64,14 @@ const en: InstallText = {
   download: "Download for Android",
   version: (version, megabytes) =>
     `Version ${version}, ${megabytes} MB. Android 12 or later, 64-bit (arm64).`,
+  csignTitle: "Install on your PC",
+  csignIntro:
+    "Your agent uses the <code>csign</code> command. The installer checks the download, puts it in your user folder and does not ask for administrator rights.",
+  csignLinux: "On Linux, in a terminal:",
+  csignWindows: "On Windows, in PowerShell:",
+  csignNote:
+    "Windows support is experimental and the program has no publisher signature, so Windows may show a warning. Approving on the PC and remembering credentials there only work on Linux.",
+  csignManual: (version) => `Download version ${version} manually`,
   installTitle: "Install and pair",
   openFile: "Open the downloaded file. If Android asks, allow your browser to install apps.",
   showQr: "On your PC, open Countersign and tap “Show QR code”, or run this in a terminal:",
@@ -73,6 +95,14 @@ const pt: InstallText = {
   download: "Baixar para Android",
   version: (version, megabytes) =>
     `Versão ${version}, ${megabytes} MB. Android 12 ou superior, 64 bits (arm64).`,
+  csignTitle: "Instalar no PC",
+  csignIntro:
+    "Seu agente usa o comando <code>csign</code>. O instalador verifica o download, coloca o programa na sua pasta de usuário e não pede permissão de administrador.",
+  csignLinux: "No Linux, em um terminal:",
+  csignWindows: "No Windows, no PowerShell:",
+  csignNote:
+    "O suporte ao Windows é experimental e o programa não tem assinatura de editor, então o Windows pode mostrar um aviso. Aprovar no PC e lembrar credenciais nele só funciona no Linux.",
+  csignManual: (version) => `Baixar manualmente a versão ${version}`,
   installTitle: "Instalar e parear",
   openFile:
     "Abra o arquivo baixado. Se o Android pedir, permita instalar apps pelo seu navegador.",

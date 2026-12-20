@@ -1,6 +1,7 @@
 import { env } from "cloudflare:test";
 import { beforeEach, describe, expect, it } from "vitest";
 import { installText, pickLanguage, type Language } from "../src/install-text";
+import { CSIGN_RELEASE_KEY, CSIGN_TARGETS, parseCsignRelease } from "../src/csign";
 import { parseRelease, RELEASE_KEY } from "../src/install";
 import { api } from "./helpers";
 
@@ -25,9 +26,25 @@ async function publish(manifest: unknown = release): Promise<void> {
   await bucket().put(RELEASE_KEY, JSON.stringify(manifest));
 }
 
+const CSIGN = new TextEncoder().encode("binario falso de csign");
+const csignRelease = {
+  version: "1.2.3",
+  files: Object.fromEntries(
+    CSIGN_TARGETS.map((target, i) => [
+      target,
+      { key: `csign-1.2.3-${target}-abcdef12`, size: CSIGN.length, sha256: `${i}a`.repeat(32) },
+    ]),
+  ),
+};
+
+async function publishCsign(manifest: unknown = csignRelease): Promise<void> {
+  for (const file of Object.values(csignRelease.files)) await bucket().put(file.key, CSIGN);
+  await bucket().put(CSIGN_RELEASE_KEY, JSON.stringify(manifest));
+}
+
 describe("instalación", () => {
   beforeEach(async () => {
-    await bucket().delete([release.key, RELEASE_KEY]);
+    await bucket().delete([release.key, RELEASE_KEY, CSIGN_RELEASE_KEY]);
   });
 
   it("sin versión publicada lo dice y no ofrece descarga", async () => {
@@ -66,6 +83,7 @@ describe("instalación", () => {
     ];
     for (const [header, language] of cases) expect(pickLanguage(header)).toBe(language);
     await publish();
+    await publishCsign();
     for (const language of ["es", "en", "pt"] as const) {
       const page = await api("/", { headers: { "accept-language": language } });
       expect(page.headers.get("content-language")).toBe(language);
@@ -74,7 +92,8 @@ describe("instalación", () => {
       expect(html).toContain(`<html lang="${language}">`);
       const text = installText(language);
       for (const value of Object.values(text)) {
-        if (typeof value === "string" && value !== text.noRelease) expect(html).toContain(value);
+        if (typeof value !== "string" || value === text.noRelease) continue;
+        expect(html).toContain(value);
       }
       expect(html).toContain(text.version("1.2.3", 0));
     }
@@ -125,5 +144,58 @@ describe("instalación", () => {
     await publish({ ...release, version: "<b>1</b>" });
     expect(await (await api("/", SPANISH)).text()).toContain("Todavía no hay una versión publicada");
     expect((await api("/countersign.apk")).status).toBe(404);
+  });
+
+  it("entrega csign y sus instaladores con las huellas de esa versión", async () => {
+    await publishCsign();
+    const html = await (await api("/", SPANISH)).text();
+    expect(html).toContain("curl -fsSL https://worker.test/install.sh | sh");
+    expect(html).toContain("irm https://worker.test/install.ps1 | iex");
+    for (const path of ["/csign-linux-amd64", "/csign-linux-arm64", "/csign-windows-amd64.exe"]) {
+      const file = await api(path);
+      expect(file.headers.get("content-disposition")).toBe(
+        `attachment; filename="${path.slice(1)}"`,
+      );
+      expect(new Uint8Array(await file.arrayBuffer())).toEqual(CSIGN);
+    }
+    for (const [path, system] of [
+      ["/install.sh", "linux"],
+      ["/install.ps1", "windows"],
+    ]) {
+      const response = await api(path!);
+      expect(response.headers.get("content-type")).toBe("text/plain; charset=utf-8");
+      const script = await response.text();
+      expect(script).toContain("https://worker.test/csign-");
+      expect(script).not.toMatch(/__[A-Z0-9_]+__/);
+      // PowerShell 5.1 lee mal lo que no es ASCII.
+      expect(script).toMatch(/^[\x00-\x7f]*$/);
+      for (const [target, file] of Object.entries(csignRelease.files)) {
+        expect(script.includes(file.sha256)).toBe(target.startsWith(system!));
+      }
+    }
+    expect((await api("/install.sh", { method: "POST", body: "x" })).status).toBe(405);
+  });
+
+  it("sin csign publicado, o con un manifiesto alterado, no ofrece nada", async () => {
+    const bad = [
+      { ...csignRelease, version: "1.2.3; rm -rf ~" },
+      { ...csignRelease, files: { ...csignRelease.files, "linux-arm64": undefined } },
+      {
+        ...csignRelease,
+        files: {
+          ...csignRelease.files,
+          "linux-amd64": { ...csignRelease.files["linux-amd64"], sha256: "$(id)" },
+        },
+      },
+    ];
+    expect(parseCsignRelease(csignRelease)).toEqual(csignRelease);
+    for (const manifest of [null, ...bad]) {
+      expect(parseCsignRelease(manifest)).toBeNull();
+      if (manifest !== null) await publishCsign(manifest);
+      expect(await (await api("/", SPANISH)).text()).not.toContain("install.sh");
+      for (const path of ["/install.sh", "/install.ps1", "/csign-linux-amd64"]) {
+        expect((await api(path)).status).toBe(404);
+      }
+    }
   });
 });

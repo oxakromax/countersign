@@ -43,6 +43,14 @@ Cloudflare puede ofrecer una app falsa a quien instale **por primera vez**; la h
 no protege de eso, porque cambiaría junto con ella. Compárala con la publicada en el repositorio. Las actualizaciones sí
 están protegidas: Android rechaza un APK firmado con otra llave.
 
+**Instalar `csign`:** `install.sh` e `install.ps1` comprueban el SHA-256 del programa, pero esa huella sale del mismo Worker:
+detecta una descarga dañada, no a quien controle el dominio o la cuenta de Cloudflare. A diferencia del APK, el programa no
+lleva firma, así que esto vale también para las actualizaciones. Quien no quiera confiar en el dominio puede compilarlo desde
+el repositorio.
+
+**Scripts `.bat` y `.cmd` en Windows:** Windows los ejecuta con `cmd.exe`, que interpreta caracteres especiales incluso entre
+comillas. `csign` rechaza esos argumentos antes de pedir nada, porque se ejecutaría algo distinto de lo que muestra el celular.
+
 **Credenciales guardadas:** un agente engañado puede pedir una credencial válida para un comando dañino. Por eso cada
 uso muestra el comando exacto, exige huella y advierte si el programa es nuevo para esa credencial. Perder el celular
 significa perder las credenciales guardadas, no exponerlas.

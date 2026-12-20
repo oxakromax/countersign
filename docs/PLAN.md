@@ -24,4 +24,5 @@ Pedir secretos y aprobaciones desde el PC y responderlos en el celular con huell
 
 ## Pendientes
 - iOS: pospuesto (sin cuenta de desarrollador de Apple).
-- CLI en Windows: compila (`GOOS=windows go build ./...`); falta probarlo en un Windows real. El agente del PC (`csign agente`) es solo para Linux.
+- CLI en Windows: probado solo con Wine, e `install.ps1` con un registro simulado; falta un Windows real. El ejecutable no tiene firma de editor. El agente del PC (`csign agente`) es solo para Linux.
+- Publicar `csign`: `scripts/publicar-csign.sh VERSIÓN`, después de desplegar el Worker si cambiaron los instaladores.

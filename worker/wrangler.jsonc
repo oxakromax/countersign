@@ -4,8 +4,8 @@
   "name": "vistobueno-worker",
   "account_id": "cde82f7d9f577b9ca95db2906cfc5b57",
   "main": "src/index.ts",
-  // La skill se publica tal cual está en el repo.
-  "rules": [{ "type": "Text", "globs": ["**/*.md"], "fallthrough": true }],
+  // La skill y los instaladores de csign se publican desde el repo.
+  "rules": [{ "type": "Text", "globs": ["**/*.md", "**/*.sh", "**/*.ps1"], "fallthrough": true }],
   "compatibility_date": "2026-08-01",
   "compatibility_flags": ["enable_request_signal"],
   // La dirección workers.dev sigue activa para emparejamientos anteriores al dominio propio.

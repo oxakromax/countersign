@@ -1,4 +1,14 @@
-import { installText, pickLanguage, type Language } from "./install-text";
+import { installText, pickLanguage, type InstallText, type Language } from "./install-text";
+import {
+  CSIGN_RELEASE_KEY,
+  CSIGN_TARGETS,
+  csignDownload,
+  csignFileName,
+  installScript,
+  isCsignPath,
+  parseCsignRelease,
+  type CsignRelease,
+} from "./csign";
 import type { Env } from "./mailbox";
 
 /** Ruta fija del APK vigente; el objeto real cambia de nombre en cada versión. */
@@ -15,6 +25,13 @@ export interface Release {
   certSha256: string;
 }
 
+export interface DownloadFile {
+  key: string;
+  size: number;
+  contentType: string;
+  filename: string;
+}
+
 function isHex256(value: unknown): value is string {
   return typeof value === "string" && /^[0-9a-f]{64}$/.test(value);
 }
@@ -29,18 +46,22 @@ export function parseRelease(value: unknown): Release | null {
   return { key, version, size, sha256, certSha256 };
 }
 
-async function currentRelease(bucket: R2Bucket): Promise<Release | null> {
-  const object = await bucket.get(RELEASE_KEY);
-  if (object === null || object.size > MAX_RELEASE_BYTES) return null;
+async function readManifest<T>(
+  bucket: R2Bucket | undefined,
+  key: string,
+  parse: (value: unknown) => T | null,
+): Promise<T | null> {
+  const object = await bucket?.get(key);
+  if (object === undefined || object === null || object.size > MAX_RELEASE_BYTES) return null;
   try {
-    return parseRelease(await object.json());
+    return parse(await object.json());
   } catch {
     return null;
   }
 }
 
 export function isInstallPath(pathname: string): boolean {
-  return pathname === "/" || pathname === APK_PATH;
+  return pathname === "/" || pathname === APK_PATH || isCsignPath(pathname);
 }
 
 export async function handleInstall(
@@ -50,9 +71,13 @@ export async function handleInstall(
 ): Promise<Response> {
   const url = new URL(request.url);
   const head = request.method === "HEAD";
-  const release = env.DOWNLOADS === undefined ? null : await currentRelease(env.DOWNLOADS);
+  const bucket = env.DOWNLOADS;
 
   if (url.pathname === "/") {
+    const [release, csign] = await Promise.all([
+      readManifest(bucket, RELEASE_KEY, parseRelease),
+      readManifest(bucket, CSIGN_RELEASE_KEY, parseCsignRelease),
+    ]);
     const headers = new Headers(baseHeaders);
     headers.set("content-type", "text/html; charset=utf-8");
     headers.set(
@@ -64,11 +89,31 @@ export async function handleInstall(
     const language = pickLanguage(request.headers.get("accept-language"));
     headers.set("content-language", language);
     headers.set("vary", "accept-language");
-    return new Response(head ? null : installPage(release, url.origin, language), { headers });
+    return new Response(head ? null : installPage(release, csign, url.origin, language), {
+      headers,
+    });
   }
 
-  if (env.DOWNLOADS === undefined || release === null) return notFound(baseHeaders);
-  return serveApk(request, env.DOWNLOADS, release, baseHeaders);
+  if (bucket === undefined) return notFound(baseHeaders);
+  if (url.pathname === APK_PATH) {
+    const release = await readManifest(bucket, RELEASE_KEY, parseRelease);
+    if (release === null) return notFound(baseHeaders);
+    const file: DownloadFile = {
+      key: release.key,
+      size: release.size,
+      contentType: "application/vnd.android.package-archive",
+      filename: `countersign-${release.version}.apk`,
+    };
+    return serveFile(request, bucket, file, baseHeaders);
+  }
+
+  const csign = await readManifest(bucket, CSIGN_RELEASE_KEY, parseCsignRelease);
+  if (csign === null) return notFound(baseHeaders);
+  const file = csignDownload(url.pathname, csign);
+  if (file !== null) return serveFile(request, bucket, file, baseHeaders);
+  const headers = new Headers(baseHeaders);
+  headers.set("content-type", "text/plain; charset=utf-8");
+  return new Response(head ? null : installScript(url.pathname, csign, url.origin), { headers });
 }
 
 function notFound(baseHeaders: Headers): Response {
@@ -77,19 +122,19 @@ function notFound(baseHeaders: Headers): Response {
   return new Response(JSON.stringify({ error: "not_found" }), { status: 404, headers });
 }
 
-async function serveApk(
+async function serveFile(
   request: Request,
   bucket: R2Bucket,
-  release: Release,
+  file: DownloadFile,
   baseHeaders: Headers,
 ): Promise<Response> {
   const headers = new Headers(baseHeaders);
-  headers.set("content-type", "application/vnd.android.package-archive");
-  headers.set("content-disposition", `attachment; filename="countersign-${release.version}.apk"`);
+  headers.set("content-type", file.contentType);
+  headers.set("content-disposition", `attachment; filename="${file.filename}"`);
   headers.set("accept-ranges", "bytes");
 
   if (request.method === "HEAD") {
-    const object = await bucket.head(release.key);
+    const object = await bucket.head(file.key);
     if (object === null) return notFound(baseHeaders);
     headers.set("etag", object.httpEtag);
     headers.set("content-length", String(object.size));
@@ -100,12 +145,12 @@ async function serveApk(
   const range = request.headers.has("range") && !request.headers.has("if-range");
   let object: R2ObjectBody | null;
   try {
-    object = await bucket.get(release.key, range ? { range: request.headers } : {});
+    object = await bucket.get(file.key, range ? { range: request.headers } : {});
   } catch (error) {
     if (range && error instanceof Error && error.message.endsWith("(10039)")) {
       headers.delete("content-disposition");
       headers.delete("content-type");
-      headers.set("content-range", `bytes */${release.size}`);
+      headers.set("content-range", `bytes */${file.size}`);
       return new Response(null, { status: 416, headers });
     }
     throw error;
@@ -166,9 +211,36 @@ ol{padding-left:1.25rem}
 li{margin:.5rem 0}
 code{font:.875rem/1.5 ui-monospace,monospace;overflow-wrap:anywhere}
 pre{margin:.5rem 0;padding:.75rem;background:var(--sf);border:1px solid var(--ln);border-radius:.75rem;white-space:pre-wrap;overflow-wrap:anywhere}
+a:not(.b){color:var(--pr)}
+summary{padding:.75rem 0;cursor:pointer}
 `;
 
-function installPage(release: Release | null, origin: string, language: Language): string {
+/** Los instaladores de PC; nada si todavía no se publicó `csign`. */
+function csignSection(release: CsignRelease | null, origin: string, text: InstallText): string {
+  if (release === null) return "";
+  const hashes = CSIGN_TARGETS.map(
+    (target) =>
+      `<p><a href="/${csignFileName(target)}">${csignFileName(target)}</a></p>
+<pre>${groupHex(release.files[target].sha256)}</pre>`,
+  ).join("\n");
+  return `<h2>${text.csignTitle}</h2>
+<p>${text.csignIntro}</p>
+<p>${text.csignLinux}</p>
+<pre>curl -fsSL ${escapeHtml(origin)}/install.sh | sh</pre>
+<p>${text.csignWindows}</p>
+<pre>irm ${escapeHtml(origin)}/install.ps1 | iex</pre>
+<p class="s">${text.csignNote}</p>
+<details><summary>${text.csignManual(escapeHtml(release.version))}</summary>
+${hashes}
+</details>`;
+}
+
+function installPage(
+  release: Release | null,
+  csign: CsignRelease | null,
+  origin: string,
+  language: Language,
+): string {
   const text = installText(language);
   const download =
     release === null
@@ -198,6 +270,7 @@ ${ICON}
 <h1>Countersign</h1>
 <p>${text.intro}</p>
 ${download}
+${csignSection(csign, origin, text)}
 <h2>${text.installTitle}</h2>
 <ol>
 <li>${text.openFile}</li>
