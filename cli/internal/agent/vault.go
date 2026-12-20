@@ -19,7 +19,7 @@ import (
 )
 
 const (
-	vaultVersion = 1
+	vaultVersion = 2
 	argonTime    = uint32(3)
 	argonMemory  = uint32(64 * 1024) // KiB = 64 MiB
 	argonThreads = uint8(1)
@@ -38,6 +38,18 @@ type vaultEntryJSON struct {
 	Name  string `json:"name"`
 	Type  string `json:"type"`
 	Value string `json:"value"`
+	// Sync is syncSent, syncSkip or empty while the phone does not have this
+	// value yet.
+	Sync string `json:"sync,omitempty"`
+}
+
+// vaultData is what the vault file encrypts. Version 1 was only the list of
+// entries.
+type vaultData struct {
+	Entries []vaultEntryJSON `json:"entries"`
+	// Deleted are names the phone still has to delete.
+	Deleted []string   `json:"deleted,omitempty"`
+	Sync    *vaultSync `json:"sync,omitempty"`
 }
 
 type vaultFile struct {
@@ -55,6 +67,7 @@ type vaultStore struct {
 	open         bool
 	fails        int
 	blockedUntil time.Time
+	summary      syncSummary // of the open vault, for the status
 }
 
 func newVaultStore(path string, now func() time.Time) *vaultStore {
@@ -96,20 +109,24 @@ func validateEntries(entries []vaultEntryJSON) error {
 	return nil
 }
 
-func encryptEntries(key []byte, entries []vaultEntryJSON) (nonce, ct []byte, err error) {
-	if entries == nil {
-		entries = []vaultEntryJSON{}
+func vaultGCM(key []byte) (cipher.AEAD, error) {
+	block, err := aes.NewCipher(key)
+	if err != nil {
+		return nil, err
 	}
-	plain, err := json.Marshal(entries)
+	return cipher.NewGCM(block)
+}
+
+func encryptVault(key []byte, data vaultData) (nonce, ct []byte, err error) {
+	if data.Entries == nil {
+		data.Entries = []vaultEntryJSON{}
+	}
+	plain, err := json.Marshal(data)
 	if err != nil {
 		return nil, nil, err
 	}
 	defer zeroBytes(plain)
-	block, err := aes.NewCipher(key)
-	if err != nil {
-		return nil, nil, err
-	}
-	gcm, err := cipher.NewGCM(block)
+	gcm, err := vaultGCM(key)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -117,32 +134,32 @@ func encryptEntries(key []byte, entries []vaultEntryJSON) (nonce, ct []byte, err
 	if err != nil {
 		return nil, nil, err
 	}
-	ct = gcm.Seal(nil, nonce, plain, nil)
-	return nonce, ct, nil
+	return nonce, gcm.Seal(nil, nonce, plain, nil), nil
 }
 
-func decryptEntries(key []byte, f vaultFile) ([]vaultEntryJSON, error) {
-	block, err := aes.NewCipher(key)
+func decryptVault(key []byte, f vaultFile) (vaultData, error) {
+	gcm, err := vaultGCM(key)
 	if err != nil {
-		return nil, ErrWrongPIN
-	}
-	gcm, err := cipher.NewGCM(block)
-	if err != nil {
-		return nil, ErrWrongPIN
+		return vaultData{}, ErrWrongPIN
 	}
 	plain, err := gcm.Open(nil, f.Nonce, f.CT, nil)
 	if err != nil {
-		return nil, ErrWrongPIN
+		return vaultData{}, ErrWrongPIN
 	}
 	defer zeroBytes(plain)
-	var entries []vaultEntryJSON
-	if err := json.Unmarshal(plain, &entries); err != nil {
-		return nil, ErrCorruptVault
+	var data vaultData
+	if f.Version == 1 {
+		err = json.Unmarshal(plain, &data.Entries)
+	} else {
+		err = json.Unmarshal(plain, &data)
 	}
-	if err := validateEntries(entries); err != nil {
-		return nil, err
+	if err != nil || (data.Sync != nil && !data.Sync.valid()) {
+		return vaultData{}, ErrCorruptVault
 	}
-	return entries, nil
+	if err := validateEntries(data.Entries); err != nil {
+		return vaultData{}, err
+	}
+	return data, nil
 }
 
 func readVaultFile(path string) (vaultFile, error) {
@@ -167,7 +184,7 @@ func readVaultFile(path string) (vaultFile, error) {
 	if err := json.Unmarshal(raw, &f); err != nil {
 		return vaultFile{}, ErrCorruptVault
 	}
-	if f.Version != vaultVersion || len(f.Salt) != saltLen || len(f.Nonce) != nonceLen || len(f.CT) < 16 {
+	if f.Version < 1 || f.Version > vaultVersion || len(f.Salt) != saltLen || len(f.Nonce) != nonceLen || len(f.CT) < 16 {
 		return vaultFile{}, ErrCorruptVault
 	}
 	return f, nil
@@ -197,6 +214,10 @@ func writeVaultFile(path string, salt, nonce, ct []byte) error {
 		return fmt.Errorf("no se pudieron ajustar los permisos de la bóveda: %w", err)
 	}
 	if _, err := tmp.Write(raw); err != nil {
+		tmp.Close()
+		return fmt.Errorf("no se pudo escribir la bóveda: %w", err)
+	}
+	if err := tmp.Sync(); err != nil {
 		tmp.Close()
 		return fmt.Errorf("no se pudo escribir la bóveda: %w", err)
 	}
@@ -233,7 +254,7 @@ func (v *vaultStore) Create(pin string) error {
 	}
 	key := deriveKey(pin, salt)
 	defer zeroBytes(key)
-	nonce, ct, err := encryptEntries(key, []vaultEntryJSON{})
+	nonce, ct, err := encryptVault(key, vaultData{})
 	if err != nil {
 		return err
 	}
@@ -268,7 +289,8 @@ func (v *vaultStore) Unlock(pin string) error {
 		return err
 	}
 	key := deriveKey(pin, f.Salt)
-	if _, err := decryptEntries(key, f); err != nil {
+	data, err := decryptVault(key, f)
+	if err != nil {
 		zeroBytes(key)
 		if errors.Is(err, ErrWrongPIN) || errors.Is(err, ErrCorruptVault) {
 			v.fails++
@@ -283,6 +305,7 @@ func (v *vaultStore) Unlock(pin string) error {
 	}
 	v.key = key
 	v.open = true
+	v.summary = data.summary()
 	v.fails = 0
 	v.blockedUntil = time.Time{}
 	return nil
@@ -297,6 +320,13 @@ func (v *vaultStore) Lock() {
 		v.key = nil
 	}
 	v.open = false
+	v.summary = syncSummary{}
+}
+
+func (v *vaultStore) syncSummary() syncSummary {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	return v.summary
 }
 
 func (v *vaultStore) IsOpen() bool {
@@ -305,27 +335,55 @@ func (v *vaultStore) IsOpen() bool {
 	return v.open
 }
 
-func (v *vaultStore) entriesLocked() ([]vaultEntryJSON, vaultFile, error) {
+func (v *vaultStore) dataLocked() (vaultData, vaultFile, error) {
 	if !v.open || len(v.key) != int(argonKeyLen) {
-		return nil, vaultFile{}, ErrUnavailable
+		return vaultData{}, vaultFile{}, ErrUnavailable
 	}
 	f, err := readVaultFile(v.path)
 	if err != nil {
-		return nil, vaultFile{}, err
+		return vaultData{}, vaultFile{}, err
 	}
-	entries, err := decryptEntries(v.key, f)
+	data, err := decryptVault(v.key, f)
 	if err != nil {
-		return nil, vaultFile{}, err
+		return vaultData{}, vaultFile{}, err
 	}
-	return entries, f, nil
+	return data, f, nil
 }
 
-func (v *vaultStore) writeEntriesLocked(entries []vaultEntryJSON, salt []byte) error {
-	nonce, ct, err := encryptEntries(v.key, entries)
+// read returns the decrypted content. Requires an open vault.
+func (v *vaultStore) read() (vaultData, error) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	data, _, err := v.dataLocked()
+	return data, err
+}
+
+// errUnchanged tells update that there is nothing to save.
+var errUnchanged = errors.New("sin cambios")
+
+// update changes the content and saves it. If change fails, nothing is saved.
+// Requires an open vault.
+func (v *vaultStore) update(change func(*vaultData) error) error {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	data, f, err := v.dataLocked()
 	if err != nil {
 		return err
 	}
-	return writeVaultFile(v.path, salt, nonce, ct)
+	if err := change(&data); errors.Is(err, errUnchanged) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	nonce, ct, err := encryptVault(v.key, data)
+	if err != nil {
+		return err
+	}
+	if err := writeVaultFile(v.path, f.Salt, nonce, ct); err != nil {
+		return err
+	}
+	v.summary = data.summary()
+	return nil
 }
 
 // Add stores a new named value. Requires an open vault.
@@ -333,58 +391,50 @@ func (v *vaultStore) Add(name, typ, value string) error {
 	if !savedNameRE.MatchString(name) || !validValueType(typ) || !utf8.ValidString(value) {
 		return ErrInvalid
 	}
-	v.mu.Lock()
-	defer v.mu.Unlock()
-	entries, f, err := v.entriesLocked()
-	if err != nil {
-		return err
-	}
-	for _, e := range entries {
-		if e.Name == name {
+	return v.update(func(data *vaultData) error {
+		if data.find(name) >= 0 {
 			return ErrEntryExists
 		}
-	}
-	entries = append(entries, vaultEntryJSON{Name: name, Type: typ, Value: value})
-	return v.writeEntriesLocked(entries, f.Salt)
+		data.set(vaultEntryJSON{Name: name, Type: typ, Value: value})
+		return nil
+	})
 }
 
-// Remove deletes a named value. Requires an open vault.
-func (v *vaultStore) Remove(name string) error {
-	if !savedNameRE.MatchString(name) {
+// Remove deletes named values, all or none. Requires an open vault.
+func (v *vaultStore) Remove(names ...string) error {
+	if len(names) == 0 {
 		return ErrInvalid
 	}
-	v.mu.Lock()
-	defer v.mu.Unlock()
-	entries, f, err := v.entriesLocked()
-	if err != nil {
-		return err
-	}
-	out := entries[:0]
-	found := false
-	for _, e := range entries {
-		if e.Name == name {
-			found = true
-			continue
+	for _, name := range names {
+		if !savedNameRE.MatchString(name) {
+			return ErrInvalid
 		}
-		out = append(out, e)
 	}
-	if !found {
-		return ErrNotFound
-	}
-	return v.writeEntriesLocked(out, f.Salt)
+	return v.update(func(data *vaultData) error {
+		for _, name := range names {
+			i := data.find(name)
+			if i < 0 {
+				return ErrNotFound
+			}
+			sent := data.Entries[i].Sync == syncSent
+			data.remove(name)
+			if sent {
+				data.Deleted = append(data.Deleted, name)
+			}
+		}
+		return nil
+	})
 }
 
 // List returns names and types only, sorted by name. Requires an open vault.
 func (v *vaultStore) List() ([]VaultEntry, error) {
-	v.mu.Lock()
-	defer v.mu.Unlock()
-	entries, _, err := v.entriesLocked()
+	entries, err := v.entries()
 	if err != nil {
 		return nil, err
 	}
 	out := make([]VaultEntry, 0, len(entries))
 	for _, e := range entries {
-		out = append(out, VaultEntry{Name: e.Name, Type: e.Type})
+		out = append(out, VaultEntry{Name: e.Name, Type: e.Type, Sync: e.Sync})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out, nil
@@ -393,11 +443,6 @@ func (v *vaultStore) List() ([]VaultEntry, error) {
 // entries returns the decrypted vault entries for local approval. Requires an
 // open vault.
 func (v *vaultStore) entries() ([]vaultEntryJSON, error) {
-	v.mu.Lock()
-	defer v.mu.Unlock()
-	entries, _, err := v.entriesLocked()
-	if err != nil {
-		return nil, err
-	}
-	return entries, nil
+	data, err := v.read()
+	return data.Entries, err
 }

@@ -4,10 +4,12 @@ import { handleSkill, isSkillPath } from "./skill";
 import {
   IP_RATE_LIMIT_PERIOD_SECONDS,
   MAX_BODY_BYTES,
+  MAX_SYNC_PUSH_CHARS,
   MAX_WAIT_SECONDS,
+  SYNC_PUSH_TTL_SECONDS,
 } from "./limits";
 import { EnrollLimiter, Mailbox, type Env } from "./mailbox";
-import { getSharedNotifier } from "./notifier";
+import { getSharedNotifier, type PushContent } from "./notifier";
 import type { DoResult, RequestEnvelope } from "./types";
 import {
   bodyWithinLimit,
@@ -21,6 +23,7 @@ import {
   validatePushBody,
   validateResponseBody,
   validateRevealBody,
+  validateSyncBody,
 } from "./validation";
 
 export { EnrollLimiter, Mailbox };
@@ -83,6 +86,7 @@ type Route =
   | { name: "deleteMailbox"; mailbox: string }
   | { name: "createRequest"; mailbox: string }
   | { name: "listRequests"; mailbox: string }
+  | { name: "sync"; mailbox: string }
   | { name: "putResponse"; mailbox: string; id: string }
   | { name: "getResponse"; mailbox: string; id: string }
   | { name: "deleteRequest"; mailbox: string; id: string };
@@ -137,6 +141,10 @@ function matchRoute(method: string, pathname: string): RouteMatch {
     if (resource === "push") {
       if (method !== "PUT") return methodNotAllowed("PUT");
       return { ok: true, route: { name: "putPush", mailbox } };
+    }
+    if (resource === "sync") {
+      if (method !== "POST") return methodNotAllowed("POST");
+      return { ok: true, route: { name: "sync", mailbox } };
     }
     if (resource === "requests") {
       if (method === "POST") return { ok: true, route: { name: "createRequest", mailbox } };
@@ -207,6 +215,18 @@ function parseWait(url: URL): { ok: true; wait: number } | { ok: false } {
   return { ok: true, wait };
 }
 
+/** `sync` es el último cambio de la bóveda que el celular ya guardó. Las versiones viejas no lo mandan. */
+function parseSyncAck(url: URL): { ok: true; ack: number | null } | { ok: false } {
+  const values = url.searchParams.getAll("sync");
+  if (values.length === 0) return { ok: true, ack: null };
+  const raw = values[0] ?? "";
+  const ack = Number(raw);
+  if (values.length > 1 || !/^(0|[1-9][0-9]*)$/.test(raw) || !Number.isSafeInteger(ack)) {
+    return { ok: false };
+  }
+  return { ok: true, ack };
+}
+
 /**
  * Abierto a cualquiera: el ID son 16 bytes aleatorios del PC, así que no choca
  * con otro, y el buzón solo sirve a quien tenga sus tokens. Lo que se cuida es
@@ -245,7 +265,7 @@ async function sendPush(
   env: Env,
   stub: ReturnType<typeof mailboxStub>,
   mailbox: string,
-  id: string,
+  content: PushContent,
   expiresAt: number,
   pushToken: string,
 ): Promise<boolean> {
@@ -253,7 +273,7 @@ async function sendPush(
   if (env.FCM_SERVICE_ACCOUNT === undefined || env.FCM_SERVICE_ACCOUNT.length === 0) return false;
   try {
     const notifier = getSharedNotifier(env.FCM_SERVICE_ACCOUNT);
-    const result = await notifier.send({ token: pushToken, mailbox, id, expiresAt });
+    const result = await notifier.send({ token: pushToken, mailbox, expiresAt, ...content });
     if (result.unregistered) {
       try {
         await stub.clearPushToken({ token: pushToken });
@@ -378,16 +398,42 @@ async function handleRoute(request: Request, env: Env, route: Route): Promise<Re
         env,
         stub,
         route.mailbox,
-        input.id,
+        { id: input.id },
         result.data.expiresAt,
         result.data.pushToken,
       );
       return jsonResponse(201, { pushed });
     }
     case "listRequests": {
+      const syncAck = parseSyncAck(new URL(request.url));
+      if (!syncAck.ok) return badRequestResponse();
       const stub = mailboxStub(env, route.mailbox);
-      const result = await stub.listRequests({ tokenHash, role: "phone" });
+      const result = await stub.listRequests({ tokenHash, role: "phone", syncAck: syncAck.ack });
       return mapDoResult(result);
+    }
+    case "sync": {
+      const bodyResult = await readJsonBody(request);
+      if (!bodyResult.ok) return errorResponse(bodyResult.status, bodyResult.error);
+      const input = validateSyncBody(bodyResult.value);
+      if (input === null) return badRequestResponse();
+      const stub = mailboxStub(env, route.mailbox);
+      const result = await stub.sync({ tokenHash, ...input });
+      if (result.status !== 200 || result.data === undefined) return mapDoResult(result);
+      let pushed = false;
+      if (input.message !== null) {
+        // El cambio ya cifrado viaja en el propio aviso: el celular no necesita
+        // volver a llamar al Worker para recibirlo.
+        const content = JSON.stringify(input.message);
+        pushed = await sendPush(
+          env,
+          stub,
+          route.mailbox,
+          { sync: content.length <= MAX_SYNC_PUSH_CHARS ? content : "" },
+          Math.floor(Date.now() / 1000) + SYNC_PUSH_TTL_SECONDS,
+          result.data.pushToken,
+        );
+      }
+      return jsonResponse(200, { messages: result.data.messages, pushed });
     }
     case "putResponse": {
       const bodyResult = await readJsonBody(request);
@@ -444,6 +490,7 @@ const BODY_ROUTES = new Set<Route["name"]>([
   "putPush",
   "createRequest",
   "putResponse",
+  "sync",
 ]);
 
 function errorClassName(error: unknown): string {

@@ -69,6 +69,8 @@ type Deps struct {
 	DefaultURL string
 	// PairingChanged avisa al agente local que cambió el emparejamiento.
 	PairingChanged func()
+	// SyncHint tells the agent that the phone left vault changes for this PC.
+	SyncHint func()
 	// Local muestra la ventana de aprobación del escritorio. Nil significa sin ventana.
 	Local LocalApprover
 }
@@ -179,6 +181,7 @@ func productionDeps() *Deps {
 	d.Local = agentBridge{}
 	d.DefaultURL = pairing.WorkerURL()
 	d.PairingChanged = agentBridge{}.pairingChanged
+	d.SyncHint = agentBridge{}.syncHint
 	return d
 }
 

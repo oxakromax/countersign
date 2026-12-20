@@ -8,12 +8,14 @@ import {
   MAX_RESPONSE_BODY_BYTES,
   MAX_SIGNATURE_BYTES,
   MAX_SPKI_BYTES,
+  MAX_SYNC_BOX_BYTES,
   NONCE_BYTES,
   PAIRING_KEY_BYTES,
   PAIRING_NONCE_BYTES,
   TOKEN_HASH_BYTES,
 } from "./limits";
 import { b64urlDecodeStrict } from "./crypto";
+import type { SyncMessage } from "./types";
 
 export interface CreateMailboxInput {
   mailbox: string;
@@ -55,6 +57,11 @@ export interface ResponseInput {
   body: string;
   alg: string;
   sig: string;
+}
+
+export interface SyncInput {
+  ack: number;
+  message: SyncMessage | null;
 }
 
 export type BodyReadResult =
@@ -284,4 +291,19 @@ export function validateResponseBody(body: Record<string, unknown>): ResponseInp
   if (body.alg !== "ES256" && body.alg !== "ES256A" && body.alg !== "HS256") return null;
   if (!isB64InRange(body.sig, 1, MAX_SIGNATURE_BYTES)) return null;
   return { body: body.body, alg: body.alg, sig: body.sig };
+}
+
+export function validateSyncBody(body: Record<string, unknown>): SyncInput | null {
+  if (!isSeq(body.ack, 0)) return null;
+  if (body.message === null) return { ack: body.ack, message: null };
+  if (!isPlainObject(body.message)) return null;
+  const { seq, nonce, box } = body.message;
+  if (!isSeq(seq, 1)) return null;
+  if (!isB64Bytes(nonce, NONCE_BYTES)) return null;
+  if (!isB64InRange(box, 16, MAX_SYNC_BOX_BYTES)) return null;
+  return { ack: body.ack, message: { seq, nonce, box } };
+}
+
+function isSeq(value: unknown, min: number): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= min;
 }

@@ -31,6 +31,7 @@ type rpcRequest struct {
 	Pin       string           `json:"pin,omitempty"`
 	Local     *LocalRequest    `json:"local,omitempty"`
 	Name      string           `json:"name,omitempty"`
+	Names     []string         `json:"names,omitempty"`
 	Type      string           `json:"type,omitempty"`
 	Value     string           `json:"value,omitempty"`
 	ID        string           `json:"id,omitempty"`
@@ -61,6 +62,7 @@ type Server struct {
 
 	mem   *memoryStore
 	vault *vaultStore
+	sync  *syncer
 
 	approvalMu   sync.Mutex
 	approvals    map[uint64]context.CancelFunc
@@ -120,6 +122,7 @@ func NewServer(opts Options) (*Server, error) {
 		conns:      make(map[net.Conn]struct{}),
 	}
 	s.mem.onChange = s.emitStatus
+	s.sync = newSyncer(s)
 	return s, nil
 }
 
@@ -146,6 +149,12 @@ func (s *Server) Serve(ctx context.Context) error {
 	go func() {
 		defer close(watcherDone)
 		_ = s.session.Watch(watchCtx, s.lockAll)
+	}()
+
+	s.wg.Add(1)
+	go func() {
+		defer s.wg.Done()
+		s.sync.run(ctx)
 	}()
 
 	stop := make(chan struct{})
@@ -463,6 +472,7 @@ func (s *Server) dispatch(ctx context.Context, req rpcRequest) rpcResponse {
 			return failResponse(err)
 		}
 		s.emitStatus()
+		s.sync.kick(syncNow)
 		return rpcResponse{OK: true}
 	case "lock":
 		s.lockVault()
@@ -497,12 +507,35 @@ func (s *Server) dispatch(ctx context.Context, req rpcRequest) rpcResponse {
 			return failResponse(err)
 		}
 		s.emitStatus()
+		s.sync.kick(syncSoon)
 		return rpcResponse{OK: true}
 	case "vault_remove":
-		if err := s.vault.Remove(req.Name); err != nil {
+		names := req.Names
+		if req.Name != "" {
+			names = append(names, req.Name)
+		}
+		if err := s.vault.Remove(names...); err != nil {
 			return failResponse(err)
 		}
 		s.emitStatus()
+		s.sync.kick(syncSoon)
+		return rpcResponse{OK: true}
+	case "vault_send":
+		if err := s.vault.Resend(req.Names); err != nil {
+			return failResponse(err)
+		}
+		s.emitStatus()
+		s.sync.kick(syncNow)
+		return rpcResponse{OK: true}
+	case "sync":
+		if !s.vault.IsOpen() {
+			return errorResponse("unavailable")
+		}
+		if req.Type == "auto" {
+			s.sync.kick(syncIfStale)
+		} else {
+			s.sync.kick(syncNow)
+		}
 		return rpcResponse{OK: true}
 	case "vault_list":
 		entries, err := s.vault.List()
@@ -521,7 +554,11 @@ func (s *Server) status() Status {
 		names = []string{}
 	}
 	paired, phone := pairedPhone()
-	return Status{VaultOpen: s.vault.IsOpen(), Remembered: count, Saved: names, Paired: paired, Phone: phone}
+	st := Status{VaultOpen: s.vault.IsOpen(), Remembered: count, Saved: names, Paired: paired, Phone: phone}
+	if st.VaultOpen && paired {
+		st.Sync = s.sync.status()
+	}
+	return st
 }
 
 func (s *Server) lockAll() {

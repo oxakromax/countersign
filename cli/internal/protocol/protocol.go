@@ -72,6 +72,7 @@ func TokenHash(token string) string {
 // Keys are derived from the root secret agreed while pairing.
 type Keys struct {
 	Meta, Mac  []byte
+	Sync       []byte
 	PhoneToken string
 }
 
@@ -94,7 +95,11 @@ func DeriveKeys(root []byte, mailbox string) (Keys, error) {
 	if err != nil {
 		return Keys{}, err
 	}
-	return Keys{Meta: meta, Mac: mac, PhoneToken: B64(tok)}, nil
+	sync, err := syncKeyFor(root, mailbox)
+	if err != nil {
+		return Keys{}, err
+	}
+	return Keys{Meta: meta, Mac: mac, Sync: sync, PhoneToken: B64(tok)}, nil
 }
 
 func sum(key, msg []byte) []byte {
@@ -345,6 +350,9 @@ type Response struct {
 	Body string `json:"body"`
 	Alg  string `json:"alg"`
 	Sig  string `json:"sig"`
+	// Sync is added by the Worker when the phone left vault changes for this
+	// PC. Nothing signs it: it only says that it is worth asking for them.
+	Sync bool `json:"sync,omitempty"`
 }
 
 func ResponseMsg(mailbox, id string, hash, body []byte) []byte {

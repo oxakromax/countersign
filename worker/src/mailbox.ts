@@ -9,11 +9,13 @@ import {
   CREATE_MAX_PER_MINUTE,
   MAX_CONCURRENT_WAITS,
   MAX_PENDING_REQUESTS,
+  MAX_SYNC_PENDING,
   PAIRING_TTL_SECONDS,
   RATE_LIMIT_MAX,
   RATE_WINDOW_MS,
   REQUEST_MAX_TTL_SECONDS,
   REQUEST_MIN_TTL_SECONDS,
+  SYNC_PAGE_CHARS,
   WAIT_BUDGET_MS_PER_DAY,
 } from "./limits";
 import type {
@@ -21,6 +23,7 @@ import type {
   DoResult,
   RequestEnvelope,
   ResponsePayload,
+  SyncMessage,
   WaitOutcome,
 } from "./types";
 import { doFail, doOk } from "./types";
@@ -72,6 +75,9 @@ type PendingRow = {
   nonce: string;
   box: string;
 };
+
+/** Quién envió un cambio de la bóveda. */
+type SyncSide = "pc" | "phone";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -228,6 +234,46 @@ export class Mailbox extends DurableObject<Env> {
     }
   }
 
+  private ackSync(from: SyncSide, ack: number): void {
+    if (ack <= 0) return;
+    try {
+      this.sql.exec("DELETE FROM sync_messages WHERE side = ? AND seq <= ?", from, ack);
+    } catch (error) {
+      if (!isMissingTable(error)) throw error;
+    }
+  }
+
+  private hasSync(from: SyncSide): boolean {
+    try {
+      return (
+        this.sql.exec("SELECT 1 AS x FROM sync_messages WHERE side = ? LIMIT 1", from).toArray()
+          .length > 0
+      );
+    } catch (error) {
+      if (isMissingTable(error)) return false;
+      throw error;
+    }
+  }
+
+  /** Los más antiguos primero, hasta llenar una página. Siempre va al menos uno. */
+  private syncPage(from: SyncSide): SyncMessage[] {
+    const page: SyncMessage[] = [];
+    let chars = 0;
+    try {
+      for (const row of this.sql.exec<{ seq: number; nonce: string; box: string }>(
+        "SELECT seq, nonce, box FROM sync_messages WHERE side = ? ORDER BY seq ASC",
+        from,
+      )) {
+        chars += row.box.length;
+        if (page.length > 0 && chars > SYNC_PAGE_CHARS) break;
+        page.push({ seq: row.seq, nonce: row.nonce, box: row.box });
+      }
+    } catch (error) {
+      if (!isMissingTable(error)) throw error;
+    }
+    return page;
+  }
+
   private countPending(nowSec: number): number {
     const rows = this.sql
       .exec<{ c: number }>(
@@ -371,6 +417,7 @@ export class Mailbox extends DurableObject<Env> {
       this.sql.exec("DROP TABLE IF EXISTS requests");
       this.sql.exec("DROP TABLE IF EXISTS meta");
       this.sql.exec("DROP TABLE IF EXISTS rate_events");
+      this.sql.exec("DROP TABLE IF EXISTS sync_messages");
     } catch (error) {
       if (!isMissingTable(error)) throw error;
     }
@@ -668,7 +715,9 @@ export class Mailbox extends DurableObject<Env> {
   async listRequests(input: {
     tokenHash: string;
     role: "phone";
-  }): Promise<DoResult<{ requests: { id: string; expiresAt: number; nonce: string; box: string }[] }>> {
+    /** Último cambio de la bóveda que el celular ya guardó; null si su versión no sincroniza. */
+    syncAck: number | null;
+  }): Promise<DoResult<{ requests: RequestEnvelope[]; sync?: SyncMessage[] }>> {
     const auth = this.authenticate(input.tokenHash, input.role);
     if (auth === null) return doFail(401, "unauthorized");
     if (auth.touchedActivity) await this.reschedule();
@@ -701,6 +750,65 @@ export class Mailbox extends DurableObject<Env> {
         nonce: row.nonce,
         box: row.box,
       })),
+      ...this.syncForPhone(input.syncAck),
+    });
+  }
+
+  private syncForPhone(ack: number | null): { sync?: SyncMessage[] } {
+    if (ack === null) return {};
+    this.ackSync("pc", ack);
+    return { sync: this.syncPage("pc") };
+  }
+
+  /**
+   * Deja un cambio de la bóveda para el otro lado (si trae uno), borra los
+   * recibidos y entrega los que esperan. Todo en una llamada, para gastar pocas.
+   */
+  async sync(input: {
+    tokenHash: string;
+    ack: number;
+    message: SyncMessage | null;
+  }): Promise<DoResult<{ messages: SyncMessage[]; pushToken: string }>> {
+    const pc = this.authenticate(input.tokenHash, "pc");
+    const auth = pc ?? this.authenticate(input.tokenHash, "phone");
+    if (auth === null) return doFail(401, "unauthorized");
+    const side: SyncSide = pc !== null ? "pc" : "phone";
+    const peer: SyncSide = pc !== null ? "phone" : "pc";
+    if (auth.touchedActivity) await this.reschedule();
+    const nowMs = Date.now();
+    if (this.isPairingExpired(auth.meta, nowMs)) {
+      await this.deleteEverything();
+      return doFail(401, "unauthorized");
+    }
+    const retryAfter = this.checkRate(nowMs, side);
+    if (retryAfter !== null) return doFail(429, "rate_limited", retryAfter);
+    if (auth.meta.confirmed !== 1) return doFail(409, "conflict");
+
+    this.ackSync(peer, input.ack);
+    if (input.message !== null) {
+      // Los buzones creados antes de la sincronización no tienen esta tabla.
+      this.sql.exec(
+        "CREATE TABLE IF NOT EXISTS sync_messages (side TEXT NOT NULL, seq INTEGER NOT NULL, nonce TEXT NOT NULL, box TEXT NOT NULL, PRIMARY KEY (side, seq)) WITHOUT ROWID",
+      );
+      const { count, last } = this.sql
+        .exec<{ count: number; last: number | null }>(
+          "SELECT COUNT(*) AS count, MAX(seq) AS last FROM sync_messages WHERE side = ?",
+          side,
+        )
+        .one();
+      if (last !== null && input.message.seq <= last) return doFail(409, "conflict");
+      if (count >= MAX_SYNC_PENDING) return doFail(429, "too_many_pending");
+      this.sql.exec(
+        "INSERT INTO sync_messages (side, seq, nonce, box) VALUES (?, ?, ?, ?)",
+        side,
+        input.message.seq,
+        input.message.nonce,
+        input.message.box,
+      );
+    }
+    return doOk(200, {
+      messages: this.syncPage(peer),
+      pushToken: side === "pc" ? auth.meta.push_token : "",
     });
   }
 
@@ -747,7 +855,7 @@ export class Mailbox extends DurableObject<Env> {
     id: string;
     wait: number;
     waitId: string;
-  }): Promise<DoResult<ResponsePayload>> {
+  }): Promise<DoResult<ResponsePayload & { sync?: true }>> {
     const auth = this.authenticate(input.tokenHash, input.role);
     if (auth === null) return doFail(401, "unauthorized");
     if (auth.touchedActivity) await this.reschedule();
@@ -778,6 +886,7 @@ export class Mailbox extends DurableObject<Env> {
         body: row.response_body,
         alg: row.response_alg,
         sig: row.response_sig,
+        ...this.syncHint(),
       });
     }
     if (input.wait === 0 || !this.mayWait(nowMs)) return doOk(204);
@@ -809,7 +918,7 @@ export class Mailbox extends DurableObject<Env> {
     this.chargeWait(nowMs);
     switch (outcome.kind) {
       case "response":
-        return doOk(200, outcome.payload);
+        return doOk(200, { ...outcome.payload, ...this.syncHint() });
       case "timeout":
       case "cancelled":
         return doOk(204);
@@ -818,6 +927,11 @@ export class Mailbox extends DurableObject<Env> {
       case "deleted":
         return doFail(404, "not_found");
     }
+  }
+
+  /** Le dice al PC, en una respuesta que ya pidió, que hay cambios del celular esperando. */
+  private syncHint(): { sync?: true } {
+    return this.hasSync("phone") ? { sync: true } : {};
   }
 
   async deleteRequest(input: { tokenHash: string; role: "pc"; id: string }): Promise<DoResult> {

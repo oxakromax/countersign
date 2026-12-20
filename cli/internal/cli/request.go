@@ -997,6 +997,9 @@ func (a *app) executeRequest(opts requestOptions) int {
 		if err != nil {
 			return a.fail(ExitVerification, "La respuesta no pasó la verificación; no se ejecutó el comando.")
 		}
+		if res.Sync && a.deps.SyncHint != nil {
+			a.deps.SyncHint()
+		}
 		if result.Decision == protocol.Deny {
 			return a.fail(ExitDenied, "La solicitud fue rechazada por el celular.")
 		}

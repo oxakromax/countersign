@@ -79,6 +79,9 @@ type Options struct {
 	Session SessionWatcher
 	// StartPairing creates a pairing session. Nil uses the public Worker.
 	StartPairing func(ctx context.Context) (*pairing.Session, error)
+	// SyncDelay is how long the vault sync waits to group changes. Zero uses
+	// the default and a negative value turns the sync off.
+	SyncDelay time.Duration
 }
 
 // SessionWatcher receives desktop lock notifications. Watch must block until
@@ -96,6 +99,18 @@ type Status struct {
 	Paired bool `json:"paired"`
 	// Phone is the name of the paired phone, safe to display.
 	Phone string `json:"phone,omitempty"`
+	// Sync describes the vault sync. It is only present with the vault open
+	// and a pairing.
+	Sync *SyncStatus `json:"sync,omitempty"`
+}
+
+// SyncStatus is the non-secret state of the vault sync with the phone.
+type SyncStatus struct {
+	// State is "waiting" (the phone has not accepted yet), "syncing", "ok" or
+	// "error".
+	State string `json:"state"`
+	// Pending is how many changes the phone has not received.
+	Pending int `json:"pending"`
 }
 
 // PairingProgress is one step of a `pair` connection. Only that connection
@@ -169,6 +184,9 @@ type LocalDecision struct {
 type VaultEntry struct {
 	Name string `json:"name"`
 	Type string `json:"type"`
+	// Sync is "sent" if the phone was sent this value, "skip" if it cannot be
+	// sent and empty while it waits.
+	Sync string `json:"sync,omitempty"`
 }
 
 func resolveRuntimeDir(opts Options) (string, error) {

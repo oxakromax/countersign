@@ -126,16 +126,16 @@ func TestResponseRejections(t *testing.T) {
 	check("repetida en otra solicitud", p2, f.spki, good, f.now)
 	check("otro celular", p, other.spki, good, f.now)
 	check("vencida", p, f.spki, good, f.now.Add(300*time.Second))
-	check("sin algoritmo", p, f.spki, Response{good.Body, "", good.Sig}, f.now)
+	check("sin algoritmo", p, f.spki, Response{Body: good.Body, Sig: good.Sig}, f.now)
 
 	body, _ := UnB64(good.Body)
-	forged := Response{good.Body, AlgHS256, B64(sum(f.k.Mac, ResponseMsg(f.mailbox, r.ID, h, body)))}
+	forged := Response{Body: good.Body, Alg: AlgHS256, Sig: B64(sum(f.k.Mac, ResponseMsg(f.mailbox, r.ID, h, body)))}
 	check("aprobación con HMAC", p, f.spki, forged, f.now)
 
 	for i := range body {
 		b := bytes.Clone(body)
 		b[i] ^= 1
-		check("cuerpo alterado", p, f.spki, Response{B64(b), good.Alg, good.Sig}, f.now)
+		check("cuerpo alterado", p, f.spki, Response{Body: B64(b), Alg: good.Alg, Sig: good.Sig}, f.now)
 	}
 	// An approval request must not accept an attached secret.
 	_, pa, ra, ha := f.request(t)
@@ -145,7 +145,7 @@ func TestResponseRejections(t *testing.T) {
 	nb, _ := json.Marshal(rb)
 	d := sha256.Sum256(ResponseMsg(f.mailbox, ra.ID, ha, nb))
 	sig, _ := ecdsa.SignASN1(rand.Reader, f.phone.Key, d[:])
-	check("aprobación con contenido", pa, f.spki, Response{B64(nb), AlgES256, B64(sig)}, f.now)
+	check("aprobación con contenido", pa, f.spki, Response{Body: B64(nb), Alg: AlgES256, Sig: B64(sig)}, f.now)
 }
 
 func TestRequestRejections(t *testing.T) {

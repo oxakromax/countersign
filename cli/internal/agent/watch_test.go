@@ -512,7 +512,7 @@ func TestGUIDecideInvalidAndVaultMissing(t *testing.T) {
 	if err := c.GUIDecide(ctx, id, true, []string{"", "x", "y"}); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("largo extra debió dar invalid, got %v", err)
 	}
-	if err := c.RemoveVaultEntry(ctx, "token-npm"); err != nil {
+	if err := c.RemoveVaultEntries(ctx, []string{"token-npm"}); err != nil {
 		t.Fatal(err)
 	}
 	// Al quitarla, la solicitud se reenvía sin fromVault: la app debe pedir

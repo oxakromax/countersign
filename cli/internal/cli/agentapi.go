@@ -68,5 +68,16 @@ func (b agentBridge) pairingChanged() {
 	defer cancel()
 	if c, err := b.dial(ctx); err == nil {
 		_ = c.Forget(ctx, "")
+		_ = c.Sync(ctx)
+	}
+}
+
+// syncHint tells the agent that the phone left vault changes in the Worker.
+// Without an agent, or with the vault closed, it asks for them on unlocking.
+func (b agentBridge) syncHint() {
+	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+	defer cancel()
+	if c, err := b.dial(ctx); err == nil {
+		_ = c.Sync(ctx)
 	}
 }

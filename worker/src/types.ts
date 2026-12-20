@@ -28,6 +28,13 @@ export interface ResponsePayload {
   sig: string;
 }
 
+/** Un lote cifrado de cambios de la bóveda. `seq` ordena los de un mismo sentido. */
+export interface SyncMessage {
+  seq: number;
+  nonce: string;
+  box: string;
+}
+
 export type WaitOutcome =
   | { kind: "response"; payload: ResponsePayload }
   | { kind: "timeout" }

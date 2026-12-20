@@ -130,6 +130,7 @@ func (s *Server) servePair(parent context.Context, conn net.Conn, lines <-chan c
 	// Values remembered for the previous phone no longer apply.
 	s.mem.Clear()
 	s.emitStatus()
+	s.sync.kick(syncNow)
 	_ = sendPairing(conn, PairingProgress{State: "done", Phone: session.PhoneName()})
 }
 

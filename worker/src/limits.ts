@@ -38,5 +38,13 @@ export const MAX_DEVICE_NAME_CHARS = 64;
 export const MAX_PUSH_TOKEN_LENGTH = 4096;
 export const MAX_SPKI_BYTES = 512;
 export const MAX_BOX_BYTES = 64 * 1024;
+/** Cambios de la bóveda que esperan al otro lado, por sentido. */
+export const MAX_SYNC_PENDING = 40;
+/** El mensaje más grande que arma el protocolo cabe, y una página también cabe en los 64 KiB de los clientes. */
+export const MAX_SYNC_BOX_BYTES = 36 * 1024;
+export const SYNC_PAGE_CHARS = 48 * 1024;
+/** FCM acepta 4096 bytes de datos: con más, el aviso va sin contenido y el celular lo pide. */
+export const MAX_SYNC_PUSH_CHARS = 3600;
+export const SYNC_PUSH_TTL_SECONDS = 7 * 24 * 60 * 60;
 export const MAX_RESPONSE_BODY_BYTES = 64 * 1024;
 export const MAX_SIGNATURE_BYTES = 512;

@@ -1,0 +1,58 @@
+{
+  "nota": "Generado por cli/internal/protocol (go test -run TestSyncVectors -update). Ver docs/PROTOCOLO.md, Sincronización.",
+  "mailbox": "EBESExQVFhcYGRobHB0eHw",
+  "root": "QEFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaW1xdXl8",
+  "kSync": "XiG03q8hhNVybLtj3xIdX4wMpSYaG4bcTgwChG2piJE",
+  "pcSigPub": "F0VTtFbd38aQjsqxwQH-arIeK6oGF3lbfUOmNIKZP9U",
+  "spki": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEUVw9brnjlrkE0_7Kf1T9zQzB6Ze_N13KUVrQpsO0A19FNr46UPMY-_mlR1kCoiFQK-8NV-CMU7LMClbxfZ-TVA",
+  "pcKeyPriv": "gIGCg4SFhoeIiYqLjI2Oj5CRkpOUlZaXmJmam5ydnp8",
+  "pcKey": "ST6C_HRGSlkmiBdiPSBTxeuOLMSpiLT-4XnsawENUx0",
+  "phoneKeyPriv": "oKGio6SlpqeoqaqrrK2ur7CxsrO0tba3uLm6u7y9vr8",
+  "phoneKey": "YFpyXSpK3-6xop4X7dYhwbdZPujNvESsbEq24vgF0jw",
+  "ops": [
+    {
+      "op": "set",
+      "name": "npm",
+      "type": "secret"
+    },
+    {
+      "op": "delete",
+      "name": "viejo",
+      "type": ""
+    },
+    {
+      "op": "set",
+      "name": "usuario",
+      "type": "text"
+    }
+  ],
+  "values": [
+    "uno",
+    "ñandú \"\u003c\u003e\u0026"
+  ],
+  "pcGreeting": {
+    "seq": 1,
+    "nonce": "AgMEBQYHCAkKCwwN",
+    "box": "Vq6d8IMxAohgFsiRmVMV7OVUToSi2EgnfR3W8ETOSer_0UAlPAvOOQJQXEd_j6pp4t8piCeUvDdYUAWBo2mkFihRXZxVRLUZf8Dazt1EG349vnHERLsUm9176c7Y505nLxhUB6cXj9fOHWB9PdGDcQHgR6IG0JO28yJTLQ0S_T9eJ6kkT2udY0ygjLORFokNm8CNldLor9olvqg5kyGCOpZaAbf3f9cNEdSJ2JzZNddK-uWoX_jhPSYfk1U1DsYAYtxG_T3emuTYvJBxxHfrCfajVfwypdmYzcGt9EsMC1Z7pN6NfsGajLEkPevJBrQalt0WaIWnA7oq_Y4q84xLS46k9DsGYE3q6bUA"
+  },
+  "fromPc": {
+    "seq": 2,
+    "nonce": "BAUGBwgJCgsMDQ4P",
+    "box": "Paw54VBUhci-0-_p3IBSQwd9ZHJTAGspXQbnjFyYcgyykTY0BpnO8qz85J8y26FaD1VEhm9KmIHknUaSlaESP7YI3hQ39HlNV08DXtWeoJvf4l_8BpT1a3R7p3AT6wBpdVX7uFIqsGxGUAxsHOJX_3tV7u-DNi7jDvfSexLGsPmCFRrlqGJ87987TMhYX2EaeCKUthZ6eHkvHZSKfGH2zDOryYsHONeVRtJFqDFUzzdWLzw7F0lUwDy6rXupwfoCPczJhJISqFBXGheZaRxyWcQQJhqJ70HVqNNG6j86XLvh3H69DENdohX2doPJxYYKRo2TBOli6poGWrZ0b3WQiCCUB3tZSrTTfh1nl0g05mfAsvzPkikOudtJPG2bluHmXVjua4f8d13svx3g5aSNkPo6yP0e8gRlpaZubAfVAWu3qr8UyXIRPREDVEoATezgNQUWnmbMl86lAm3DUzkiHsFfwDCktMMo0bmtWUDGjlKsdTg0e7mELy4QDuIc0ZtVQNDmqRVCFk5b5rjz6hkq7kp-7-_e9vlly9YnQDDrf0sWxdwQpJre8QWGZhcJ5zFyH3NSYtI5XZebNd6tjRk6I-keLYZv3UjXKYoBerPq2khSjZFW2ZydxpnpqgqtTF7nGPTYXxc35IitW4II0CHIr7tvISWwow3yHgzE_Qzm0LB7V_YH-WIB3j1NP5pnBV8ythg9w41PvgfsIMHgqwIJ9SOTEhBl44oy3xN0aje5j4L8RGsXa2UnDgaiQUis6EdnVz26yKKJTl-GFdFHf8z4y0sWok5RmJLqvmUz8ATaNZTLkadVNLe0L_6EJAIDH9Clf5jKxdVUJsB9hGSgF6u4v_i8VzWv5ihjtIxayXiVU0JPbbx9gELpTybY3VOs2KUFkTLhKD03HH9jwHp_n4fIH1RE3tAO3hP7wSdiao2ih2qGhd3GxUgy4QEWB6Msc1t4Ol87GvWzIa5e1i1yxN6D3K5-Ib_-PesUiNjs4QAGR1v2gXE2zBIanpMMorKy24lIKh-DrAMh5-3r69sHQSmOKzL6t_RT9m4u4obcjFLeFh4gr-Yzh_3zhwOI-yor7C0_1-R0azJlJtKOcdyVaThdTqKbYb8o8cfr7lL5sYeyv6z9H0obT1fzb3o7fhNzzcz_btuKe6iRYix6BRkUp2cEbKbMhZIo3JOos8748z0iQxEKJPIxgNYWSCu1rcVXl0ulRBUAxuwyf6INiVyzwYh1-BEEfKQgLuUy8yCm6vDXP9D54BExlQPMZejLDofSaqAHfqYxSRYBuM2m-IQNJEQ2pckc_NHe9yXQzdNpPq5-3S2p32av1VJqcPhITqDxfBpiN0BL3nWnqUZYgh6hZujVX9QnEPj0u4J717s7aGdonwm7mGIORoXmT3TEc_W3SeA"
+  },
+  "fromPhone": {
+    "seq": 3,
+    "nonce": "BgcICQoLDA0ODxAR",
+    "box": "ktiYtMdJpQZ2iqBZCwD_15ZMsRlrQILJJoMjB-O2-TZA2wmG1VurmPaIhwLRXi3TCRRmJx23mHw6inipU5I5mscY5YBcQWzMXxv1nkHrnzHowcSStKn_LnMOBEt-4nw70DCftAlP-DrF7vAQkf5Z2OpCdiUSwO4mtftwy86bOC0npN2E-U7AH9lFv3WXZuDWLVGOp-hWUPfTxu9hkRbWsl-29MlZSX2rX7iDIZxfmaXp8dGQbh3uxjK46lvuumdvCcUf1zY722h9u6nqrGBP2yY7ntARcxuXWKDMV3FBGeM-BIeD9Pgb7BJ43uQkCdD1Uq4IVxK3oDuE6Ftwfx2GYUBThWlCquEBza5g4lr4czT8NP2cpcufJAhTzz6vc-x-P7k1hjO46jodY75ppksbPKTwkqg5MeoDnT7tHzmxRFgkf8lVp4E32dP3YXPQk5RfrZ5pKzdZfkdedpDwkPL-ej_DyKCVM7bKcBt-OUbT5GV2C06RNaLydVcwGOlotBIvQsBLS5ZDcfnKnNgd7PF56_fy1agJ850OPB4b-tArkSvl-s9GUIMk8Aycwaabrw2MJX3tqKqsH15IJ3hFUGA_NY7o_xrmNRyfTRKtE7kHXRIn7Lh3pRaiLswlLQN-sI6wp747CLSTxGr6HQqOU7d-CKJGW3HKJ2AtFZ3wdNES0x3JyVXLhSpOusBSSSMrcw1cmnEi-ycSyidD5FzjpfdPZNviJMBhlsUoi8qRYE8-1GmqGQTADeFYBTGylPpX4sLeiAsiDYiCRf6UfQBIrrEx7_FKAbdR9su72ehzHgV9T8jednkiYBBuBOvqanozpLqsUzpgb1yn3D1XQmdGZseABSvf5oBIMyMKeYEzzE3ibM1qbAaTBLFrLV_zFxdpgnBUYLnnQtGMF3syIPrF-763Coy5HuP4Qb9jg3184CfNxJN14Ge17kZYBXgewDPvz2shZnxDl8hjhnWk15Xw1nD-EbLfSle9QDMFwUb2s6WdQCRW35C64lvAbEqI-CANMT5xUghuD8YVSx5VLMh0fRe0rS50R-nDWKWqTaVUD_M7SRv7s-huj1TG6J8yZi6OG0xr8M1L3YZAcSNlLwyyWExDB3LvRaWybI7BXS8qjwO-SUjKT89QTpwPKsj1A_yVe9eIaoFAzjDC3VKJJfZJXJ2EabrTtqfBOx3FwzrRqVImZMla4TqIPS1qcmqleiNlbpYx-UHDM9qex_R1DRrJzQ7FiJ0PyrvwMbvZQwbzekMP3VCMYuNAT7u_VtDc6sgeKM5Iytta3P7-mgNgYcL7Okq7QCqpfDkec8i9lhv3pgWe_Mx0PcASPHkYxjJzgReCUtpjuObFUJEE5wph1ps5MAhvd0OSFuU0qRrIWlCr2xvYvvgThy1hjIJoUBbbyftZt4IYGOZO73P-ADw"
+  },
+  "fromPhoneDeleteUnsigned": {
+    "seq": 4,
+    "nonce": "CAkKCwwNDg8QERIT",
+    "box": "wZa1_Q-R95A0c9XcU8ZpXZOI1cBqD9vtZsW70738guQioj6kSh9Yr1UNAfr1H3Io8OZjhEfdmhabv-phcFNjwA1-Y2CTWtNP4gpUZTUzK-EwzjF3Ky6w5InudIjE4Pp9ga1ks0lGOMxUkLGn2vtYctpRb6B-vyPyaMrlrSGozgiuFgDz1hvDDzSpL_6i4WlEh1LVTjFl_64Eyz1AlR81OTK29s558blO5dhuFEnVtiNKHNRcvLlH2WB5RXLcSctNylKqklyg41ER2aJscnyMWy7jy_nlPDHGTbPkwARUHOw8aeEjHXQHJkUCGMtSqeIixMqc5hIE99GMlxHZhHbM7uRx-5CAtb8mkMJnmxNlDIltLQlOe2TEp1EF0OXONeh5DC5P"
+  },
+  "rejectFromPhoneSetUnsigned": {
+    "seq": 5,
+    "nonce": "CgsMDQ4PEBESExQV",
+    "box": "w3iCnFyqNLSpr1JcmRfcse6UgdT7HQHH7aGcjcSyBBe3YdsJovgpEuOXHni5eeQqHss5azzj7NU6--v0Pa8WLZbes-fuTOZ9TJ46uQAx8PGVFYiM7xy_CnE_8GD4Q8wuHs0bSlHzqBkDjxIatMauqraCaVwroJB_HB4m4q4K7R_BxNxYfuDiWYQv2ivEDEdBmIWcYxLrSe_o7zkRknFvbFdaI5Yo33m6xX4SdkaPiDR-pYKyTW8N7M83cdCXj_hxCKF4Om21sXyLdK1wKzgsuQAq7Ds-agvV9HbmGo0ZlyIdxr0KBLs-rkWdqmYXPhdPDj9ZWEZj6jR-bHT_QG_p1k_EGnGIKQHCEqjB1JdBb6DByPAveVBfaoDCMjxug84DRXIeEJWZDpZ_tecAdzn23cDz--29avv6rr-mxDDb0saRJzoB7iFI01J2G1SkJ5lqZ-xvmBVoNvsrXg7mmlwDNZ-6tkbKsPosJbfzPpAaprSUqYuVpLJnppBtSpWD-uEUNqGAtj76mllQ224E1kxMAM5ISLq9USmX-EinIjghkO9k4Z45bdagvqaSMI6HnJxn3DEP5v5C6i906AXeYzPRnuEH7KdNB4gPfkJSCv9CO4qTfo59pBD8H5P7eDmoNYvzz5w566T2cbPwbEs3piYhh947yjJFU3ilu7WLL4QyetIblNRCrQ2EwJzF0RUv8PgJFbUODFQ3dSPwAD_Zng530dOjMWzCwpUROeeEhalZ5C3JLCd27J8VPkeum5g7GnqHQN_HAv1aekZHRqXWpCilF9HQQf_pynHuu82LxH3x7f4SQZIWjLX3mt4PUXrh5JnhATQtrGw-qNJ9T0eDNWJ9xVkKCMIXxqS5guC9S-jzvPG2qMr2zhg8Py-3HhAVrOwixRTSOKr1-sncDy01hmNjWOhjZVEw7198ZglHi79KSJ6P-qiAePJMfn4A2-o7bnOktdddZf2bnauRSHKsoSvqP0SW2lKeKhX-WTn9SaODxscKycRIvc6rfJIQOqIKLNiuBYiB3OcxBz5UtuWgS6i1R_fDXdwtBrgzyYYcXjQPiJiZb3hi1zoaLOuceAN51WY0WiOSNhE8G-fD3pDlTRJgmTwV-hAYJ09mhoi-nu_9wUp0uCYGnubKHnAcVgF2tU8pWRllmBLtc--3glieoGO_7aM8yLBSuiFvCj5mDTSmt9_upZq74mR3EF5zWFLhimccOnf736hSl8ms2-CH-sfvFdahgNQsIFONe9Xt4mrYEQRewuPbIjFCzO87WWXR0xgC2d51qDiBWG_j"
+  }
+}

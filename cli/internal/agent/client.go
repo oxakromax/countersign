@@ -213,10 +213,22 @@ func (c *Client) AddVaultEntry(ctx context.Context, name, typ, value string) err
 	return c.call(ctx, rpcRequest{Op: "vault_add", Name: name, Type: typ, Value: value}, &resp)
 }
 
-// RemoveVaultEntry removes a named value from the open vault.
-func (c *Client) RemoveVaultEntry(ctx context.Context, name string) error {
+// RemoveVaultEntries removes named values from the open vault, all or none.
+func (c *Client) RemoveVaultEntries(ctx context.Context, names []string) error {
 	var resp rpcResponse
-	return c.call(ctx, rpcRequest{Op: "vault_remove", Name: name}, &resp)
+	return c.call(ctx, rpcRequest{Op: "vault_remove", Names: names}, &resp)
+}
+
+// SendVaultEntries sends named values to the phone again.
+func (c *Client) SendVaultEntries(ctx context.Context, names []string) error {
+	var resp rpcResponse
+	return c.call(ctx, rpcRequest{Op: "vault_send", Names: names}, &resp)
+}
+
+// Sync asks the agent to exchange vault changes with the phone now.
+func (c *Client) Sync(ctx context.Context) error {
+	var resp rpcResponse
+	return c.call(ctx, rpcRequest{Op: "sync"}, &resp)
 }
 
 // ListVault lists only names and types of the open vault.

@@ -1,11 +1,16 @@
 import { b64urlEncode } from "./crypto";
 
-export interface PushMessage {
+/**
+ * `id` avisa de una solicitud. `sync` lleva un cambio cifrado de la bóveda, o va
+ * vacío si no cabe y el celular debe pedirlo.
+ */
+export type PushContent = { id: string } | { sync: string };
+
+export type PushMessage = {
   token: string;
   mailbox: string;
-  id: string;
   expiresAt: number;
-}
+} & PushContent;
 
 export interface PushResult {
   pushed: boolean;
@@ -215,7 +220,10 @@ export class FcmNotifier implements Notifier {
     const payload = {
       message: {
         token: message.token,
-        data: { m: message.mailbox, id: message.id },
+        data: {
+          m: message.mailbox,
+          ...("id" in message ? { id: message.id } : { sync: message.sync }),
+        },
         android: { priority: "high", ttl: `${ttlSeconds}s` },
       },
     };

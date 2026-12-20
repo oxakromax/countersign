@@ -36,6 +36,7 @@ type mailbox struct {
 	requests         map[string]*requestRecord
 	order            []string
 	notify           chan struct{}
+	sync             map[string][]protocol.SyncMessage // by sender
 }
 
 // Fake is an in-memory Worker exposed over httptest.
@@ -63,6 +64,7 @@ func New() *Fake {
 	mux.HandleFunc("GET /v1/mailboxes/{m}/pairing/reveal", f.handleGetReveal)
 	mux.HandleFunc("POST /v1/mailboxes/{m}/pairing/confirm", f.handleConfirmPairing)
 	mux.HandleFunc("PUT /v1/mailboxes/{m}/push", f.handlePutPush)
+	mux.HandleFunc("POST /v1/mailboxes/{m}/sync", f.handleSync)
 	mux.HandleFunc("DELETE /v1/mailboxes/{m}", f.handleDeleteMailbox)
 	mux.HandleFunc("POST /v1/mailboxes/{m}/requests", f.handleCreateRequest)
 	mux.HandleFunc("GET /v1/mailboxes/{m}/requests", f.handleListRequests)
@@ -372,6 +374,61 @@ func (f *Fake) handlePutPush(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+func (f *Fake) handleSync(w http.ResponseWriter, r *http.Request) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	mb := f.mailboxes[r.PathValue("m")]
+	tok := tokenFrom(r)
+	var side, peer string
+	switch {
+	case mb != nil && tokenMatches(tok, mb.pcTokenHash):
+		side, peer = protocol.SyncFromPC, protocol.SyncFromPhone
+	case mb != nil && tokenMatches(tok, mb.phoneTokenHash):
+		side, peer = protocol.SyncFromPhone, protocol.SyncFromPC
+	default:
+		writeErr(w, http.StatusUnauthorized, "unauthorized")
+		return
+	}
+	var body struct {
+		Ack     int64                 `json:"ack"`
+		Message *protocol.SyncMessage `json:"message"`
+	}
+	if !readJSON(w, r, &body) {
+		return
+	}
+	if mb.sync == nil {
+		mb.sync = make(map[string][]protocol.SyncMessage)
+	}
+	waiting := []protocol.SyncMessage{}
+	for _, m := range mb.sync[peer] {
+		if m.Seq > body.Ack {
+			waiting = append(waiting, m)
+		}
+	}
+	mb.sync[peer] = waiting
+	if body.Message != nil {
+		mine := mb.sync[side]
+		if len(mine) > 0 && body.Message.Seq <= mine[len(mine)-1].Seq {
+			writeErr(w, http.StatusConflict, "conflict")
+			return
+		}
+		mb.sync[side] = append(mine, *body.Message)
+	}
+	// One at a time, so that clients must handle pages.
+	writeJSON(w, http.StatusOK, map[string]any{"messages": waiting[:min(1, len(waiting))], "pushed": false})
+}
+
+// PhoneSync makes the same call as the phone: it leaves a message, confirms up
+// to ack and returns the messages waiting for it.
+func (f *Fake) PhoneSync(phoneToken, mailboxID string, ack int64, message *protocol.SyncMessage) ([]protocol.SyncMessage, int, error) {
+	var out struct {
+		Messages []protocol.SyncMessage `json:"messages"`
+	}
+	body := map[string]any{"ack": ack, "message": message}
+	status, err := f.doRaw(http.MethodPost, "/v1/mailboxes/"+mailboxID+"/sync", phoneToken, body, &out)
+	return out.Messages, status, err
+}
+
 func (f *Fake) handleDeleteMailbox(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("m")
 	f.mu.Lock()
@@ -516,6 +573,7 @@ func (f *Fake) handleGetResponse(w http.ResponseWriter, r *http.Request) {
 		}
 		if rec.responded {
 			res := *rec.response
+			res.Sync = len(mb.sync[protocol.SyncFromPhone]) > 0
 			f.mu.Unlock()
 			writeJSON(w, http.StatusOK, res)
 			return

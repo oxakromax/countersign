@@ -186,11 +186,29 @@ func RunAgente(ctx context.Context, args []string, stdin io.Reader, stdout, stde
 		if len(st.Saved) > 0 {
 			fmt.Fprintf(stdout, "Nombres guardados recordados: %s\n", strings.Join(st.Saved, ", "))
 		}
+		if st.Sync != nil {
+			fmt.Fprintf(stdout, "Sincronización con el celular: %s\n", syncText(*st.Sync))
+		}
 		return exitOK
 	default:
 		fmt.Fprintf(stderr, "Error: subcomando desconocido %q. Usa 'csign agente --help'.\n", args[0])
 		return exitUsage
 	}
+}
+
+func syncText(st SyncStatus) string {
+	text := map[string]string{
+		"waiting": "falta aceptarla en el celular",
+		"syncing": "en curso",
+		"error":   "falló; se vuelve a intentar con el próximo cambio",
+	}[st.State]
+	if text == "" {
+		text = "al día"
+	}
+	if st.Pending > 0 {
+		text += fmt.Sprintf(" (%d por enviar)", st.Pending)
+	}
+	return text
 }
 
 func printAgenteHelp(w io.Writer) {
@@ -290,23 +308,51 @@ func RunBoveda(ctx context.Context, args []string, stdin io.Reader, stdout, stde
 	case "agregar":
 		return runBovedaAgregar(ctx, args[1:], stdin, stdout, stderr)
 	case "quitar":
-		if len(args) != 2 {
-			fmt.Fprintln(stderr, "Error: uso: csign boveda quitar NOMBRE")
+		names := args[1:]
+		if len(names) == 0 {
+			fmt.Fprintln(stderr, "Error: uso: csign boveda quitar NOMBRE...")
 			return exitUsage
 		}
-		name := args[1]
-		if !savedNameRE.MatchString(name) {
-			fmt.Fprintln(stderr, "Error: el nombre debe usar minúsculas, dígitos, punto, guion o guion bajo.")
+		for _, name := range names {
+			if !savedNameRE.MatchString(name) {
+				fmt.Fprintln(stderr, "Error: los nombres deben usar minúsculas, dígitos, punto, guion o guion bajo.")
+				return exitUsage
+			}
+		}
+		c, err := Dial(ctx)
+		if err != nil {
+			return commandError(stderr, err)
+		}
+		if err := c.RemoveVaultEntries(ctx, names); err != nil {
+			return commandError(stderr, err)
+		}
+		if len(names) == 1 {
+			fmt.Fprintln(stdout, "Valor eliminado de la bóveda. También se borra en el celular si lo tenía.")
+		} else {
+			fmt.Fprintf(stdout, "%d valores eliminados de la bóveda. También se borran en el celular si los tenía.\n", len(names))
+		}
+		return exitOK
+	case "sincronizar":
+		if len(args) != 1 {
+			fmt.Fprintln(stderr, "Error: uso: csign boveda sincronizar")
 			return exitUsage
 		}
 		c, err := Dial(ctx)
 		if err != nil {
 			return commandError(stderr, err)
 		}
-		if err := c.RemoveVaultEntry(ctx, name); err != nil {
+		st, err := c.Status(ctx)
+		if err != nil {
 			return commandError(stderr, err)
 		}
-		fmt.Fprintln(stdout, "Valor eliminado de la bóveda.")
+		if !st.Paired {
+			fmt.Fprintln(stderr, "Error: este PC no está emparejado con un celular.")
+			return exitError
+		}
+		if err := c.Sync(ctx); err != nil {
+			return commandError(stderr, err)
+		}
+		fmt.Fprintln(stdout, "Sincronizando con el celular. Mira el resultado con: csign agente estado")
 		return exitOK
 	case "listar":
 		if len(args) != 1 {
@@ -329,6 +375,12 @@ func RunBoveda(ctx context.Context, args []string, stdin io.Reader, stdout, stde
 			tipo := "secreto"
 			if e.Type == typeText {
 				tipo = "texto"
+			}
+			switch e.Sync {
+			case syncSent:
+				tipo += ", en el celular"
+			case syncSkip:
+				tipo += ", no se puede sincronizar"
 			}
 			fmt.Fprintf(stdout, "%s (%s)\n", e.Name, tipo)
 		}
@@ -390,8 +442,12 @@ func printBovedaHelp(w io.Writer) {
 Subcomandos:
   crear                      Crea la bóveda cifrada con un PIN (se pide dos veces).
   agregar NOMBRE [--texto]   Agrega un valor secreto (o de texto con --texto).
-  quitar NOMBRE              Quita un valor de la bóveda.
+  quitar NOMBRE...           Quita valores de la bóveda, también en el celular.
+  sincronizar                Intercambia ahora los cambios con el celular.
   listar                     Lista solo los nombres y el tipo de cada valor.
+
+Con la bóveda abierta, los valores se copian cifrados al celular emparejado, que
+pide la huella para guardarlos. Del celular solo llegan los que la persona elige.
 
 Los valores y el PIN se piden por la terminal sin eco o con zenity; nunca se
 muestran por pantalla ni se pasan como argumentos de línea de comandos.

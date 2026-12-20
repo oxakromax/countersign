@@ -511,3 +511,29 @@ func (c *Client) DeleteRequest(ctx context.Context, pcToken, mailbox, id string)
 	}
 	return nil
 }
+
+// Sync leaves at most one batch of vault changes for the phone, confirms the
+// ones received up to ack and returns the ones still waiting for this PC.
+func (c *Client) Sync(ctx context.Context, pcToken, mailbox string, ack int64, message *protocol.SyncMessage) ([]protocol.SyncMessage, error) {
+	body, err := json.Marshal(struct {
+		Ack     int64                 `json:"ack"`
+		Message *protocol.SyncMessage `json:"message"`
+	}{ack, message})
+	if err != nil {
+		return nil, err
+	}
+	status, data, retryAfter, err := c.do(ctx, http.MethodPost, "/v1/mailboxes/"+mailbox+"/sync", "", pcToken, body, c.opts.RequestTimeout, false)
+	if err != nil {
+		return nil, err
+	}
+	if status != http.StatusOK {
+		return nil, apiError(status, data, retryAfter)
+	}
+	var out struct {
+		Messages []protocol.SyncMessage `json:"messages"`
+	}
+	if json.Unmarshal(data, &out) != nil {
+		return nil, fmt.Errorf("%w: sincronización", ErrBadPayload)
+	}
+	return out.Messages, nil
+}
