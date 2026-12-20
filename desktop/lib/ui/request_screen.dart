@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../agent/models.dart';
+import '../l10n/l10n.dart';
 import '../state/csign_controller.dart';
 import 'common.dart';
 import 'theme.dart';
@@ -146,7 +147,7 @@ class _RequestScreenState extends State<RequestScreen> {
     } on Object catch (error) {
       if (mounted) {
         setState(() {
-          _error = agentErrorMessage(error);
+          _error = agentErrorMessage(error, context.l10n);
         });
       }
     } finally {
@@ -181,7 +182,7 @@ class _RequestScreenState extends State<RequestScreen> {
     } on Object catch (error) {
       if (mounted) {
         setState(() {
-          _error = agentErrorMessage(error);
+          _error = agentErrorMessage(error, context.l10n);
           if (approved &&
               error is AgentException &&
               error.code == 'unavailable') {
@@ -207,13 +208,13 @@ class _RequestScreenState extends State<RequestScreen> {
     _pinController.clear();
     if (pin.isEmpty) {
       setState(() {
-        _pinError = 'Escribe el PIN de la bóveda.';
+        _pinError = context.l10n.requestPinEmpty;
       });
       return;
     }
     if (pin.length < 6 || pin.length > 64) {
       setState(() {
-        _pinError = 'El PIN debe tener entre 6 y 64 caracteres.';
+        _pinError = context.l10n.requestPinInvalid;
       });
       return;
     }
@@ -228,7 +229,7 @@ class _RequestScreenState extends State<RequestScreen> {
       if (mounted) {
         setState(() {
           _busy = false;
-          _pinError = agentErrorMessage(error);
+          _pinError = agentErrorMessage(error, context.l10n);
         });
       }
       return;
@@ -269,7 +270,7 @@ class _RequestScreenState extends State<RequestScreen> {
           backgroundColor: colors.background,
           appBar: AppBar(
             automaticallyImplyLeading: false,
-            title: const Text('Solicitud'),
+            title: Text(context.l10n.requestTitle),
           ),
           body: _ResultView(outcome: outcome, onClose: controller.closeRequest),
         );
@@ -284,11 +285,11 @@ class _RequestScreenState extends State<RequestScreen> {
       appBar: AppBar(
         leading: IconButton(
           icon: const Icon(Icons.arrow_back),
-          tooltip: 'Volver a las solicitudes',
+          tooltip: context.l10n.requestBackTooltip,
           onPressed: _busy ? null : controller.closeRequest,
         ),
         automaticallyImplyLeading: false,
-        title: const Text('Solicitud'),
+        title: Text(context.l10n.requestTitle),
       ),
       body: Column(
         children: [
@@ -306,7 +307,7 @@ class _RequestScreenState extends State<RequestScreen> {
                   _CountdownBar(remaining: remaining),
                   const SizedBox(height: CsSpace.s16),
                   Text(
-                    'Motivo',
+                    context.l10n.requestReasonLabel,
                     style: CsType.label.copyWith(color: colors.secondary),
                   ),
                   const SizedBox(height: CsSpace.s4),
@@ -321,10 +322,10 @@ class _RequestScreenState extends State<RequestScreen> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         _InfoRow(
-                          label: 'Pide',
+                          label: context.l10n.requestRequestedByLabel,
                           child: UntrustedText(
                             request.requester.isEmpty
-                                ? 'Sin nombre'
+                                ? context.l10n.requestUnnamed
                                 : request.requester,
                             key: const ValueKey('request-requester'),
                             style: CsType.body.copyWith(color: colors.text),
@@ -332,26 +333,26 @@ class _RequestScreenState extends State<RequestScreen> {
                         ),
                         const SizedBox(height: CsSpace.s14),
                         Text(
-                          'Comando',
+                          context.l10n.requestCommandLabel,
                           style: CsType.label.copyWith(color: colors.secondary),
                         ),
                         const SizedBox(height: CsSpace.s4),
                         _MonoBox(
                           key: const ValueKey('request-command'),
                           text: request.command.isEmpty
-                              ? 'Sin comando (solo aprobación)'
+                              ? context.l10n.requestNoCommand
                               : request.command.join(' '),
                         ),
                         const SizedBox(height: CsSpace.s14),
                         Text(
-                          'Carpeta',
+                          context.l10n.requestFolderLabel,
                           style: CsType.label.copyWith(color: colors.secondary),
                         ),
                         const SizedBox(height: CsSpace.s4),
                         _MonoBox(
                           key: const ValueKey('request-cwd'),
                           text: request.cwd.isEmpty
-                              ? 'Sin carpeta'
+                              ? context.l10n.requestNoFolder
                               : request.cwd,
                         ),
                       ],
@@ -360,7 +361,7 @@ class _RequestScreenState extends State<RequestScreen> {
                   if (request.inputs.isNotEmpty) ...[
                     const SizedBox(height: CsSpace.s20),
                     Text(
-                      'Datos que necesita',
+                      context.l10n.requestInputsTitle,
                       style: CsType.title.copyWith(color: colors.text),
                     ),
                     const SizedBox(height: CsSpace.s10),
@@ -413,7 +414,9 @@ class _RequestScreenState extends State<RequestScreen> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        'Se usará «${escapeUntrusted(vaultName)}» de la bóveda',
+                        context.l10n.requestFromVault(
+                          escapeUntrusted(vaultName),
+                        ),
                         key: ValueKey('from-vault-$vaultName'),
                         style: CsType.body.copyWith(color: colors.text),
                       ),
@@ -446,8 +449,8 @@ class _RequestScreenState extends State<RequestScreen> {
       decoration: InputDecoration(
         labelText: escapeUntrusted(title),
         helperText: input.name == title
-            ? (input.isSecret ? 'Se enviará oculto al agente.' : null)
-            : 'Variable ${escapeUntrusted(input.name)}',
+            ? (input.isSecret ? context.l10n.requestInputHiddenHint : null)
+            : context.l10n.requestInputVariable(escapeUntrusted(input.name)),
       ),
     );
   }
@@ -482,12 +485,12 @@ class _RequestScreenState extends State<RequestScreen> {
               ),
             if (_askingPin) ...[
               Text(
-                'Abre la bóveda para aprobar',
+                context.l10n.requestUnlockToApprove,
                 style: CsType.cardTitle.copyWith(color: colors.text),
               ),
               const SizedBox(height: CsSpace.s4),
               Text(
-                'Escribe el PIN de la bóveda. Se pedirá solo esta vez.',
+                context.l10n.requestPinPrompt,
                 style: CsType.secondary.copyWith(color: colors.secondary),
               ),
               const SizedBox(height: CsSpace.s12),
@@ -501,7 +504,7 @@ class _RequestScreenState extends State<RequestScreen> {
                 enabled: !_busy,
                 onSubmitted: (_) => _unlockAndApprove(),
                 decoration: InputDecoration(
-                  labelText: 'PIN de la bóveda',
+                  labelText: context.l10n.requestPinLabel,
                   errorText: _pinError,
                 ),
               ),
@@ -512,7 +515,7 @@ class _RequestScreenState extends State<RequestScreen> {
                     child: OutlinedButton(
                       key: const ValueKey('pin-cancel'),
                       onPressed: _busy ? null : _cancelPin,
-                      child: const Text('Cancelar'),
+                      child: Text(context.l10n.requestCancel),
                     ),
                   ),
                   const SizedBox(width: CsSpace.s12),
@@ -520,7 +523,11 @@ class _RequestScreenState extends State<RequestScreen> {
                     child: FilledButton(
                       key: const ValueKey('pin-approve'),
                       onPressed: _busy ? null : _unlockAndApprove,
-                      child: Text(_busy ? 'Abriendo…' : 'Abrir y aprobar'),
+                      child: Text(
+                        _busy
+                            ? context.l10n.requestOpening
+                            : context.l10n.requestOpenAndApprove,
+                      ),
                     ),
                   ),
                 ],
@@ -530,7 +537,7 @@ class _RequestScreenState extends State<RequestScreen> {
                 Padding(
                   padding: const EdgeInsets.only(bottom: CsSpace.s10),
                   child: Text(
-                    'La bóveda está cerrada. Para aprobar se pedirá el PIN.',
+                    context.l10n.requestVaultClosedHint,
                     key: const ValueKey('vault-closed-hint'),
                     style: CsType.secondary.copyWith(color: colors.secondary),
                   ),
@@ -541,7 +548,7 @@ class _RequestScreenState extends State<RequestScreen> {
                     child: OutlinedButton(
                       key: const ValueKey('request-deny'),
                       onPressed: _busy ? null : _deny,
-                      child: const Text('Rechazar'),
+                      child: Text(context.l10n.requestDeny),
                     ),
                   ),
                   const SizedBox(width: CsSpace.s12),
@@ -549,7 +556,11 @@ class _RequestScreenState extends State<RequestScreen> {
                     child: FilledButton(
                       key: const ValueKey('request-approve'),
                       onPressed: (_busy || !_fieldsComplete) ? null : _approve,
-                      child: Text(_busy ? 'Enviando…' : 'Aprobar'),
+                      child: Text(
+                        _busy
+                            ? context.l10n.requestSending
+                            : context.l10n.requestApprove,
+                      ),
                     ),
                   ),
                 ],
@@ -571,11 +582,15 @@ class _CountdownBar extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = CsColors.of(context);
     final expired = remaining <= 0;
-    final text = expired ? 'Venció' : 'Vence en ${formatRemaining(remaining)}';
+    final text = expired
+        ? context.l10n.requestExpired
+        : context.l10n.requestExpiresIn(formatRemaining(remaining));
     return Semantics(
       label: expired
-          ? 'Tiempo restante: vencido'
-          : 'Tiempo restante: ${spokenRemaining(remaining)}',
+          ? context.l10n.requestTimeLeftExpired
+          : context.l10n.requestTimeLeft(
+              spokenRemaining(remaining, context.l10n),
+            ),
       child: Container(
         padding: const EdgeInsets.symmetric(
           horizontal: CsSpace.s12,
@@ -665,6 +680,7 @@ class _ResultView extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = CsColors.of(context);
+    final l10n = context.l10n;
     final (
       IconData icon,
       String title,
@@ -673,27 +689,26 @@ class _ResultView extends StatelessWidget {
     ) = switch (outcome) {
       'approved' => (
         Icons.check_circle_outline,
-        'Solicitud aprobada',
-        'El agente recibió la aprobación y los valores.',
+        l10n.requestApprovedTitle,
+        l10n.requestApprovedMessage,
         colors.primary,
       ),
       'denied' => (
         Icons.block,
-        'Solicitud rechazada',
-        'No se envió ningún valor al agente.',
+        l10n.requestDeniedTitle,
+        l10n.requestDeniedMessage,
         colors.bad,
       ),
       'cancelled' => (
         Icons.cancel_outlined,
-        'Solicitud cancelada',
-        'Se respondió desde otro lado, por ejemplo el celular. '
-            'Esta ventana ya no puede responderla.',
+        l10n.requestCancelledTitle,
+        l10n.requestCancelledMessage,
         colors.secondary,
       ),
       _ => (
         Icons.timer_off_outlined,
-        'Solicitud vencida',
-        'Pasó el tiempo para responder. No se aprobó ni se rechazó.',
+        l10n.requestExpiredTitle,
+        l10n.requestExpiredMessage,
         colors.secondary,
       ),
     };
@@ -724,7 +739,7 @@ class _ResultView extends StatelessWidget {
               FilledButton(
                 key: const ValueKey('request-close'),
                 onPressed: onClose,
-                child: const Text('Volver'),
+                child: Text(l10n.requestBackButton),
               ),
             ],
           ),

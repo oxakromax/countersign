@@ -5,6 +5,7 @@ import 'dart:ui' show Size;
 import 'package:tray_manager/tray_manager.dart' as tray;
 import 'package:window_manager/window_manager.dart' as wm;
 
+import '../l10n/l10n.dart';
 import '../state/csign_controller.dart';
 
 /// Ventana principal y bandeja del sistema. La ventana se esconde al
@@ -29,7 +30,7 @@ class DesktopHost {
     _window = await _findWindow();
     final window = _window;
     if (window != null) {
-      window.title = 'Countersign';
+      window.title = deviceL10n.hostAppTitle;
       window.minimumSize = const Size(420, 600).toNative();
       window.center();
       window.addListener((event) {
@@ -72,8 +73,9 @@ class DesktopHost {
         return;
       }
       _trayIcon = icon;
+      final l10n = deviceL10n;
       icon.icon = tray.ImageAsset.fromAsset('assets/icons/tray_icon.png');
-      icon.setTooltip('Countersign');
+      icon.setTooltip(l10n.hostAppTitle);
       icon.addListener((event) {
         if (event is tray.TrayIconClickedEvent) {
           unawaited(showWindow());
@@ -87,19 +89,19 @@ class DesktopHost {
       _menu = menu;
 
       final openItem = tray.MenuItem.createWithLabelAndType(
-        'Abrir Countersign',
+        l10n.hostOpen,
         tray.MenuItemType.normal,
       );
       final lockItem = tray.MenuItem.createWithLabelAndType(
-        'Abrir bóveda…',
+        l10n.hostOpenVault,
         tray.MenuItemType.normal,
       );
       final forgetItem = tray.MenuItem.createWithLabelAndType(
-        'Olvidar lo recordado',
+        l10n.hostForgetRemembered,
         tray.MenuItemType.normal,
       );
       final quitItem = tray.MenuItem.createWithLabelAndType(
-        'Salir',
+        l10n.hostQuit,
         tray.MenuItemType.normal,
       );
       final separator = tray.MenuItem.createWithLabelAndType(
@@ -151,6 +153,7 @@ class DesktopHost {
 
   void _onControllerChanged() {
     final pending = controller.pendingCount;
+    final l10n = deviceL10n;
     final icon = _trayIcon;
     if (icon != null && pending != _lastPendingCount) {
       _lastPendingCount = pending;
@@ -160,20 +163,14 @@ class DesktopHost {
               ? 'assets/icons/tray_pending.png'
               : 'assets/icons/tray_icon.png',
         );
-        icon.setTooltip(
-          pending == 0
-              ? 'Countersign'
-              : pending == 1
-              ? 'Countersign — 1 solicitud pendiente'
-              : 'Countersign — $pending solicitudes pendientes',
-        );
+        icon.setTooltip(l10n.hostTrayPending(pending));
       } on Object {
         // Mantener el ícono anterior si falla.
       }
     }
     _lockItem?.label = controller.vaultOpen
-        ? 'Bloquear bóveda'
-        : 'Abrir bóveda…';
+        ? l10n.hostLockVault
+        : l10n.hostOpenVault;
   }
 
   /// Muestra la ventana por una solicitud nueva. Si estaba escondida, la

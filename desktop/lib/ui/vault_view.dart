@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../agent/models.dart';
+import '../l10n/l10n.dart';
 import '../state/csign_controller.dart';
 import 'common.dart';
 import 'theme.dart';
@@ -45,7 +46,7 @@ class _VaultViewState extends State<VaultView> {
       await controller.refreshVault();
     } on Object catch (error) {
       if (mounted) {
-        _showMessage(agentErrorMessage(error));
+        _showMessage(agentErrorMessage(error, context.l10n));
       }
     }
   }
@@ -59,11 +60,8 @@ class _VaultViewState extends State<VaultView> {
     final nameValid = _namePattern.hasMatch(name);
     if (!nameValid || value.isEmpty) {
       setState(() {
-        _nameError = nameValid
-            ? null
-            : 'Usa minúsculas, números, puntos, guiones o guion bajo. '
-                  'Empieza con letra o número (máx. 64).';
-        _error = value.isEmpty ? 'Escribe el valor.' : null;
+        _nameError = nameValid ? null : context.l10n.vaultNameError;
+        _error = value.isEmpty ? context.l10n.vaultValueEmpty : null;
       });
       return;
     }
@@ -82,13 +80,13 @@ class _VaultViewState extends State<VaultView> {
         setState(() {
           _busy = false;
         });
-        _showMessage('Entrada agregada a la bóveda.');
+        _showMessage(context.l10n.vaultEntryAdded);
       }
     } on Object catch (error) {
       if (mounted) {
         setState(() {
           _busy = false;
-          _error = agentErrorMessage(error);
+          _error = agentErrorMessage(error, context.l10n);
         });
       }
     }
@@ -100,15 +98,13 @@ class _VaultViewState extends State<VaultView> {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
-        title: Text('¿Quitar «$safeName» de la bóveda?'),
-        content: const Text(
-          'La entrada se borrará de la bóveda. No se puede deshacer.',
-        ),
+        title: Text(context.l10n.vaultRemoveTitle(safeName)),
+        content: Text(context.l10n.vaultRemoveBody),
         actions: [
           TextButton(
             key: const ValueKey('remove-cancel'),
             onPressed: () => Navigator.of(dialogContext).pop(false),
-            child: const Text('Cancelar'),
+            child: Text(context.l10n.vaultCancel),
           ),
           FilledButton(
             key: const ValueKey('remove-confirm'),
@@ -118,7 +114,7 @@ class _VaultViewState extends State<VaultView> {
               side: BorderSide(color: colors.bad),
             ),
             onPressed: () => Navigator.of(dialogContext).pop(true),
-            child: const Text('Quitar'),
+            child: Text(context.l10n.vaultRemoveConfirm),
           ),
         ],
       ),
@@ -129,11 +125,11 @@ class _VaultViewState extends State<VaultView> {
     try {
       await controller.removeEntry(entry.name);
       if (mounted) {
-        _showMessage('Entrada quitada de la bóveda.');
+        _showMessage(context.l10n.vaultEntryRemoved);
       }
     } on Object catch (error) {
       if (mounted) {
-        _showMessage(agentErrorMessage(error));
+        _showMessage(agentErrorMessage(error, context.l10n));
       }
     }
   }
@@ -160,12 +156,12 @@ class _VaultViewState extends State<VaultView> {
                   Icon(Icons.lock_outline, size: 48, color: colors.secondary),
                   const SizedBox(height: CsSpace.s16),
                   Text(
-                    'La bóveda está cerrada',
+                    context.l10n.vaultClosedTitle,
                     style: CsType.title.copyWith(color: colors.text),
                   ),
                   const SizedBox(height: CsSpace.s8),
                   Text(
-                    'Ábrela desde Inicio para ver y administrar sus entradas.',
+                    context.l10n.vaultClosedDetail,
                     textAlign: TextAlign.center,
                     style: CsType.body.copyWith(color: colors.secondary),
                   ),
@@ -173,7 +169,7 @@ class _VaultViewState extends State<VaultView> {
                   OutlinedButton(
                     key: const ValueKey('vault-go-home'),
                     onPressed: widget.onGoHome,
-                    child: const Text('Ir a Inicio'),
+                    child: Text(context.l10n.vaultGoHome),
                   ),
                 ],
               ),
@@ -193,28 +189,28 @@ class _VaultViewState extends State<VaultView> {
               children: [
                 Expanded(
                   child: Text(
-                    'Entradas de la bóveda',
+                    context.l10n.vaultEntriesTitle,
                     style: CsType.title.copyWith(color: colors.text),
                   ),
                 ),
                 IconButton(
                   key: const ValueKey('vault-refresh'),
                   icon: const Icon(Icons.refresh),
-                  tooltip: 'Actualizar',
+                  tooltip: context.l10n.vaultRefreshTooltip,
                   onPressed: controller.vaultBusy ? null : _refresh,
                 ),
               ],
             ),
             const SizedBox(height: CsSpace.s8),
             if (entries.isEmpty)
-              const CsCard(
+              CsCard(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text('La bóveda no tiene entradas.'),
-                    SizedBox(height: CsSpace.s4),
+                    Text(context.l10n.vaultEmptyTitle),
+                    const SizedBox(height: CsSpace.s4),
                     Text(
-                      'Agrega una abajo para usarla en las solicitudes.',
+                      context.l10n.vaultEmptyDetail,
                       style: CsType.secondary,
                     ),
                   ],
@@ -253,7 +249,9 @@ class _VaultViewState extends State<VaultView> {
                                 ),
                               ),
                               Text(
-                                entry.isSecret ? 'Secreto' : 'Texto',
+                                entry.isSecret
+                                    ? context.l10n.vaultTypeSecret
+                                    : context.l10n.vaultTypeText,
                                 style: CsType.secondary.copyWith(
                                   color: colors.secondary,
                                 ),
@@ -264,7 +262,9 @@ class _VaultViewState extends State<VaultView> {
                         IconButton(
                           key: ValueKey('vault-remove-${entry.name}'),
                           icon: const Icon(Icons.delete_outline),
-                          tooltip: 'Quitar ${escapeUntrusted(entry.name)}',
+                          tooltip: context.l10n.vaultRemoveTooltip(
+                            escapeUntrusted(entry.name),
+                          ),
                           onPressed: () => _confirmRemove(entry),
                         ),
                       ],
@@ -277,7 +277,7 @@ class _VaultViewState extends State<VaultView> {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   Text(
-                    'Agregar a la bóveda',
+                    context.l10n.vaultAddTitle,
                     style: CsType.cardTitle.copyWith(color: colors.text),
                   ),
                   const SizedBox(height: CsSpace.s12),
@@ -288,31 +288,29 @@ class _VaultViewState extends State<VaultView> {
                     autocorrect: false,
                     enableSuggestions: false,
                     decoration: InputDecoration(
-                      labelText: 'Nombre',
-                      helperText:
-                          'Minúsculas, números, puntos, guiones y '
-                          'guion bajo.',
+                      labelText: context.l10n.vaultNameLabel,
+                      helperText: context.l10n.vaultNameHelper,
                       errorText: _nameError,
                     ),
                   ),
                   const SizedBox(height: CsSpace.s14),
                   Text(
-                    'Tipo',
+                    context.l10n.vaultTypeLabel,
                     style: CsType.label.copyWith(color: colors.secondary),
                   ),
                   const SizedBox(height: CsSpace.s6),
                   SegmentedButton<String>(
                     key: const ValueKey('vault-type'),
-                    segments: const <ButtonSegment<String>>[
+                    segments: <ButtonSegment<String>>[
                       ButtonSegment<String>(
                         value: inputTypeSecret,
-                        label: Text('Secreto'),
-                        icon: Icon(Icons.key_outlined),
+                        label: Text(context.l10n.vaultTypeSecret),
+                        icon: const Icon(Icons.key_outlined),
                       ),
                       ButtonSegment<String>(
                         value: inputTypeText,
-                        label: Text('Texto'),
-                        icon: Icon(Icons.notes_outlined),
+                        label: Text(context.l10n.vaultTypeText),
+                        icon: const Icon(Icons.notes_outlined),
                       ),
                     ],
                     selected: <String>{_type},
@@ -334,9 +332,9 @@ class _VaultViewState extends State<VaultView> {
                     enabled: !_busy,
                     autocorrect: false,
                     enableSuggestions: false,
-                    decoration: const InputDecoration(
-                      labelText: 'Valor',
-                      helperText: 'No se mostrará después de guardarlo.',
+                    decoration: InputDecoration(
+                      labelText: context.l10n.vaultValueLabel,
+                      helperText: context.l10n.vaultValueHelper,
                     ),
                   ),
                   if (_error != null) ...[
@@ -351,7 +349,11 @@ class _VaultViewState extends State<VaultView> {
                   FilledButton(
                     key: const ValueKey('vault-add'),
                     onPressed: _busy ? null : _add,
-                    child: Text(_busy ? 'Agregando…' : 'Agregar'),
+                    child: Text(
+                      _busy
+                          ? context.l10n.vaultAdding
+                          : context.l10n.vaultAddButton,
+                    ),
                   ),
                 ],
               ),

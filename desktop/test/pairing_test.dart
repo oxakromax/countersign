@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:countersign_desktop/agent/agent_client.dart';
 import 'package:countersign_desktop/agent/models.dart';
 import 'package:countersign_desktop/agent/pairing.dart';
+import 'package:countersign_desktop/l10n/l10n.dart';
 import 'package:countersign_desktop/state/csign_controller.dart';
 import 'package:countersign_desktop/ui/home_screen.dart';
 import 'package:countersign_desktop/ui/pairing_card.dart';
@@ -216,6 +217,9 @@ void main() {
       addTearDown(() => tester.binding.setSurfaceSize(null));
       await tester.pumpWidget(
         MaterialApp(
+          locale: const Locale('es'),
+          supportedLocales: AppLocalizations.supportedLocales,
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
           theme: buildCsTheme(Brightness.light),
           home: HomeScreen(controller: controller),
         ),
