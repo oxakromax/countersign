@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../l10n/l10n.dart';
 import '../protocol/protocol.dart' show inputTypeSecret;
 import '../services/connectivity_service.dart';
 import '../state/app_controller.dart';
@@ -181,28 +182,28 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     }
   }
 
-  String _countLabel(int count) {
+  String _countLabel(AppLocalizations l10n, int count) {
     if (count == 0) {
-      return 'Solicitudes';
+      return l10n.homeRequestsTitle;
     }
-    return '$count ${count == 1 ? 'solicitud' : 'solicitudes'}';
+    return l10n.homeRequestCount(count);
   }
 
-  String _inputSummary(PendingRequest pending) {
+  String _inputSummary(AppLocalizations l10n, PendingRequest pending) {
     final payload = pending.payload;
     if (payload.inputs.isEmpty) {
       return payload.command.isEmpty
-          ? 'Pide permiso, sin comando'
-          : 'Pide permiso';
+          ? l10n.homeAskPermissionNoCommand
+          : l10n.homeAskPermission;
     }
     final count = payload.inputs.length;
     final allSecret = payload.inputs.every(
       (input) => input.type == inputTypeSecret,
     );
     if (allSecret) {
-      return 'Pide $count ${count == 1 ? 'secreto' : 'secretos'}';
+      return l10n.homeAskSecrets(count);
     }
-    return 'Pide $count ${count == 1 ? 'dato' : 'datos'}';
+    return l10n.homeAskData(count);
   }
 
   @override
@@ -211,6 +212,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       listenable: controller,
       builder: (context, _) {
         final colors = CsColors.of(context);
+        final l10n = context.l10n;
         final now = controller.nowSeconds();
         final visiblePending = controller.pending
             .where((pending) {
@@ -231,8 +233,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           appBar: AppBar(
             title: Text(
               controller.requiresRepair
-                  ? 'Solicitudes'
-                  : _countLabel(visiblePending.length),
+                  ? l10n.homeRequestsTitle
+                  : _countLabel(l10n, visiblePending.length),
             ),
           ),
           body: controller.requiresRepair
@@ -249,14 +251,14 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                         ),
                         child: WarningNotice(
                           icon: Icons.cloud_off,
-                          message: 'Sin conexión. Reintentando.',
+                          message: l10n.homeOfflineRetrying,
                           rounded: false,
                           liveRegion: true,
                         ),
                       )
                     else if (controller.hasSyncError)
-                      const Padding(
-                        padding: EdgeInsets.fromLTRB(
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(
                           CsSpace.screenPadding,
                           0,
                           CsSpace.screenPadding,
@@ -264,16 +266,14 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                         ),
                         child: WarningNotice(
                           icon: Icons.error_outline,
-                          message:
-                              'Algunos PCs no respondieron. '
-                              'Desliza hacia abajo para reintentar.',
+                          message: l10n.homeSyncError,
                           rounded: false,
                           liveRegion: true,
                         ),
                       ),
                     if (controller.biometricUnavailable)
-                      const Padding(
-                        padding: EdgeInsets.fromLTRB(
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(
                           CsSpace.screenPadding,
                           0,
                           CsSpace.screenPadding,
@@ -281,10 +281,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                         ),
                         child: WarningNotice(
                           icon: Icons.fingerprint,
-                          title: 'Huella no disponible',
-                          message:
-                              'Puedes rechazar solicitudes, pero para '
-                              'aprobar necesitas configurar una huella.',
+                          title: l10n.homeFingerprintUnavailableTitle,
+                          message: l10n.homeFingerprintUnavailableMessage,
                         ),
                       ),
                     if (controller.pendingPairings.isNotEmpty)
@@ -298,18 +296,20 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                         child: WarningNotice(
                           key: const ValueKey('home-pending-pairing'),
                           icon: Icons.hourglass_top,
-                          title: 'Emparejamiento sin confirmar',
-                          message:
-                              'Con '
-                              '${escapeUntrusted(controller.pendingPairings.map((p) => p.pcName).join(', '))} '
-                              'falta confirmar el código en el PC. '
-                              'Compruébalo o bórralo en la pestaña PC.',
+                          title: l10n.homePendingPairingTitle,
+                          message: l10n.homePendingPairingMessage(
+                            escapeUntrusted(
+                              controller.pendingPairings
+                                  .map((p) => p.pcName)
+                                  .join(', '),
+                            ),
+                          ),
                           action: widget.onOpenPc == null
                               ? null
                               : TextButton(
                                   key: const ValueKey('open-pc-pending'),
                                   onPressed: widget.onOpenPc,
-                                  child: const Text('Ir a PC'),
+                                  child: Text(l10n.homeGoToPc),
                                 ),
                           liveRegion: true,
                         ),
@@ -332,24 +332,19 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                                 controller.pendingPairings.isEmpty)
                               _EmptyHome(
                                 icon: Icons.computer,
-                                title: 'Empareja tu PC',
-                                message:
-                                    'Escanea el código QR que muestra tu '
-                                    'PC para empezar a recibir solicitudes.',
+                                title: l10n.homePairYourPc,
+                                message: l10n.homePairYourPcMessage,
                                 action: FilledButton(
                                   key: const ValueKey('empty-pair-button'),
                                   onPressed: _openPairing,
-                                  child: const Text('Emparejar PC'),
+                                  child: Text(l10n.homePairPcButton),
                                 ),
                               )
                             else if (controller.pairings.isEmpty)
                               _EmptyHome(
                                 icon: Icons.hourglass_top,
-                                title: 'Emparejamiento sin confirmar',
-                                message:
-                                    'Todavía no hay un PC emparejado. '
-                                    'Comprueba o borra el emparejamiento '
-                                    'pendiente en la pestaña PC.',
+                                title: l10n.homePendingPairingTitle,
+                                message: l10n.homePendingPairingEmptyMessage,
                                 action: widget.onOpenPc == null
                                     ? null
                                     : OutlinedButton(
@@ -357,40 +352,46 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                                           'empty-pending-pair-button',
                                         ),
                                         onPressed: widget.onOpenPc,
-                                        child: const Text('Revisar en PC'),
+                                        child: Text(l10n.homeReviewInPc),
                                       ),
                               )
                             else if (visiblePending.isEmpty &&
                                 (controller.offline || controller.hasSyncError))
                               _EmptyHome(
                                 icon: Icons.cloud_off,
-                                title: 'No se pudo comprobar',
-                                message:
-                                    'No se pudieron consultar las solicitudes. '
-                                    'Revisa la conexión y desliza hacia abajo '
-                                    'para reintentar.',
-                                footer:
-                                    'Última conexión: '
-                                    '${formatLastConnection(controller.lastConnectedAt, now)}',
+                                title: l10n.homeCheckFailedTitle,
+                                message: l10n.homeCheckFailedMessage,
+                                footer: l10n.homeLastConnection(
+                                  formatLastConnection(
+                                    controller.lastConnectedAt,
+                                    now,
+                                  ),
+                                ),
                               )
                             else if (visiblePending.isEmpty)
                               _EmptyHome(
                                 icon: Icons.check_circle_outline,
-                                title: 'Nada por responder',
-                                message:
-                                    'Cuando un agente en '
-                                    '${escapeUntrusted(controller.pairings.map((p) => p.pcName).join(', '))} '
-                                    'necesite un dato o un permiso, aparecerá aquí.',
-                                footer:
-                                    'Última conexión: '
-                                    '${formatLastConnection(controller.lastConnectedAt, now)}',
+                                title: l10n.homeNothingToAnswerTitle,
+                                message: l10n.homeNothingToAnswerMessage(
+                                  escapeUntrusted(
+                                    controller.pairings
+                                        .map((p) => p.pcName)
+                                        .join(', '),
+                                  ),
+                                ),
+                                footer: l10n.homeLastConnection(
+                                  formatLastConnection(
+                                    controller.lastConnectedAt,
+                                    now,
+                                  ),
+                                ),
                               )
                             else
                               for (final pending in visiblePending) ...[
                                 _PendingCard(
                                   pending: pending,
                                   nowSeconds: now,
-                                  summary: _inputSummary(pending),
+                                  summary: _inputSummary(l10n, pending),
                                   unconfirmed:
                                       controller.finalStateFor(
                                         pending.mailbox,
@@ -406,7 +407,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                               const SizedBox(height: CsSpace.s20),
                               Center(
                                 child: Text(
-                                  'Desliza hacia abajo para actualizar',
+                                  l10n.homePullToRefresh,
                                   style: CsType.secondary.copyWith(
                                     color: colors.secondary,
                                   ),
@@ -476,6 +477,38 @@ class _EmptyHome extends StatelessWidget {
   }
 }
 
+List<InlineSpan> _claimSpans(
+  String full,
+  String pcName,
+  String requester,
+  TextStyle nameStyle,
+  TextStyle connectorStyle,
+) {
+  final pcAt = pcName.isEmpty ? -1 : full.indexOf(pcName);
+  final reqAt = requester.isEmpty || pcAt < 0
+      ? -1
+      : full.indexOf(requester, pcAt + pcName.length);
+  if (pcAt < 0 || reqAt < 0) {
+    return <InlineSpan>[TextSpan(text: full, style: connectorStyle)];
+  }
+  return <InlineSpan>[
+    if (pcAt > 0)
+      TextSpan(text: full.substring(0, pcAt), style: connectorStyle),
+    TextSpan(text: pcName, style: nameStyle),
+    if (reqAt > pcAt + pcName.length)
+      TextSpan(
+        text: full.substring(pcAt + pcName.length, reqAt),
+        style: connectorStyle,
+      ),
+    TextSpan(text: requester, style: nameStyle),
+    if (reqAt + requester.length < full.length)
+      TextSpan(
+        text: full.substring(reqAt + requester.length),
+        style: connectorStyle,
+      ),
+  ];
+}
+
 class _PendingCard extends StatelessWidget {
   const _PendingCard({
     required this.pending,
@@ -494,18 +527,24 @@ class _PendingCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = CsColors.of(context);
+    final l10n = context.l10n;
     final payload = pending.payload;
     final remaining = pending.expiresAt - nowSeconds;
     final command = payload.command.map(escapeUntrusted).join(' ');
+    final pcName = escapeUntrusted(pending.pairing.pcName);
+    final requester = escapeUntrusted(payload.requester);
     return CsCard(
       onTap: onTap,
       semanticLabel: unconfirmed
-          ? 'Solicitud sin confirmar de '
-                '${escapeUntrusted(payload.requester)}: '
-                '${escapeUntrustedReason(payload.reason)}'
-          : 'Abrir solicitud de ${escapeUntrusted(payload.requester)}, '
-                'dice ser, desde ${escapeUntrusted(pending.pairing.pcName)}: '
-                '${escapeUntrustedReason(payload.reason)}',
+          ? l10n.homeUnconfirmedRequestSemantic(
+              requester,
+              escapeUntrustedReason(payload.reason),
+            )
+          : l10n.homeOpenRequestSemantic(
+              requester,
+              pcName,
+              escapeUntrustedReason(payload.reason),
+            ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -516,31 +555,21 @@ class _PendingCard extends StatelessWidget {
             children: [
               Text.rich(
                 TextSpan(
-                  children: [
-                    TextSpan(
-                      text: escapeUntrusted(pending.pairing.pcName),
-                      style: CsType.secondary.copyWith(
-                        color: colors.text,
-                        fontWeight: FontWeight.w500,
-                      ),
+                  children: _claimSpans(
+                    l10n.homePcClaimsToBe(pcName, requester),
+                    pcName,
+                    requester,
+                    CsType.secondary.copyWith(
+                      color: colors.text,
+                      fontWeight: FontWeight.w500,
                     ),
-                    TextSpan(
-                      text: ' · dice ser ',
-                      style: CsType.secondary.copyWith(color: colors.secondary),
-                    ),
-                    TextSpan(
-                      text: escapeUntrusted(payload.requester),
-                      style: CsType.secondary.copyWith(
-                        color: colors.text,
-                        fontWeight: FontWeight.w500,
-                      ),
-                    ),
-                  ],
+                    CsType.secondary.copyWith(color: colors.secondary),
+                  ),
                 ),
               ),
               if (unconfirmed)
                 Text(
-                  'Sin confirmar',
+                  l10n.homeUnconfirmed,
                   key: ValueKey('unconfirmed-${pending.id}'),
                   style: CsType.secondary.copyWith(
                     color: colors.warningText,
@@ -549,9 +578,11 @@ class _PendingCard extends StatelessWidget {
                 )
               else
                 Semantics(
-                  label: 'Tiempo restante: ${spokenRemaining(remaining)}',
+                  label: l10n.homeTimeRemainingSemantic(
+                    spokenRemaining(remaining),
+                  ),
                   child: Text(
-                    'Vence en ${formatRemaining(remaining)}',
+                    l10n.homeExpiresIn(formatRemaining(remaining)),
                     key: ValueKey('countdown-${pending.id}'),
                     style: CsType.secondary.copyWith(
                       color: colors.secondary,
@@ -565,7 +596,7 @@ class _PendingCard extends StatelessWidget {
           const SizedBox(height: CsSpace.s4),
           Text(
             payload.reason.isEmpty
-                ? '(sin motivo)'
+                ? l10n.homeNoReason
                 : escapeUntrustedReason(payload.reason),
             textDirection: TextDirection.ltr,
             style: CsType.cardTitle.copyWith(color: colors.text),
@@ -580,15 +611,14 @@ class _PendingCard extends StatelessWidget {
           if (payload.host != pending.pairing.pcName) ...[
             const SizedBox(height: CsSpace.s6),
             Text(
-              'Dice venir de ${escapeUntrusted(payload.host)}, pero llegó de '
-              '${escapeUntrusted(pending.pairing.pcName)}.',
+              l10n.homeHostMismatch(escapeUntrusted(payload.host), pcName),
               key: ValueKey('card-host-mismatch-${pending.id}'),
               style: CsType.secondary.copyWith(color: colors.warningText),
             ),
           ],
           const SizedBox(height: CsSpace.s8),
           Text(
-            unconfirmed ? 'No sabemos si llegó tu respuesta.' : summary,
+            unconfirmed ? l10n.homeResponseUncertain : summary,
             style: CsType.secondary.copyWith(color: colors.secondary),
           ),
         ],

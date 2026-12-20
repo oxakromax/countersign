@@ -383,5 +383,239 @@
   "credentialDetailActive": "Entrega automática activa",
   "credentialDetailRemoveRule": "Quitar regla",
   "credentialDetailDuration": "Duración",
-  "credentialDetailEnable": "Activar"
+  "credentialDetailEnable": "Activar",
+  "homeRequestsTitle": "Solicitudes",
+  "homeRequestCount": "{count, plural, =1{1 solicitud} other{{count} solicitudes}}",
+  "@homeRequestCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "homeAskPermissionNoCommand": "Pide permiso, sin comando",
+  "homeAskPermission": "Pide permiso",
+  "homeAskSecrets": "Pide {count, plural, =1{1 secreto} other{{count} secretos}}",
+  "@homeAskSecrets": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "homeAskData": "Pide {count, plural, =1{1 dato} other{{count} datos}}",
+  "@homeAskData": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "homeOfflineRetrying": "Sin conexión. Reintentando.",
+  "homeSyncError": "Algunos PCs no respondieron. Desliza hacia abajo para reintentar.",
+  "homeFingerprintUnavailableTitle": "Huella no disponible",
+  "homeFingerprintUnavailableMessage": "Puedes rechazar solicitudes, pero para aprobar necesitas configurar una huella.",
+  "homePendingPairingTitle": "Emparejamiento sin confirmar",
+  "homePendingPairingMessage": "Con {names} falta confirmar el código en el PC. Compruébalo o bórralo en la pestaña PC.",
+  "@homePendingPairingMessage": {
+    "placeholders": {
+      "names": {
+        "type": "String"
+      }
+    }
+  },
+  "homeGoToPc": "Ir a PC",
+  "homePairYourPc": "Empareja tu PC",
+  "homePairYourPcMessage": "Escanea el código QR que muestra tu PC para empezar a recibir solicitudes.",
+  "homePairPcButton": "Emparejar PC",
+  "homePendingPairingEmptyMessage": "Todavía no hay un PC emparejado. Comprueba o borra el emparejamiento pendiente en la pestaña PC.",
+  "homeReviewInPc": "Revisar en PC",
+  "homeCheckFailedTitle": "No se pudo comprobar",
+  "homeCheckFailedMessage": "No se pudieron consultar las solicitudes. Revisa la conexión y desliza hacia abajo para reintentar.",
+  "homeLastConnection": "Última conexión: {when}",
+  "@homeLastConnection": {
+    "placeholders": {
+      "when": {
+        "type": "String"
+      }
+    }
+  },
+  "homeNothingToAnswerTitle": "Nada por responder",
+  "homeNothingToAnswerMessage": "Cuando un agente en {names} necesite un dato o un permiso, aparecerá aquí.",
+  "@homeNothingToAnswerMessage": {
+    "placeholders": {
+      "names": {
+        "type": "String"
+      }
+    }
+  },
+  "homePullToRefresh": "Desliza hacia abajo para actualizar",
+  "homeUnconfirmedRequestSemantic": "Solicitud sin confirmar de {requester}: {reason}",
+  "@homeUnconfirmedRequestSemantic": {
+    "placeholders": {
+      "requester": {
+        "type": "String"
+      },
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "homeOpenRequestSemantic": "Abrir solicitud de {requester}, dice ser, desde {pcName}: {reason}",
+  "@homeOpenRequestSemantic": {
+    "placeholders": {
+      "requester": {
+        "type": "String"
+      },
+      "pcName": {
+        "type": "String"
+      },
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "homePcClaimsToBe": "{pcName} · dice ser {requester}",
+  "@homePcClaimsToBe": {
+    "placeholders": {
+      "pcName": {
+        "type": "String"
+      },
+      "requester": {
+        "type": "String"
+      }
+    }
+  },
+  "homeUnconfirmed": "Sin confirmar",
+  "homeTimeRemainingSemantic": "Tiempo restante: {time}",
+  "@homeTimeRemainingSemantic": {
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "homeExpiresIn": "Vence en {time}",
+  "@homeExpiresIn": {
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "homeNoReason": "(sin motivo)",
+  "homeHostMismatch": "Dice venir de {host}, pero llegó de {pcName}.",
+  "@homeHostMismatch": {
+    "placeholders": {
+      "host": {
+        "type": "String"
+      },
+      "pcName": {
+        "type": "String"
+      }
+    }
+  },
+  "homeResponseUncertain": "No sabemos si llegó tu respuesta.",
+  "settingsUnpairTitle": "¿Desemparejar este PC?",
+  "settingsUnpairMessage": "Se borrarán los datos de emparejamiento y las credenciales guardadas de este PC en este teléfono. Tendrás que volver a escanear el QR para usar este PC.",
+  "settingsCancel": "Cancelar",
+  "settingsUnpairButton": "Desemparejar",
+  "settingsUnpairedOk": "PC desemparejado.",
+  "settingsUnpairedLocalOnly": "Desemparejado en este teléfono; no se pudo avisar al servidor.",
+  "settingsUnpairStateUnavailable": "No se pudieron leer los datos guardados. No se desemparejó.",
+  "settingsUnpairKeyDeleteFailed": "No se pudieron borrar las llaves del teléfono. El PC no se desemparejó.",
+  "settingsUnpairFailed": "No se pudo guardar en este teléfono. El PC no se desemparejó.",
+  "settingsPairingConfirmed": "Emparejamiento confirmado.",
+  "settingsPairingStillPending": "El PC todavía no confirma. Revisa que escribiste el código.",
+  "settingsCheckFailedOffline": "No se pudo comprobar. Revisa la conexión e inténtalo de nuevo.",
+  "settingsPairingGone": "El emparejamiento ya no existe en el servidor. Bórralo de este teléfono.",
+  "settingsPairingExpired": "El emparejamiento venció. Bórralo y genera otro código en el PC.",
+  "settingsCheckPairingFailed": "No se pudo comprobar el emparejamiento. Inténtalo de nuevo.",
+  "settingsSavePairingFailed": "No se pudo guardar el emparejamiento. Inténtalo de nuevo.",
+  "settingsDeletePendingTitle": "¿Borrar emparejamiento sin confirmar?",
+  "settingsDeletePendingMessage": "Se borrará de este teléfono el emparejamiento con {pcName} y se intentará borrar el buzón en el servidor.",
+  "@settingsDeletePendingMessage": {
+    "placeholders": {
+      "pcName": {
+        "type": "String"
+      }
+    }
+  },
+  "settingsDelete": "Borrar",
+  "settingsPendingDeleted": "Se borró el emparejamiento sin confirmar.",
+  "settingsPendingDeletedLocalOnly": "Se borraron los datos en este teléfono, pero no se pudo avisar al servidor. Cancela también en el PC.",
+  "settingsDeleteStateUnavailable": "No se pudieron leer los datos guardados. No se borró.",
+  "settingsDeleteKeyDeleteFailed": "No se pudieron borrar las llaves del teléfono. No se borró.",
+  "settingsDeleteFailed": "No se pudo borrar en este teléfono. No se canceló el emparejamiento.",
+  "settingsPairAgain": "Vuelve a emparejar",
+  "settingsTitlePc": "PC",
+  "settingsIntro": "Los datos de cada emparejamiento y sus credenciales viven solo en este celular.",
+  "settingsPendingPairingsTitle": "Emparejamientos sin confirmar",
+  "settingsPendingPairingHint": "Sin confirmar. Escribe el código en el PC o comprueba si ya lo aceptó.",
+  "settingsCheckButton": "Comprobar",
+  "settingsNoPairedPcs": "No hay PCs emparejados",
+  "settingsPairPcHint": "Empareja un PC escaneando su código QR.",
+  "settingsPairPcButton": "Emparejar PC",
+  "settingsPairAnotherPc": "Emparejar otro PC",
+  "shellRequests": "Solicitudes",
+  "shellCredentials": "Credenciales",
+  "shellPc": "PC",
+  "fullScreenNotificationsTitle": "Avisos a pantalla completa",
+  "fullScreenNotificationsMessage": "Con el celular bloqueado, una solicitud nueva enciende la pantalla y se abre sola. Android pide que lo permitas aparte.",
+  "fullScreenAllowButton": "Permitir",
+  "pairInvalidQr": "El código QR no es válido o no es de countersign.",
+  "pairFailedRetry": "No se pudo emparejar. Inténtalo de nuevo.",
+  "pairCodeExpired": "El código QR venció. Genera uno nuevo en el PC.",
+  "pairCodeAlreadyUsed": "Este código QR ya se usó. Si no fuiste tú, cancela en el PC y genera otro.",
+  "pairCommitMismatch": "El PC no coincide con el código QR. Se borró el buzón y no se emparejó.",
+  "pairInvalidReveal": "El PC envió una revelación inválida. Se borró el buzón y no se emparejó.",
+  "pairKeysChanged": "Las huellas de este celular cambiaron. Hay que volver a emparejar y crear llaves nuevas.",
+  "pairKeyUnavailable": "El teléfono no pudo preparar la llave protegida. Inténtalo de nuevo. Si sigue igual, desempareja los PC guardados y empareja otra vez.",
+  "pairHardwareKeyFailed": "No se pudo crear una clave protegida por hardware en este teléfono. Por seguridad no se emparejó.",
+  "pairOffline": "No hay conexión con el servidor del PC. Revisa la red e inténtalo de nuevo.",
+  "pairSecureStoreFailed": "No se pudieron guardar los datos cifrados del emparejamiento.",
+  "pairStateUnavailable": "No se pudieron leer los datos guardados. Reintenta antes de emparejar.",
+  "pairCanceled": "Se borró el emparejamiento de este teléfono.",
+  "pairCanceledLocalOnly": "Se borraron los datos en este teléfono, pero no se pudo avisar al servidor. Cancela también el emparejamiento en el PC.",
+  "pairCancelFailed": "No se pudo borrar en este teléfono. No se canceló el emparejamiento.",
+  "pairKeyDeleteFailed": "No se pudieron borrar las llaves del teléfono. No se canceló el emparejamiento.",
+  "pairCancelError": "No se pudo cancelar el emparejamiento. Inténtalo de nuevo.",
+  "pairStillPending": "El PC todavía no confirma. Revisa que escribiste el código.",
+  "pairPairingExpired": "El emparejamiento venció. Bórralo y genera otro código en el PC.",
+  "pairCheckOffline": "No se pudo comprobar. Revisa la conexión e inténtalo de nuevo.",
+  "pairPairingGone": "El emparejamiento ya no existe en el servidor. Cancela para borrarlo de este teléfono.",
+  "pairCheckFailed": "No se pudo comprobar el emparejamiento. Inténtalo de nuevo.",
+  "pairSaveFailed": "No se pudo guardar el emparejamiento. Inténtalo de nuevo.",
+  "pairBack": "Volver",
+  "pairTitle": "Emparejar",
+  "pairPairAgain": "Vuelve a emparejar",
+  "pairNotifyPcFailedTitle": "No se pudo avisar al PC",
+  "pairFailedTitle": "No se pudo emparejar",
+  "pairScanHint": "Apunta la cámara al código QR que muestra tu PC.",
+  "pairConnecting": "Conectando con el PC",
+  "pairPairingWithPc": "Emparejando con el PC…",
+  "pairScannerSemantics": "Cámara para escanear el código QR del PC",
+  "pairRetryButton": "Intentar de nuevo",
+  "pairEnterCodeTitle": "Escribe este código en el PC",
+  "pairCodeSemantics": "Código de emparejamiento: {code}",
+  "@pairCodeSemantics": {
+    "placeholders": {
+      "code": {
+        "type": "String"
+      }
+    }
+  },
+  "pairEnterCodeMessage": "Escríbelo en {pcName} para confirmar. Si el PC no lo acepta, revisa que los números coincidan.",
+  "@pairEnterCodeMessage": {
+    "placeholders": {
+      "pcName": {
+        "type": "String"
+      }
+    }
+  },
+  "pairPendingUntilAccepted": "El emparejamiento queda sin confirmar hasta que el PC lo acepte.",
+  "pairPendingTitle": "Emparejamiento sin confirmar",
+  "pairCancelButton": "Cancelar",
+  "pairCodeEnteredButton": "Ya lo escribí",
+  "pairCameraError": "No se pudo abrir la cámara. Revisa el permiso de cámara."
 }

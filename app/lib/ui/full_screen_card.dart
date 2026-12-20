@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../l10n/l10n.dart';
 import '../services/push_service.dart';
 import 'common.dart';
 import 'theme.dart';
@@ -65,6 +66,7 @@ class _FullScreenNoticeCardState extends State<FullScreenNoticeCard>
       return const SizedBox.shrink();
     }
     final colors = CsColors.of(context);
+    final l10n = context.l10n;
     return Padding(
       padding: const EdgeInsets.only(bottom: CsSpace.s16),
       child: CsCard(
@@ -73,7 +75,7 @@ class _FullScreenNoticeCardState extends State<FullScreenNoticeCard>
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
-              'Avisos a pantalla completa',
+              l10n.fullScreenNotificationsTitle,
               style: CsType.label.copyWith(
                 color: colors.text,
                 fontWeight: FontWeight.w700,
@@ -81,14 +83,13 @@ class _FullScreenNoticeCardState extends State<FullScreenNoticeCard>
             ),
             const SizedBox(height: CsSpace.s8),
             Text(
-              'Con el celular bloqueado, una solicitud nueva enciende la '
-              'pantalla y se abre sola. Android pide que lo permitas aparte.',
+              l10n.fullScreenNotificationsMessage,
               style: CsType.secondary.copyWith(color: colors.secondary),
             ),
             const SizedBox(height: CsSpace.s12),
             FilledButton.tonal(
               onPressed: _busy ? null : _request,
-              child: const Text('Permitir'),
+              child: Text(l10n.fullScreenAllowButton),
             ),
           ],
         ),

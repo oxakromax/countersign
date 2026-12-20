@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 
+import '../l10n/l10n.dart';
 import '../protocol/protocol.dart';
 import '../state/app_controller.dart';
 import 'common.dart';
@@ -53,6 +54,7 @@ class _PairScreenState extends State<PairScreen> {
     if (_busy || _result != null || !_scanning) {
       return;
     }
+    final l10n = context.l10n;
     setState(() {
       _busy = true;
       _pairingInProgress = true;
@@ -74,11 +76,11 @@ class _PairScreenState extends State<PairScreen> {
         _result = result;
       });
     } on ProtocolException {
-      _setError('El código QR no es válido o no es de countersign.');
+      _setError(l10n.pairInvalidQr);
     } on PairingException catch (error) {
-      _setError(_messageForCode(error.code));
+      _setError(_messageForCode(l10n, error.code));
     } catch (_) {
-      _setError('No se pudo emparejar. Inténtalo de nuevo.');
+      _setError(l10n.pairFailedRetry);
     } finally {
       _pairingInProgress = false;
       if (mounted) {
@@ -100,31 +102,20 @@ class _PairScreenState extends State<PairScreen> {
     });
   }
 
-  String _messageForCode(String code) {
+  String _messageForCode(AppLocalizations l10n, String code) {
     return switch (code) {
-      'expired' => 'El código QR venció. Genera uno nuevo en el PC.',
-      'alreadyPaired' => 'Este código QR ya se usó. Si no fuiste tú, cancela en el PC y genera otro.',
-      'commitMismatch' => 'El PC no coincide con el código QR. Se borró el buzón y no se emparejó.',
-      'invalidReveal' =>
-        'El PC envió una revelación inválida. Se borró el buzón y no se '
-            'emparejó.',
-      'changed' =>
-        'Las huellas de este celular cambiaron. Hay que volver a emparejar '
-            'y crear llaves nuevas.',
-      'unavailable' =>
-        'El teléfono no pudo preparar la llave protegida. Inténtalo de nuevo. '
-            'Si sigue igual, desempareja los PC guardados y empareja otra vez.',
-      'hardware' =>
-        'No se pudo crear una clave protegida por hardware en este teléfono. '
-            'Por seguridad no se emparejó.',
-      'offline' =>
-        'No hay conexión con el servidor del PC. Revisa la red e inténtalo '
-            'de nuevo.',
-      'invalidQr' => 'El código QR no es válido o no es de countersign.',
-      'secureStore' =>
-        'No se pudieron guardar los datos cifrados del emparejamiento.',
-      'stateUnavailable' => 'No se pudieron leer los datos guardados. Reintenta antes de emparejar.',
-      _ => 'No se pudo emparejar. Inténtalo de nuevo.',
+      'expired' => l10n.pairCodeExpired,
+      'alreadyPaired' => l10n.pairCodeAlreadyUsed,
+      'commitMismatch' => l10n.pairCommitMismatch,
+      'invalidReveal' => l10n.pairInvalidReveal,
+      'changed' => l10n.pairKeysChanged,
+      'unavailable' => l10n.pairKeyUnavailable,
+      'hardware' => l10n.pairHardwareKeyFailed,
+      'offline' => l10n.pairOffline,
+      'invalidQr' => l10n.pairInvalidQr,
+      'secureStore' => l10n.pairSecureStoreFailed,
+      'stateUnavailable' => l10n.pairStateUnavailable,
+      _ => l10n.pairFailedRetry,
     };
   }
 
@@ -144,6 +135,7 @@ class _PairScreenState extends State<PairScreen> {
     if (result == null || _busy) {
       return;
     }
+    final l10n = context.l10n;
     setState(() {
       _busy = true;
       _checkMessage = null;
@@ -160,9 +152,8 @@ class _PairScreenState extends State<PairScreen> {
         _errorMessage = null;
         _infoWarning = !remoteOk;
         _infoMessage = remoteOk
-            ? 'Se borró el emparejamiento de este teléfono.'
-            : 'Se borraron los datos en este teléfono, pero no se pudo avisar '
-                  'al servidor. Cancela también el emparejamiento en el PC.';
+            ? l10n.pairCanceled
+            : l10n.pairCanceledLocalOnly;
       });
     } on CredentialException catch (error) {
       if (!mounted) {
@@ -171,9 +162,9 @@ class _PairScreenState extends State<PairScreen> {
       setState(() {
         _busy = false;
         _checkMessage = switch (error.code) {
-          'secureStore' => 'No se pudo borrar en este teléfono. No se canceló el emparejamiento.',
-          'keyDeleteFailed' => 'No se pudieron borrar las llaves del teléfono. No se canceló el emparejamiento.',
-          _ => 'No se pudo cancelar el emparejamiento. Inténtalo de nuevo.',
+          'secureStore' => l10n.pairCancelFailed,
+          'keyDeleteFailed' => l10n.pairKeyDeleteFailed,
+          _ => l10n.pairCancelError,
         };
       });
     }
@@ -184,6 +175,7 @@ class _PairScreenState extends State<PairScreen> {
     if (result == null || _busy) {
       return;
     }
+    final l10n = context.l10n;
     setState(() {
       _busy = true;
       _checkMessage = null;
@@ -199,27 +191,23 @@ class _PairScreenState extends State<PairScreen> {
           return;
         case PairingCheckOutcome.pending:
           setState(() {
-            _checkMessage =
-                'El PC todavía no confirma. Revisa que escribiste el código.';
+            _checkMessage = l10n.pairStillPending;
           });
         case PairingCheckOutcome.expired:
           setState(() {
-            _checkMessage = 'El emparejamiento venció. Bórralo y genera otro código en el PC.';
+            _checkMessage = l10n.pairPairingExpired;
           });
         case PairingCheckOutcome.offline:
           setState(() {
-            _checkMessage = 'No se pudo comprobar. Revisa la conexión e inténtalo de nuevo.';
+            _checkMessage = l10n.pairCheckOffline;
           });
         case PairingCheckOutcome.gone:
           setState(() {
-            _checkMessage =
-                'El emparejamiento ya no existe en el servidor. Cancela para '
-                'borrarlo de este teléfono.';
+            _checkMessage = l10n.pairPairingGone;
           });
         case PairingCheckOutcome.failed:
           setState(() {
-            _checkMessage =
-                'No se pudo comprobar el emparejamiento. Inténtalo de nuevo.';
+            _checkMessage = l10n.pairCheckFailed;
           });
       }
     } on PairingException catch (error) {
@@ -228,8 +216,8 @@ class _PairScreenState extends State<PairScreen> {
       }
       setState(() {
         _checkMessage = error.code == 'secureStore'
-            ? 'No se pudo guardar el emparejamiento. Inténtalo de nuevo.'
-            : 'No se pudo comprobar el emparejamiento. Inténtalo de nuevo.';
+            ? l10n.pairSaveFailed
+            : l10n.pairCheckFailed;
       });
     } finally {
       if (mounted) {
@@ -257,16 +245,17 @@ class _PairScreenState extends State<PairScreen> {
   @override
   Widget build(BuildContext context) {
     final colors = CsColors.of(context);
+    final l10n = context.l10n;
     final result = _result;
     return Scaffold(
       appBar: AppBar(
         leading: CsIconButton(
           icon: Icons.arrow_back,
-          label: 'Volver',
+          label: l10n.pairBack,
           onPressed: () => Navigator.of(context).maybePop(),
         ),
         automaticallyImplyLeading: false,
-        title: const Text('Emparejar'),
+        title: Text(l10n.pairTitle),
       ),
       body: result != null
           ? _buildSuccess(context, result)
@@ -278,7 +267,7 @@ class _PairScreenState extends State<PairScreen> {
                   if (widget.requiresRepairMessage != null) ...[
                     WarningNotice(
                       icon: Icons.warning_amber_rounded,
-                      title: 'Vuelve a emparejar',
+                      title: l10n.pairPairAgain,
                       message: widget.requiresRepairMessage!,
                     ),
                     const SizedBox(height: CsSpace.s12),
@@ -288,7 +277,7 @@ class _PairScreenState extends State<PairScreen> {
                       WarningNotice(
                         key: const ValueKey('pair-no-match-warning'),
                         icon: Icons.warning_amber_rounded,
-                        title: 'No se pudo avisar al PC',
+                        title: l10n.pairNotifyPcFailedTitle,
                         message: _infoMessage!,
                         liveRegion: true,
                       )
@@ -305,27 +294,29 @@ class _PairScreenState extends State<PairScreen> {
                     WarningNotice(
                       key: const ValueKey('pair-error'),
                       icon: Icons.error_outline,
-                      title: 'No se pudo emparejar',
+                      title: l10n.pairFailedTitle,
                       message: _errorMessage!,
                       liveRegion: true,
                     ),
                     const SizedBox(height: CsSpace.s12),
                   ],
                   Text(
-                    'Apunta la cámara al código QR que muestra tu PC.',
+                    l10n.pairScanHint,
                     style: CsType.body.copyWith(color: colors.text),
                   ),
                   const SizedBox(height: CsSpace.s12),
                   if (_busy)
                     Semantics(
-                      label: 'Conectando con el PC',
-                      child: const Padding(
-                        padding: EdgeInsets.symmetric(vertical: CsSpace.s24),
+                      label: l10n.pairConnecting,
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          vertical: CsSpace.s24,
+                        ),
                         child: Column(
                           children: [
-                            CircularProgressIndicator(),
-                            SizedBox(height: CsSpace.s12),
-                            Text('Emparejando con el PC…'),
+                            const CircularProgressIndicator(),
+                            const SizedBox(height: CsSpace.s12),
+                            Text(l10n.pairPairingWithPc),
                           ],
                         ),
                       ),
@@ -340,7 +331,7 @@ class _PairScreenState extends State<PairScreen> {
                       child: AspectRatio(
                         aspectRatio: 1,
                         child: Semantics(
-                          label: 'Cámara para escanear el código QR del PC',
+                          label: l10n.pairScannerSemantics,
                           child: _buildScanner(context),
                         ),
                       ),
@@ -349,7 +340,7 @@ class _PairScreenState extends State<PairScreen> {
                     OutlinedButton.icon(
                       onPressed: _retry,
                       icon: const Icon(Icons.qr_code_scanner),
-                      label: const Text('Intentar de nuevo'),
+                      label: Text(l10n.pairRetryButton),
                     ),
                 ],
               ),
@@ -359,6 +350,7 @@ class _PairScreenState extends State<PairScreen> {
 
   Widget _buildSuccess(BuildContext context, PairingResult result) {
     final colors = CsColors.of(context);
+    final l10n = context.l10n;
     final spacedDigits = result.sas.split('').join(' ');
     final spacedCode = result.sas.length == 6
         ? '${result.sas.substring(0, 3)} ${result.sas.substring(3)}'
@@ -380,13 +372,13 @@ class _PairScreenState extends State<PairScreen> {
                 Semantics(
                   header: true,
                   child: Text(
-                    'Escribe este código en el PC',
+                    l10n.pairEnterCodeTitle,
                     style: CsType.reason.copyWith(color: colors.text),
                   ),
                 ),
                 const SizedBox(height: CsSpace.s16),
                 Semantics(
-                  label: 'Código de emparejamiento: $spacedDigits',
+                  label: l10n.pairCodeSemantics(spacedDigits),
                   child: ExcludeSemantics(
                     child: Text(
                       spacedCode,
@@ -398,14 +390,12 @@ class _PairScreenState extends State<PairScreen> {
                 ),
                 const SizedBox(height: CsSpace.s20),
                 Text(
-                  'Escríbelo en $pcName para confirmar. Si el PC no lo acepta, '
-                  'revisa que los números coincidan.',
+                  l10n.pairEnterCodeMessage(pcName),
                   style: CsType.body.copyWith(color: colors.secondary),
                 ),
                 const SizedBox(height: CsSpace.s12),
                 Text(
-                  'El emparejamiento queda sin confirmar hasta que el PC lo '
-                  'acepte.',
+                  l10n.pairPendingUntilAccepted,
                   style: CsType.secondary.copyWith(color: colors.secondary),
                 ),
                 if (_checkMessage != null) ...[
@@ -415,7 +405,7 @@ class _PairScreenState extends State<PairScreen> {
                     child: WarningNotice(
                       key: const ValueKey('pair-check-message'),
                       icon: Icons.info_outline,
-                      title: 'Emparejamiento sin confirmar',
+                      title: l10n.pairPendingTitle,
                       message: _checkMessage!,
                     ),
                   ),
@@ -453,8 +443,8 @@ class _PairScreenState extends State<PairScreen> {
                       ),
                     ),
                     onPressed: _busy ? null : () => unawaited(_cancelPairing()),
-                    child: const Text(
-                      'Cancelar',
+                    child: Text(
+                      l10n.pairCancelButton,
                       textAlign: TextAlign.center,
                       softWrap: true,
                     ),
@@ -473,8 +463,8 @@ class _PairScreenState extends State<PairScreen> {
                     onPressed: _busy
                         ? null
                         : () => unawaited(_checkConfirmed()),
-                    child: const Text(
-                      'Ya lo escribí',
+                    child: Text(
+                      l10n.pairCodeEnteredButton,
                       textAlign: TextAlign.center,
                       softWrap: true,
                     ),
@@ -536,15 +526,15 @@ class _CameraQrScannerState extends State<_CameraQrScanner> {
         }
       },
       errorBuilder: (context, error) {
-        return const ColoredBox(
+        return ColoredBox(
           color: Colors.black,
           child: Center(
             child: Padding(
-              padding: EdgeInsets.all(CsSpace.s16),
+              padding: const EdgeInsets.all(CsSpace.s16),
               child: Text(
-                'No se pudo abrir la cámara. Revisa el permiso de cámara.',
+                context.l10n.pairCameraError,
                 textAlign: TextAlign.center,
-                style: TextStyle(color: Colors.white),
+                style: const TextStyle(color: Colors.white),
               ),
             ),
           ),
