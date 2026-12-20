@@ -36,6 +36,9 @@ grep -q "^native-code: 'arm64-v8a'$" <<<"$datos" || { echo "El APK no es solo ar
 version="$(campo versionName)"
 codigo="$(campo versionCode)"
 sha="$(sha256sum "$apk" | cut -d' ' -f1)"
+# Van en el nombre del archivo y en la página: solo el formato esperado.
+[[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "$codigo" =~ ^[0-9]+$ ]] ||
+  { echo "Versión inesperada: $version ($codigo)." >&2; exit 1; }
 tamano="$(stat -c %s "$apk")"
 clave="countersign-$version-$codigo-${sha:0:8}.apk"
 
@@ -48,8 +51,20 @@ print(json.dumps(dict(key=k,version=v,versionCode=int(c),size=int(n),sha256=s,ce
 
 cd "$raiz/worker"
 export WRANGLER_HIDE_BANNER=true
+
+# Android no instala una versión menor sobre una mayor, y publicar una vieja por
+# error dejaría a la gente sin los arreglos.
+if npx wrangler r2 object get "$BUCKET/publicado.json" --remote --file "$tmp/vigente.json" >"$tmp/log" 2>&1; then
+  vigente="$(python3 -I -c 'import json,sys;print(int(json.load(open(sys.argv[1]))["versionCode"]))' "$tmp/vigente.json")"
+  [ "$codigo" -ge "$vigente" ] || { echo "Ya está publicado el código $vigente; no publico el $codigo." >&2; exit 1; }
+elif ! grep -qi "does not exist\|not found\|no such key" "$tmp/log"; then
+  echo "No se pudo leer la versión publicada:" >&2; cat "$tmp/log" >&2; exit 1
+fi
+
 npx wrangler r2 object put "$BUCKET/$clave" --remote --file "$apk" \
   --content-type application/vnd.android.package-archive
+npx wrangler r2 object get "$BUCKET/$clave" --remote --file "$tmp/subido.apk" >/dev/null
+cmp -s "$apk" "$tmp/subido.apk" || { echo "El APK subido no quedó igual; no lo dejo vigente." >&2; exit 1; }
 npx wrangler r2 object put "$BUCKET/publicado.json" --remote --file "$tmp/publicado.json" \
   --content-type application/json
 

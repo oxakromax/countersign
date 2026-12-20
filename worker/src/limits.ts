@@ -7,14 +7,20 @@ export const REQUEST_MAX_TTL_SECONDS = 900;
 export const CLOCK_SKEW_SECONDS = 5;
 export const MAX_PENDING_REQUESTS = 10;
 export const MAX_WAIT_SECONDS = 25;
+/**
+ * Una espera larga mantiene el buzón en memoria y gasta la cuota de duración de
+ * la cuenta. Al pasarse de estos topes, la consulta responde sin esperar.
+ */
+export const MAX_CONCURRENT_WAITS = 4;
+export const WAIT_BUDGET_MS_PER_DAY = 2 * 60 * 60 * 1000;
 
 export const RATE_LIMIT_MAX = 60;
 export const RATE_WINDOW_MS = 60_000;
 /**
- * Crear buzones no pide credencial. Estos topes son de todo el Worker y van
- * después del tope por IP: el diario evita que alguien con muchas IP gaste la
- * cuota de la cuenta, que comparten los buzones ya emparejados.
+ * Crear buzones no pide credencial. El tope diario por IP impide que una sola
+ * gaste el cupo de todo el Worker; los otros dos son de todo el Worker.
  */
+export const CREATE_MAX_PER_DAY_PER_IP = 30;
 export const CREATE_MAX_PER_MINUTE = 30;
 export const CREATE_MAX_PER_DAY = 2000;
 export const IP_RATE_LIMIT_PERIOD_SECONDS = 60;

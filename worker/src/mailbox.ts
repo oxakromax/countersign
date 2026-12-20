@@ -1,17 +1,20 @@
 import { DurableObject } from "cloudflare:workers";
-import { b64urlDecodeStrict, constantTimeEqual } from "./crypto";
+import { b64urlDecodeStrict, constantTimeEqual, hashToken, randomToken } from "./crypto";
 import {
   ABANDONED_AFTER_SECONDS,
   ACTIVITY_TOUCH_INTERVAL_SECONDS,
   CLOCK_SKEW_SECONDS,
   CREATE_MAX_PER_DAY,
+  CREATE_MAX_PER_DAY_PER_IP,
   CREATE_MAX_PER_MINUTE,
+  MAX_CONCURRENT_WAITS,
   MAX_PENDING_REQUESTS,
   PAIRING_TTL_SECONDS,
   RATE_LIMIT_MAX,
   RATE_WINDOW_MS,
   REQUEST_MAX_TTL_SECONDS,
   REQUEST_MIN_TTL_SECONDS,
+  WAIT_BUDGET_MS_PER_DAY,
 } from "./limits";
 import type {
   AuthRole,
@@ -69,6 +72,13 @@ type PendingRow = {
   nonce: string;
   box: string;
 };
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+interface Counter {
+  start: number;
+  count: number;
+}
 
 interface Waiter {
   waitId: string;
@@ -290,6 +300,27 @@ export class Mailbox extends DurableObject<Env> {
 
   private reschedule(): Promise<void> {
     return this.applySchedule().catch(() => {});
+  }
+
+  private waitedToday(nowMs: number): Counter {
+    const start = nowMs - (nowMs % DAY_MS);
+    const saved = this.ctx.storage.kv.get<Counter>("waited");
+    return saved?.start === start ? saved : { start, count: 0 };
+  }
+
+  private mayWait(nowMs: number): boolean {
+    return (
+      this.waitersById.size < MAX_CONCURRENT_WAITS &&
+      this.waitedToday(nowMs).count < WAIT_BUDGET_MS_PER_DAY
+    );
+  }
+
+  private chargeWait(startMs: number): void {
+    // El buzón pudo borrarse durante la espera: no debe volver a tener datos.
+    if (this.getMeta() === null) return;
+    const now = Date.now();
+    const { start, count } = this.waitedToday(now);
+    this.ctx.storage.kv.put<Counter>("waited", { start, count: count + Math.max(0, now - startMs) });
   }
 
   private settleWaiter(waiter: Waiter, outcome: WaitOutcome): void {
@@ -749,7 +780,7 @@ export class Mailbox extends DurableObject<Env> {
         sig: row.response_sig,
       });
     }
-    if (input.wait === 0) return doOk(204);
+    if (input.wait === 0 || !this.mayWait(nowMs)) return doOk(204);
 
     const expiresAtMs = row.expires_at * 1000;
     const waitDeadline = nowMs + input.wait * 1000;
@@ -775,6 +806,7 @@ export class Mailbox extends DurableObject<Env> {
       waiter.timer = setTimeout(() => this.onWaiterTimer(waiter), Math.max(0, deadline - Date.now()));
     });
     const outcome = await promise;
+    this.chargeWait(nowMs);
     switch (outcome.kind) {
       case "response":
         return doOk(200, outcome.payload);
@@ -857,34 +889,44 @@ export class Mailbox extends DurableObject<Env> {
   }
 }
 
-interface EnrollWindow {
-  start: number;
-  count: number;
-}
-
 const ENROLL_WINDOWS = [
-  { key: "day", ms: 24 * 60 * 60 * 1000, max: CREATE_MAX_PER_DAY },
+  { key: "day", ms: DAY_MS, max: CREATE_MAX_PER_DAY },
   { key: "minute", ms: 60_000, max: CREATE_MAX_PER_MINUTE },
 ] as const;
 
-/** Cuenta los buzones creados en todo el Worker, en ventanas fijas. */
+/** Cuenta los buzones creados en todo el Worker y por IP, en ventanas fijas. */
 export class EnrollLimiter extends DurableObject<Env> {
   /** Segundos que hay que esperar, o 0 si la creación queda permitida y contada. */
-  async consume(): Promise<{ retryAfter: number }> {
-    const now = Date.now();
+  async consume(ip: string): Promise<{ retryAfter: number }> {
     const kv = this.ctx.storage.kv;
-    const windows = ENROLL_WINDOWS.map(({ key, ms, max }) => {
+    // La IP no se guarda: solo un hash con una sal que se borra cada día.
+    const salt = this.todaysSalt(Date.now());
+    const ipHash = await hashToken(`${salt}|${ip}`);
+    const now = Date.now();
+    const windows = [
+      ...ENROLL_WINDOWS,
+      { key: `ip:${ipHash}`, ms: DAY_MS, max: CREATE_MAX_PER_DAY_PER_IP },
+    ].map(({ key, ms, max }) => {
       const start = now - (now % ms);
-      const saved = kv.get<EnrollWindow>(key);
+      const saved = kv.get<Counter>(key);
       return { key, max, start, end: start + ms, count: saved?.start === start ? saved.count : 0 };
     });
-    const full = windows.find((window) => window.count >= window.max);
-    if (full !== undefined) {
-      return { retryAfter: Math.max(1, Math.ceil((full.end - now) / 1000)) };
-    }
-    for (const { key, start, count } of windows) {
-      kv.put<EnrollWindow>(key, { start, count: count + 1 });
-    }
+    const waits = windows
+      .filter((window) => window.count >= window.max)
+      .map((window) => Math.max(1, Math.ceil((window.end - now) / 1000)));
+    if (waits.length > 0) return { retryAfter: Math.max(...waits) };
+    for (const { key, start, count } of windows) kv.put<Counter>(key, { start, count: count + 1 });
     return { retryAfter: 0 };
+  }
+
+  private todaysSalt(now: number): string {
+    const kv = this.ctx.storage.kv;
+    const start = now - (now % DAY_MS);
+    const saved = kv.get<{ start: number; value: string }>("salt");
+    if (saved?.start === start) return saved.value;
+    for (const [key] of [...kv.list({ prefix: "ip:" })]) kv.delete(key);
+    const value = randomToken(16);
+    kv.put("salt", { start, value });
+    return value;
   }
 }

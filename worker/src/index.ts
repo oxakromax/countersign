@@ -217,13 +217,17 @@ async function handleCreateMailbox(request: Request, env: Env): Promise<Response
       "retry-after": String(IP_RATE_LIMIT_PERIOD_SECONDS),
     });
   }
+  // Una página web ajena solo puede mandar este tipo con permiso de CORS, que no
+  // se da: así no usa el navegador de sus visitas para crear buzones.
+  const contentType = request.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase();
+  if (contentType !== "application/json") return errorResponse(415, "unsupported_media_type");
   const bodyResult = await readJsonBody(request);
   if (!bodyResult.ok) return errorResponse(bodyResult.status, bodyResult.error);
   const input = validateCreateMailboxBody(bodyResult.value);
   if (input === null) return badRequestResponse();
 
   const limiter = env.ENROLL_LIMITER.get(env.ENROLL_LIMITER.idFromName("enroll"));
-  const { retryAfter } = await limiter.consume();
+  const { retryAfter } = await limiter.consume(ipKey(request));
   if (retryAfter > 0) {
     return errorResponse(429, "rate_limited", { "retry-after": String(retryAfter) });
   }

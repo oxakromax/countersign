@@ -13,6 +13,7 @@ import (
 	"net"
 	"net/http"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -256,18 +257,26 @@ func TestPairWrongCodes(t *testing.T) {
 }
 
 func TestPairCanceledByClosingOrGarbage(t *testing.T) {
-	for _, stage := range []string{"qr", "code", "garbage"} {
+	for _, stage := range []string{"qr", "code", "garbage", "early code", "two codes"} {
 		t.Run(stage, func(t *testing.T) {
 			fake, sock := pairServer(t)
 			app := dialPair(t, sock)
 			p := app.startedQR()
-			if stage == "code" {
-				phoneScans(t, fake, p)
+			var paired protocol.Paired
+			if stage == "code" || stage == "two codes" {
+				paired = phoneScans(t, fake, p)
 				app.progress("code")
 			}
-			if stage == "garbage" {
+			switch stage {
+			case "garbage":
 				app.send(`{"op":"status"}`)
-			} else {
+			case "early code":
+				app.send(`{"op":"pair_code","value":"123456"}`)
+			case "two codes":
+				// In one write, so the second arrives before anyone asks for it.
+				code := `{"op":"pair_code","value":"` + wrongCode(paired.SAS) + `"}`
+				app.send(code + "\n" + code)
+			default:
 				_ = app.conn.Close()
 			}
 			assertNotPaired(t, fake, p.M)
@@ -285,6 +294,51 @@ func TestPairOnlyOneAtATime(t *testing.T) {
 	if !fake.MailboxExists(p.M) {
 		t.Fatal("la segunda conexión cortó la primera")
 	}
+}
+
+// Canceling and starting again at once must not answer "pair_busy" while the
+// previous mailbox is being deleted.
+func TestPairAgainRightAfterCanceling(t *testing.T) {
+	fake, sock := pairServer(t)
+	first := dialPair(t, sock)
+	first.startedQR()
+	fake.SetHook(func(_ http.ResponseWriter, r *http.Request) bool {
+		if r.Method == http.MethodDelete {
+			time.Sleep(300 * time.Millisecond)
+		}
+		return false
+	})
+	_ = first.conn.Close()
+	dialPair(t, sock).startedQR()
+}
+
+func TestPairWorkerFull(t *testing.T) {
+	for retryAfter, want := range map[string]string{"60": "worker_busy", "40000": "worker_full"} {
+		fake, sock := pairServer(t)
+		fake.SetHook(func(w http.ResponseWriter, _ *http.Request) bool {
+			w.Header().Set("Retry-After", retryAfter)
+			w.WriteHeader(http.StatusTooManyRequests)
+			return true
+		})
+		if resp := dialPair(t, sock).response(); resp.OK || resp.Error != want {
+			t.Fatalf("Retry-After %s: %+v", retryAfter, resp)
+		}
+	}
+}
+
+// A client that writes a lot and leaves must not keep its reader alive.
+func TestConnectionReadersEnd(t *testing.T) {
+	_, sock := pairServer(t)
+	before := runtime.NumGoroutine()
+	for range 30 {
+		conn, err := net.Dial("unix", sock)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = conn.Write([]byte(`{"op":"watch"}` + "\n" + strings.Repeat("x\n", 200)))
+		_ = conn.Close()
+	}
+	waitFor(t, func() bool { return runtime.NumGoroutine() <= before+3 }, "el fin de los lectores")
 }
 
 func TestPairRefusedBeforeCreatingMailbox(t *testing.T) {

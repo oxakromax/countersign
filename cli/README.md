@@ -23,6 +23,7 @@ GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build -o /tmp/csign-mac ./cmd/csign
 csign emparejar
 # Con un Worker propio:
 csign emparejar --url https://worker.example
+# O para todo, también el agente y la app de escritorio: CSIGN_WORKER_URL=https://worker.example
 
 # Pedir un secreto y entregarlo por variable de entorno al comando aprobado.
 csign pedir --motivo "publicar el paquete" --env NPM_TOKEN -- npm publish

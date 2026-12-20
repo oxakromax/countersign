@@ -4,8 +4,9 @@
 #   scripts/llave-firma.sh crear      crea la llave y la guarda en Bitwarden (una sola vez)
 #   scripts/llave-firma.sh compilar   compila el APK release firmado con esa llave
 #
-# La llave y su contraseña solo tocan el disco en /run/user (memoria) mientras dura
-# el comando; al terminar se borran, igual que android/key.properties.
+# La llave solo se escribe en /run/user (memoria). Gradle lee la contraseña de
+# android/key.properties, que sí está en el disco mientras compila (modo 600). Los
+# dos se borran al terminar.
 set -euo pipefail
 
 ITEM="Visto Bueno - llave de firma Android"

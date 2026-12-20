@@ -50,7 +50,11 @@ export async function api(
   path: string,
   init: RequestInit = {},
 ): Promise<Response> {
-  return SELF.fetch(`${BASE_URL}${path}`, init);
+  // Cada petición sale de otra IP, salvo que la prueba fije una: si no, se
+  // sumarían todas en el cupo por IP.
+  const headers = new Headers(init.headers);
+  if (!headers.has("cf-connecting-ip")) headers.set("cf-connecting-ip", randomIp());
+  return SELF.fetch(`${BASE_URL}${path}`, { ...init, headers });
 }
 
 export interface TestMailbox {

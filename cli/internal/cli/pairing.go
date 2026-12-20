@@ -45,7 +45,7 @@ No hace falta cuenta ni registro. Después de publicar la revelación, pide
 escribir el código de 6 dígitos que muestra el celular (nunca muestra el del
 PC). Tras 3 códigos equivocados borra el buzón. Si se rechaza, falla o se
 interrumpe, también borra el buzón y el QR de la pantalla.
-`, pairing.DefaultURL)
+`, a.deps.DefaultURL)
 }
 
 func outputIsTerminal(w io.Writer) bool {
@@ -132,14 +132,16 @@ func (a *app) runPair(args []string) int {
 	if !a.streams.Terminal.Interactive() {
 		return a.fail(ExitUsage, "emparejar requiere una terminal interactiva para confirmar el emparejamiento.")
 	}
-	if err := pairing.CheckAvailable(); err != nil {
-		return a.fail(pairExitCode(err), "%s", err.Error())
-	}
-
 	ctx, cancel := context.WithCancel(context.Background())
 	watcher := sigwatch.New(cancel)
 	defer watcher.Stop()
 	defer cancel()
+	if err := pairing.CheckAvailable(ctx); err != nil {
+		if sig := watcher.Pending(); sig != nil {
+			return sigwatch.ExitCodeForSignal(sig)
+		}
+		return a.fail(pairExitCode(err), "%s", err.Error())
+	}
 
 	client, err := workerClient(normalizedURL, a.deps)
 	if err != nil {

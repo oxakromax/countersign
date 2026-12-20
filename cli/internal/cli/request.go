@@ -862,6 +862,7 @@ func (a *app) executeRequest(opts requestOptions) int {
 	}
 
 	var waitBackoff time.Duration
+	pendingDelay := a.deps.PendingDelay
 	for {
 		if sig := watcher.Pending(); sig != nil {
 			return sigwatch.ExitCodeForSignal(sig)
@@ -872,6 +873,7 @@ func (a *app) executeRequest(opts requestOptions) int {
 		if a.deps.Now().Unix() >= pending.Expires {
 			return a.fail(ExitExpired, "La solicitud venció.")
 		}
+		asked := time.Now()
 		res, isPending, err := client.GetResponse(pollCtx, ident.PCToken, cfg.Mailbox, pending.ID)
 		if err != nil {
 			if code, ok := checkLocal(); ok {
@@ -938,7 +940,14 @@ func (a *app) executeRequest(opts requestOptions) int {
 		}
 		waitBackoff = 0
 		if isPending {
-			if err := a.sleep(pollCtx, a.deps.PendingDelay); err != nil {
+			// Un 204 inmediato es que el Worker ya no espera por este buzón: se
+			// consulta cada vez más espaciado para no gastar el cupo.
+			if time.Since(asked) < time.Second {
+				pendingDelay = min(2*pendingDelay, 4*time.Second)
+			} else {
+				pendingDelay = a.deps.PendingDelay
+			}
+			if err := a.sleep(pollCtx, pendingDelay); err != nil {
 				if code, ok := checkLocal(); ok {
 					return code
 				}

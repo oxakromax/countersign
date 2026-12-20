@@ -54,9 +54,15 @@ el sondeo de emparejamiento cada dos segundos y varios celulares consultando cad
 `POST /v1/mailboxes` no pide credencial, para que cualquiera pueda emparejar sin cuenta. El ID del buzón son 16 bytes
 aleatorios, así que dos personas no chocan, y solo lo usa quien tiene sus tokens. Lo que hay que cuidar es el gasto:
 
-- 10 buzones por minuto por IP (`ENROLL_RATE_LIMITER`; en IPv6 cuenta la red /64).
+- 10 buzones por minuto por IP (`ENROLL_RATE_LIMITER`; en IPv6 cuenta la red /64) y 30 por día. El cupo diario guarda
+  un hash de la IP con una sal que se borra cada día.
 - 30 por minuto y 2.000 por día en todo el Worker (`EnrollLimiter`). Al llegar al tope no se pueden crear buzones
   nuevos, pero los ya emparejados siguen funcionando.
+- 120 peticiones por minuto por IP en el resto de la API (`IP_RATE_LIMITER`).
+- Cada buzón: 4 esperas a la vez y 2 horas de espera al día, porque esperar mantiene el objeto en memoria.
+
+Ninguno evita que se gaste la cuota diaria de peticiones de la cuenta, que Cloudflare cuenta antes de ejecutar el Worker. Si
+vas a abrir tu Worker a otras personas, agrega una regla de límite en el WAF de tu zona y una alerta de uso.
 
 ## Página de instalación
 

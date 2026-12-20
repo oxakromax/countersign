@@ -77,6 +77,7 @@ type Server struct {
 	connMu sync.Mutex
 	conns  map[net.Conn]struct{}
 	wg     sync.WaitGroup
+	ctx    context.Context // ends with Serve; for work that outlives a connection
 }
 
 // NewServer resolves paths and creates the in-memory state without listening.
@@ -135,6 +136,7 @@ func Serve(ctx context.Context, opts Options) error {
 // Serve starts listening on the private Unix socket and blocks until ctx is
 // canceled.
 func (s *Server) Serve(ctx context.Context) error {
+	s.ctx = ctx
 	l, err := s.listen()
 	if err != nil {
 		return err
@@ -326,6 +328,8 @@ type connLine struct {
 }
 
 func (s *Server) handleConn(ctx context.Context, conn *net.UnixConn) {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel() // also ends the reader below
 	defer s.wg.Done()
 	defer s.untrackConn(conn)
 	defer conn.Close()

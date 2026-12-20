@@ -346,18 +346,24 @@ func TestPairingKeyringUnavailable(t *testing.T) {
 }
 
 func TestPairingTooManyMailboxes(t *testing.T) {
+	for retryAfter, want := range map[string]string{"": "en un minuto", "60": "en un minuto", "61": "en 2 minutos", "40000": "en 12 horas"} {
+		t.Run(want, func(t *testing.T) { testTooManyMailboxes(t, retryAfter, want) })
+	}
+}
+
+func testTooManyMailboxes(t *testing.T, retryAfter, want string) {
 	fake, deps, term, _ := pairingSetup(t)
 	fake.SetHook(func(w http.ResponseWriter, r *http.Request) bool {
 		if r.Method != http.MethodPost {
 			return false
 		}
-		w.Header().Set("Retry-After", "60")
+		w.Header().Set("Retry-After", retryAfter)
 		w.WriteHeader(http.StatusTooManyRequests)
 		_, _ = w.Write([]byte(`{"error":"rate_limited"}`))
 		return true
 	})
 	res := runCLI(t, []string{"emparejar", "--url", fake.URL()}, term, deps)
-	if res.code != ExitNetwork || !strings.Contains(res.err, "espera un minuto") {
+	if res.code != ExitNetwork || !strings.Contains(res.err, want) {
 		t.Fatalf("código %d, err=%q", res.code, res.err)
 	}
 	if strings.Contains(res.err, "Aviso") {

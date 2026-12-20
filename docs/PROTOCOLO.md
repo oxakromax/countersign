@@ -241,7 +241,7 @@ La app abre una conexión aparte y la mantiene mientras dura el emparejamiento:
 ```
 
 El agente responde `{"ok":true}` cuando el buzón existe, o un error: `pair_busy` (ya hay otro en curso), `paired`,
-`keyring`, `network`, `worker_busy` o `internal`. Después solo escribe eventos `pair`:
+`keyring`, `network`, `worker_busy` (esperar unos minutos), `worker_full` (esperar horas) o `internal`. Después solo escribe eventos `pair`:
 
 ```json
 {"event":"pair","pair":{"state":"qr","uri":"countersign://pair?d=…","expires":"2026-12-20T12:05:00Z"}}
@@ -253,7 +253,7 @@ El agente responde `{"ok":true}` cuando el buzón existe, o un error: `pair_busy
 - Con cada `code`, la app manda `{"op":"pair_code","value":"123456"}`. Si no coincide y quedan intentos, llega otro `code`
   con `left` menor. El agente nunca dice cuál era el código.
 - `reason` es uno de los errores de arriba o `expired`, `verification` o `denied`. El buzón se borra antes de avisar `failed`.
-- Cerrar la conexión, o escribir cualquier otra cosa, cancela y borra el buzón.
+- Cerrar la conexión, escribir cualquier otra cosa o mandar un código que el agente no pidió cancela y borra el buzón.
 - El QR contiene `S`: va solo por esta conexión, nunca a las `watch`, y no se registra.
 - Al terminar bien, el agente olvida lo recordado del celular anterior. `status` informa `paired` y `phone`.
 
@@ -294,13 +294,17 @@ JSON, `Authorization: Bearer <token>`. Errores: `{"error":"codigo"}`. Cuerpo má
 | `GET /v1/mailboxes/:m/requests/:id/response?wait=0..25` | PC | 200 `{body, alg, sig}`; 204 si sigue pendiente; 410 si venció; 404 si no existe |
 | `DELETE /v1/mailboxes/:m/requests/:id` | PC | → 204 (confirma recepción o cancela) |
 
+`wait` es una petición, no una garantía: un buzón tiene como máximo 4 esperas a la vez y 2 horas de espera por día (UTC). Al pasarse,
+el Worker contesta 204 de inmediato y el PC consulta cada vez más espaciado, hasta cada 4 s.
+
 `body` es b64(`B`), `box` es b64 y `sig` es b64. Límites: vigencia de 30 a 900 s (el Worker tolera 5 s de diferencia de reloj), 10 pendientes por buzón.
 Al vencer, una alarma borra la solicitud y su respuesta. Emparejamiento sin confirmar en 5 minutos: se borra
 el buzón. Al confirmar se borran `pairToken`, la oferta y lo revelado. 401 para token ausente o inválido **y también** para buzón inexistente, sin distinguirlos.
 
 Crear un buzón no pide credencial: el ID son 16 bytes aleatorios del PC y solo lo usa quien tiene sus tokens. Se limita
-a 10 por minuto por IP (en IPv6, por /64) y a 30 por minuto y 2.000 por día en todo el Worker; al pasarse responde 429
-con `Retry-After`. Las demás rutas también se limitan por IP antes de llegar al buzón, y un buzón confirmado que nadie
+a 10 por minuto y 30 por día por IP (en IPv6, por /64) y a 30 por minuto y 2.000 por día en todo el Worker; al pasarse responde 429
+con `Retry-After`. Exige `Content-Type: application/json` (si no, 415), para que una página web ajena no pueda crear buzones desde
+el navegador de quien la visita. Las demás rutas también se limitan por IP antes de llegar al buzón, y un buzón confirmado que nadie
 usa en 180 días se borra.
 
 Push (FCM, opcional): mensaje de datos `{"m":mailbox,"id":id}`, prioridad alta, TTL hasta el vencimiento. Nunca

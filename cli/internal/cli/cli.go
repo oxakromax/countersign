@@ -173,7 +173,7 @@ func productionDeps() *Deps {
 	d.NoticeDelay = 8 * time.Second
 	d.Agent = agentBridge{}
 	d.Local = agentBridge{}
-	d.DefaultURL = pairing.DefaultURL
+	d.DefaultURL = pairing.WorkerURL()
 	d.PairingChanged = agentBridge{}.pairingChanged
 	return d
 }

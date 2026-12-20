@@ -8,10 +8,13 @@ import {
   ABANDONED_AFTER_SECONDS,
   ACTIVITY_TOUCH_INTERVAL_SECONDS,
   CREATE_MAX_PER_DAY,
+  CREATE_MAX_PER_DAY_PER_IP,
   CREATE_MAX_PER_MINUTE,
   MAX_BODY_BYTES,
+  MAX_CONCURRENT_WAITS,
   MAX_PENDING_REQUESTS,
   RATE_LIMIT_MAX,
+  WAIT_BUDGET_MS_PER_DAY,
 } from "../src/limits";
 import {
   BASE_URL,
@@ -998,6 +1001,67 @@ describe("API del Worker", () => {
     ).toBe(0);
   });
 
+  it("acota las esperas simultáneas y el tiempo de espera diario de un buzón", async () => {
+    const mailbox = await createConfirmedMailbox();
+    const request = await postRequest(mailbox);
+    const path = `/v1/mailboxes/${mailbox.mailbox}/requests/${request.body.id}/response?wait=`;
+    const get = (wait: number): Promise<Response> => api(`${path}${wait}`, { headers: mailbox.pcHeaders });
+    const waiting = Array.from({ length: MAX_CONCURRENT_WAITS }, () => get(25));
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    let started = Date.now();
+    expect((await get(25)).status).toBe(204);
+    expect(Date.now() - started).toBeLessThan(2000);
+    expect((await putResponse(mailbox, request.body.id, vectors.approve)).status).toBe(204);
+    for (const response of await Promise.all(waiting)) expect(response.status).toBe(200);
+
+    const waited = (): Promise<{ start: number; count: number } | undefined> =>
+      withMailboxDo(mailbox.mailbox, (_instance, state) => state.storage.kv.get("waited"));
+    const used = await waited();
+    expect(used!.count).toBeGreaterThanOrEqual(MAX_CONCURRENT_WAITS * 50);
+
+    // Sin cupo responde al tiro, pero la respuesta del celular sigue llegando.
+    const next = await postRequest(mailbox);
+    const nextPath = `/v1/mailboxes/${mailbox.mailbox}/requests/${next.body.id}/response?wait=`;
+    await withMailboxDo(mailbox.mailbox, (_instance, state) =>
+      state.storage.kv.put("waited", { start: used!.start, count: WAIT_BUDGET_MS_PER_DAY }),
+    );
+    started = Date.now();
+    expect((await api(`${nextPath}10`, { headers: mailbox.pcHeaders })).status).toBe(204);
+    expect(Date.now() - started).toBeLessThan(2000);
+    expect((await putResponse(mailbox, next.body.id, vectors.approve)).status).toBe(204);
+    expect((await api(`${nextPath}10`, { headers: mailbox.pcHeaders })).status).toBe(200);
+
+    // Al día siguiente vuelve a esperar.
+    const another = await postRequest(mailbox);
+    await withMailboxDo(mailbox.mailbox, (_instance, state) =>
+      state.storage.kv.put("waited", { start: used!.start - 86_400_000, count: WAIT_BUDGET_MS_PER_DAY }),
+    );
+    started = Date.now();
+    const again = await api(
+      `/v1/mailboxes/${mailbox.mailbox}/requests/${another.body.id}/response?wait=1`,
+      { headers: mailbox.pcHeaders },
+    );
+    expect(again.status).toBe(204);
+    expect(Date.now() - started).toBeGreaterThanOrEqual(800);
+  });
+
+  it("no deja datos en un buzón borrado durante una espera", async () => {
+    const mailbox = await createConfirmedMailbox();
+    const request = await postRequest(mailbox);
+    const waiting = api(
+      `/v1/mailboxes/${mailbox.mailbox}/requests/${request.body.id}/response?wait=25`,
+      { headers: mailbox.pcHeaders },
+    );
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(
+      (await api(`/v1/mailboxes/${mailbox.mailbox}`, { method: "DELETE", headers: mailbox.pcHeaders })).status,
+    ).toBe(204);
+    await waiting;
+    expect(
+      await withMailboxDo(mailbox.mailbox, (_instance, state) => [...state.storage.kv.list()].length),
+    ).toBe(0);
+  });
+
   it("despierta la espera al cancelar la solicitud con DELETE", async () => {
     const mailbox = await createConfirmedMailbox();
     const request = await postRequest(mailbox);
@@ -1357,6 +1421,59 @@ describe("API del Worker", () => {
       state.storage.kv.get<{ count: number }>("day"),
     );
     expect(counted?.count).toBe(11);
+  });
+
+  it("limita los buzones que crea una misma IP en el día, sin guardar la IP", async () => {
+    const limiter = env.ENROLL_LIMITER.get(env.ENROLL_LIMITER.idFromName("enroll"));
+    const freeMinute = (): Promise<void> =>
+      runInDurableObject(limiter, (_instance, state) => {
+        state.storage.kv.delete("minute");
+      });
+    const ip = randomIp();
+    for (let i = 0; i < CREATE_MAX_PER_DAY_PER_IP; i++) {
+      await freeMinute();
+      expect((await limiter.consume(ip)).retryAfter).toBe(0);
+    }
+    await freeMinute();
+    const limited = await limiter.consume(ip);
+    expect(limited.retryAfter).toBeGreaterThan(0);
+    expect(limited.retryAfter).toBeLessThanOrEqual(86_400);
+    expect((await limiter.consume(randomIp())).retryAfter).toBe(0);
+    await runInDurableObject(limiter, (_instance, state) => {
+      expect(state.storage.kv.get<{ count: number }>("day")?.count).toBe(CREATE_MAX_PER_DAY_PER_IP + 1);
+      expect(JSON.stringify([...state.storage.kv.list()])).not.toContain(ip);
+      // Al cambiar el día se borran la sal y los hash.
+      const salt = state.storage.kv.get<{ start: number; value: string }>("salt")!;
+      state.storage.kv.put("salt", { ...salt, start: salt.start - 86_400_000 });
+    });
+    expect((await limiter.consume(ip)).retryAfter).toBe(0);
+    await runInDurableObject(limiter, (_instance, state) => {
+      expect([...state.storage.kv.list({ prefix: "ip:" })]).toHaveLength(1);
+    });
+  });
+
+  it("no crea buzones desde el formulario o fetch sin CORS de otra página", async () => {
+    const before = (await listDurableObjectIds(env.MAILBOX)).length;
+    for (const type of ["text/plain", "application/x-www-form-urlencoded", "text/plain; x=application/json"]) {
+      const response = await api("/v1/mailboxes", {
+        method: "POST",
+        headers: { ...enrollHeaders(), "content-type": type },
+        body: await newMailboxBody(),
+      });
+      await expectJsonError(response, 415, "unsupported_media_type");
+    }
+    const preflight = await api("/v1/mailboxes", {
+      method: "OPTIONS",
+      headers: { origin: "https://otra.example", "access-control-request-method": "POST" },
+    });
+    expect(preflight.headers.get("access-control-allow-origin")).toBeNull();
+    expect((await listDurableObjectIds(env.MAILBOX)).length).toBe(before);
+    const withCharset = await api("/v1/mailboxes", {
+      method: "POST",
+      headers: { ...enrollHeaders(), "content-type": "application/json; charset=utf-8" },
+      body: await newMailboxBody(),
+    });
+    expect(withCharset.status).toBe(201);
   });
 
   it("limita los buzones de todo el Worker por minuto y por día, sin crear el sobrante", async () => {

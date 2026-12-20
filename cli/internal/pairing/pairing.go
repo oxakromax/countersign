@@ -5,6 +5,7 @@
 package pairing
 
 import (
+	"bytes"
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
@@ -12,9 +13,12 @@ import (
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
+	"os"
 	"strings"
+	"sync/atomic"
 	"time"
 	"unicode"
 
@@ -30,7 +34,29 @@ const (
 	MaxCodeAttempts = 3
 
 	maxDuration = 5 * time.Minute
+	// closeTimeout is how long Close waits for the Worker to delete the mailbox.
+	closeTimeout = 3 * time.Second
+	// The keyring may be showing a prompt to unlock it: give the person time,
+	// but never wait forever.
+	keyringTimeout = 2 * time.Minute
+	lockTimeout    = 5 * time.Second
 )
+
+// Replaced by the tests to play a keyring that does not answer.
+var (
+	checkKeyring  = config.CheckKeyring
+	saveSecrets   = config.SaveSecrets
+	deleteSecrets = config.DeleteSecrets
+)
+
+// WorkerURL is the Worker used when no URL is given: the public one, or the one
+// in CSIGN_WORKER_URL for whoever runs their own.
+func WorkerURL() string {
+	if own := strings.TrimSpace(os.Getenv("CSIGN_WORKER_URL")); own != "" {
+		return own
+	}
+	return DefaultURL
+}
 
 // Kind classifies a failure so each caller can map it to an exit code or text.
 type Kind int
@@ -58,13 +84,18 @@ const (
 type Error struct {
 	Kind Kind
 	Msg  string
+	// RetryAfter is how long the Worker asked to wait (KindBusy), if it said so.
+	RetryAfter time.Duration
 }
 
 func (e *Error) Error() string { return e.Msg }
 
 func fail(kind Kind, msg string) error { return &Error{Kind: kind, Msg: msg} }
 
-var errExpired = fail(KindExpired, "El emparejamiento venció.")
+var (
+	errExpired  = fail(KindExpired, "El emparejamiento venció.")
+	errCanceled = fail(KindLocal, "Emparejamiento cancelado; se borró el buzón.")
+)
 
 // Payload is the JSON inside the QR code.
 type Payload struct {
@@ -111,14 +142,25 @@ type Session struct {
 
 // CheckAvailable reports whether this PC can be paired now: it has no pairing
 // and its keyring answers.
-func CheckAvailable() error {
+func CheckAvailable(ctx context.Context) error {
 	if err := checkUnpaired(); err != nil {
 		return err
 	}
-	if err := config.CheckKeyring(); err != nil {
-		return fail(KindKeyring, "El llavero no está disponible; no se puede emparejar sin él.")
+	done := make(chan error, 1)
+	go func(check func() error) { done <- check() }(checkKeyring)
+	timeout := time.NewTimer(keyringTimeout)
+	defer timeout.Stop()
+	select {
+	case err := <-done:
+		if err != nil {
+			return fail(KindKeyring, "El llavero no está disponible; no se puede emparejar sin él.")
+		}
+		return nil
+	case <-timeout.C:
+		return fail(KindKeyring, "El llavero no respondió; desbloquéalo y vuelve a intentarlo.")
+	case <-ctx.Done():
+		return fail(KindLocal, "Emparejamiento cancelado.")
 	}
-	return nil
 }
 
 func checkUnpaired() error {
@@ -188,7 +230,8 @@ func (s *Session) start(ctx context.Context) error {
 			return fail(KindNetwork, "No se pudo crear el buzón en el Worker.")
 		}
 		if apiErr.Status == http.StatusTooManyRequests {
-			return fail(KindBusy, "Se crearon demasiados emparejamientos seguidos; espera un minuto y vuelve a intentarlo.")
+			return &Error{Kind: KindBusy, RetryAfter: apiErr.RetryAfter,
+				Msg: "El Worker recibió demasiados emparejamientos; vuelve a intentarlo " + inAbout(apiErr.RetryAfter) + "."}
 		}
 		return fail(KindNetwork, "No se pudo crear el buzón en el Worker.")
 	}
@@ -240,7 +283,7 @@ func (s *Session) WaitPhone(ctx context.Context) error {
 					wait = apiErr.RetryAfter
 				}
 			default:
-				return apiFailure(apiErr, "El Worker respondió con un error al consultar el emparejamiento.")
+				return s.apiFailure(apiErr, "El Worker respondió con un error al consultar el emparejamiento.")
 			}
 		}
 		if pending {
@@ -265,7 +308,7 @@ func (s *Session) WaitPhone(ctx context.Context) error {
 	if err := s.opts.Client.RevealPairing(ctx, s.pcToken, s.mailbox, reveal); err != nil {
 		var apiErr *worker.APIError
 		if errors.As(err, &apiErr) {
-			return apiFailure(apiErr, "No se pudo publicar la revelación en el Worker.")
+			return s.apiFailure(apiErr, "No se pudo publicar la revelación en el Worker.")
 		}
 		return fail(KindNetwork, "No se pudo publicar la revelación en el Worker.")
 	}
@@ -308,24 +351,36 @@ func (s *Session) Finish(ctx context.Context) error {
 	if err != nil {
 		return fail(KindVerification, "La clave pública del celular no es válida.")
 	}
-	// The terminal and the desktop app may have been pairing at the same time.
+	// The terminal and the desktop app may have been pairing at the same time:
+	// only one at a time checks that there is no pairing and stores its own.
+	lockCtx, cancel := context.WithTimeout(ctx, lockTimeout)
+	release, err := config.LockPairing(lockCtx)
+	cancel()
+	if err != nil {
+		if ctx.Err() != nil {
+			return errCanceled
+		}
+		if errors.Is(err, config.ErrPairingLocked) {
+			return fail(KindPaired, "Otro emparejamiento se está guardando en este PC.")
+		}
+		return fail(KindLocal, "No se pudo guardar la configuración local.")
+	}
 	if err := checkUnpaired(); err != nil {
+		release()
 		return err
 	}
 	if err := s.opts.Client.ConfirmPairing(ctx, s.pcToken, s.mailbox, protocol.TokenHash(keys.PhoneToken)); err != nil {
+		release()
+		if ctx.Err() != nil {
+			return errCanceled
+		}
 		var apiErr *worker.APIError
-		if errors.As(err, &apiErr) && apiErr.Status == http.StatusGone {
-			return errExpired
+		if errors.As(err, &apiErr) {
+			return s.apiFailure(apiErr, "No se pudo confirmar el emparejamiento en el Worker.")
 		}
 		return fail(KindNetwork, "No se pudo confirmar el emparejamiento en el Worker.")
 	}
-	if ctx.Err() != nil {
-		return fail(KindLocal, "Emparejamiento cancelado; se borró el buzón.")
-	}
-	if err := config.SaveSecrets(s.paired.Root, s.pcPriv.Seed(), s.pcToken); err != nil {
-		return fail(KindKeyring, "No se pudieron guardar los secretos en el llavero.")
-	}
-	if err := config.SaveConfig(config.Config{
+	if err := s.store(ctx, release, config.Config{
 		Version:   1,
 		URL:       s.opts.URL,
 		Mailbox:   s.mailbox,
@@ -334,16 +389,58 @@ func (s *Session) Finish(ctx context.Context) error {
 		PhoneName: s.offer.Name,
 		PhoneSPKI: protocol.B64(spki),
 	}); err != nil {
-		_ = config.DeleteSecrets()
-		return fail(KindLocal, "No se pudo guardar la configuración local.")
+		return err
 	}
 	s.remote = false
 	return nil
 }
 
+// store saves the keys and then the configuration, and releases the lock when
+// it is really over. The keyring cannot be interrupted: if it does not answer in
+// time, store returns and whatever the keyring saves later is deleted.
+func (s *Session) store(ctx context.Context, release func(), cfg config.Config) error {
+	root, seed, token := bytes.Clone(s.paired.Root), s.pcPriv.Seed(), s.pcToken
+	var decided atomic.Bool // set by whoever decides first: save or give up
+	done := make(chan error, 1)
+	go func() {
+		defer release()
+		defer clear(root)
+		defer clear(seed)
+		if err := saveSecrets(root, seed, token); err != nil {
+			done <- fail(KindKeyring, "No se pudieron guardar los secretos en el llavero.")
+			return
+		}
+		if !decided.CompareAndSwap(false, true) {
+			_ = deleteSecrets()
+			return
+		}
+		if err := config.SaveConfig(cfg); err != nil {
+			_ = deleteSecrets()
+			done <- fail(KindLocal, "No se pudo guardar la configuración local.")
+			return
+		}
+		done <- nil
+	}()
+	timeout := time.NewTimer(keyringTimeout)
+	defer timeout.Stop()
+	gaveUp := errCanceled
+	select {
+	case err := <-done:
+		return err
+	case <-timeout.C:
+		gaveUp = fail(KindKeyring, "El llavero no respondió; desbloquéalo y vuelve a intentarlo.")
+	case <-ctx.Done():
+	}
+	if decided.CompareAndSwap(false, true) {
+		return gaveUp
+	}
+	return <-done
+}
+
 // Close wipes the keys in memory and, unless Finish succeeded, deletes the
-// mailbox. The error only means the mailbox may still be in the Worker, where
-// it expires by itself.
+// mailbox. On error the mailbox may still be in the Worker: Close can be called
+// again to retry. One never confirmed expires by itself after five minutes; one
+// confirmed without this PC knowing it, after 180 days without use.
 func (s *Session) Close() error {
 	clear(s.pcPriv)
 	clear(s.paired.Root)
@@ -354,17 +451,38 @@ func (s *Session) Close() error {
 	if !s.remote {
 		return nil
 	}
-	s.remote = false
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), closeTimeout)
 	defer cancel()
-	return s.opts.Client.DeleteMailbox(ctx, s.pcToken, s.mailbox)
+	err := s.opts.Client.DeleteMailbox(ctx, s.pcToken, s.mailbox)
+	var apiErr *worker.APIError
+	if errors.As(err, &apiErr) && apiErr.Status == http.StatusUnauthorized {
+		err = nil // It is already gone.
+	}
+	s.remote = err != nil
+	return err
 }
 
-func apiFailure(err *worker.APIError, msg string) error {
+// inAbout says when to try again, rounding up.
+func inAbout(d time.Duration) string {
+	switch {
+	case d <= time.Minute:
+		return "en un minuto"
+	case d <= 90*time.Minute:
+		return fmt.Sprintf("en %d minutos", int((d+time.Minute-1)/time.Minute))
+	default:
+		return fmt.Sprintf("en %d horas", int((d+time.Hour-1)/time.Hour))
+	}
+}
+
+func (s *Session) apiFailure(err *worker.APIError, msg string) error {
 	switch err.Status {
 	case http.StatusGone:
 		return errExpired
 	case http.StatusUnauthorized:
+		// The Worker answers 401 for a mailbox it already deleted.
+		if !s.opts.Now().Before(s.deadline.Add(-5 * time.Second)) {
+			return errExpired
+		}
 		return fail(KindNetwork, "El Worker rechazó el token del buzón.")
 	}
 	return fail(KindNetwork, msg)

@@ -26,9 +26,17 @@ El celular sabe que el PC confirmó porque lo dice el Worker. Si miente, la app 
 el Worker no obtiene ninguna llave.
 
 **Alta abierta:** cualquiera puede crear un buzón, sin cuenta ni token. Un buzón ajeno no da acceso al tuyo: cada uno tiene
-sus propios tokens, y los IDs son de 128 bits al azar. El riesgo es el abuso del servicio. Hay topes por IP y globales, y
-el buzón sin terminar de emparejar se borra solo. Quien reparta el ataque entre muchas IP puede agotar el tope global y
-dejar a otros sin emparejar por un rato, pero no afecta a los ya emparejados.
+sus propios tokens, y los IDs son de 128 bits al azar. El riesgo es que abusen del servicio. Hay topes por IP, por buzón y
+globales, y el buzón sin terminar de emparejar se borra solo. Esos topes frenan a un curioso, **no un ataque dedicado**:
+
+- Agotar el tope global de buzones nuevos deja a otros sin emparejar hasta el día siguiente.
+- Toda petición a la dirección cuenta para la cuota diaria de la cuenta de Cloudflare, aunque el Worker la rechace. Con
+  suficientes peticiones, o muchos buzones propios esperando, alguien puede agotarla y dejar **sin servicio a todos, también a
+  los ya emparejados**, hasta que se renueve. No expone secretos ni aprueba nada: las solicitudes fallan o vencen.
+
+Quien opere un Worker público debería poner una alerta de uso y una regla de límite en el firewall (WAF) de su zona, que
+corta antes de gastar la cuota. Quien no quiera depender del público puede usar el suyo: `csign emparejar --url`, o la
+variable `CSIGN_WORKER_URL` para el agente y la app de escritorio.
 
 **Instalar la app:** la página de descarga y el APK salen del mismo Worker. Quien controle el dominio o la cuenta de
 Cloudflare puede ofrecer una app falsa a quien instale **por primera vez**; la huella del certificado que muestra la página
