@@ -1,10 +1,9 @@
-import { constantTimeEqual, hashToken, randomToken, sha256Bytes } from "./crypto";
+import { hashToken, randomToken } from "./crypto";
 import { handleInstall, isInstallPath } from "./install";
 import {
   IP_RATE_LIMIT_PERIOD_SECONDS,
   MAX_BODY_BYTES,
   MAX_WAIT_SECONDS,
-  MIN_ENROLL_TOKEN_LENGTH,
 } from "./limits";
 import { EnrollLimiter, Mailbox, type Env } from "./mailbox";
 import { getSharedNotifier } from "./notifier";
@@ -70,11 +69,6 @@ function extractBearer(request: Request): string | null {
   const token = match[1] ?? "";
   if (token.length === 0 || token.length > 4096) return null;
   return token;
-}
-
-async function matchesEnrollToken(token: string, expected: string): Promise<boolean> {
-  const [a, b] = await Promise.all([sha256Bytes(token), sha256Bytes(expected)]);
-  return constantTimeEqual(a, b);
 }
 
 type Route =
@@ -212,35 +206,28 @@ function parseWait(url: URL): { ok: true; wait: number } | { ok: false } {
   return { ok: true, wait };
 }
 
+/**
+ * Abierto a cualquiera: el ID son 16 bytes aleatorios del PC, así que no choca
+ * con otro, y el buzón solo sirve a quien tenga sus tokens. Lo que se cuida es
+ * el gasto, con topes por IP y globales.
+ */
 async function handleCreateMailbox(request: Request, env: Env): Promise<Response> {
-  const enrollToken = env.ENROLL_TOKEN;
-  if (
-    enrollToken === undefined ||
-    Array.from(enrollToken).length < MIN_ENROLL_TOKEN_LENGTH
-  ) {
-    console.warn(
-      "ENROLL_TOKEN ausente o con menos de 32 caracteres; creación de buzones deshabilitada",
-    );
-    return unauthorizedResponse();
+  if (!(await allowByIp(request, env.ENROLL_RATE_LIMITER))) {
+    return errorResponse(429, "rate_limited", {
+      "retry-after": String(IP_RATE_LIMIT_PERIOD_SECONDS),
+    });
   }
-  const token = extractBearer(request);
-  if (token === null) return unauthorizedResponse();
-  if (!(await matchesEnrollToken(token, enrollToken))) {
-    return unauthorizedResponse();
-  }
-
-  const limiter = env.ENROLL_LIMITER.get(env.ENROLL_LIMITER.idFromName("enroll"));
-  const limitResult = await limiter.consume();
-  if (!limitResult.allowed) {
-    const extra: Record<string, string> = {};
-    if (limitResult.retryAfter !== undefined) extra["retry-after"] = String(limitResult.retryAfter);
-    return errorResponse(429, "rate_limited", extra);
-  }
-
   const bodyResult = await readJsonBody(request);
   if (!bodyResult.ok) return errorResponse(bodyResult.status, bodyResult.error);
   const input = validateCreateMailboxBody(bodyResult.value);
   if (input === null) return badRequestResponse();
+
+  const limiter = env.ENROLL_LIMITER.get(env.ENROLL_LIMITER.idFromName("enroll"));
+  const { retryAfter } = await limiter.consume();
+  if (retryAfter > 0) {
+    return errorResponse(429, "rate_limited", { "retry-after": String(retryAfter) });
+  }
+
   const stub = mailboxStub(env, input.mailbox);
   const result = await stub.create({
     pcTokenHash: input.pcTokenHash,
@@ -275,15 +262,24 @@ async function sendPush(
   }
 }
 
-async function allowByIp(
-  request: Request,
-  env: Env,
-): Promise<boolean> {
-  const limiter = env.IP_RATE_LIMITER;
+/** Una red IPv6 doméstica es un /64: cambiar el resto no da un cupo nuevo. */
+export function ipKey(request: Request): string {
+  const ip = request.headers.get("cf-connecting-ip")?.trim().toLowerCase() || "unknown";
+  if (!ip.includes(":") || ip.includes(".")) return ip;
+  const [head = "", tail = ""] = ip.split("::");
+  const left = head === "" ? [] : head.split(":");
+  const right = tail === "" ? [] : tail.split(":");
+  const zeros = ip.includes("::") ? Math.max(0, 8 - left.length - right.length) : 0;
+  return `${[...left, ...Array<string>(zeros).fill("0"), ...right]
+    .slice(0, 4)
+    .map((part) => part.replace(/^0+(?=.)/, ""))
+    .join(":")}::/64`;
+}
+
+async function allowByIp(request: Request, limiter: RateLimit | undefined): Promise<boolean> {
   if (limiter === undefined) return true;
-  const ip = request.headers.get("cf-connecting-ip")?.trim() || "unknown";
   try {
-    const outcome = await limiter.limit({ key: ip });
+    const outcome = await limiter.limit({ key: ipKey(request) });
     return outcome.success !== false;
   } catch {
     return true;
@@ -471,7 +467,7 @@ export async function handleFetch(request: Request, env: Env): Promise<Response>
       if (request.method !== "GET" && request.method !== "HEAD") {
         return errorResponse(405, "method_not_allowed", { allow: "GET, HEAD" });
       }
-      if (!(await allowByIp(request, env))) {
+      if (!(await allowByIp(request, env.IP_RATE_LIMITER))) {
         return errorResponse(429, "rate_limited", {
           "retry-after": String(IP_RATE_LIMIT_PERIOD_SECONDS),
         });
@@ -487,7 +483,7 @@ export async function handleFetch(request: Request, env: Env): Promise<Response>
       return errorResponse(404, "not_found");
     }
     routeName = match.route.name;
-    if (!(await allowByIp(request, env))) {
+    if (!(await allowByIp(request, env.IP_RATE_LIMITER))) {
       return errorResponse(429, "rate_limited", {
         "retry-after": String(IP_RATE_LIMIT_PERIOD_SECONDS),
       });

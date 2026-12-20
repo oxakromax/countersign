@@ -1,7 +1,5 @@
 export const MAX_BODY_BYTES = 64 * 1024;
 
-export const MIN_ENROLL_TOKEN_LENGTH = 32;
-
 export const PAIRING_TTL_SECONDS = 5 * 60;
 export const REQUEST_MIN_TTL_SECONDS = 30;
 export const REQUEST_MAX_TTL_SECONDS = 900;
@@ -12,8 +10,13 @@ export const MAX_WAIT_SECONDS = 25;
 
 export const RATE_LIMIT_MAX = 60;
 export const RATE_WINDOW_MS = 60_000;
-export const CREATE_RATE_LIMIT_MAX = 20;
-export const CREATE_RATE_WINDOW_MS = 60_000;
+/**
+ * Crear buzones no pide credencial. Estos topes son de todo el Worker y van
+ * después del tope por IP: el diario evita que alguien con muchas IP gaste la
+ * cuota de la cuenta, que comparten los buzones ya emparejados.
+ */
+export const CREATE_MAX_PER_MINUTE = 30;
+export const CREATE_MAX_PER_DAY = 2000;
 export const IP_RATE_LIMIT_PERIOD_SECONDS = 60;
 
 export const ABANDONED_AFTER_SECONDS = 180 * 24 * 60 * 60;

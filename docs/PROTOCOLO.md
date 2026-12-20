@@ -253,7 +253,7 @@ JSON, `Authorization: Bearer <token>`. Errores: `{"error":"codigo"}`. Cuerpo má
 
 | Método y ruta | Token | Cuerpo → respuesta |
 |---|---|---|
-| `POST /v1/mailboxes` | `ENROLL_TOKEN` | `{mailbox, pcTokenHash, pairTokenHash}` → 201 `{pairingExpiresAt}`; 409 si existe |
+| `POST /v1/mailboxes` | ninguno | `{mailbox, pcTokenHash, pairTokenHash}` → 201 `{pairingExpiresAt}`; 409 si existe |
 | `PUT /v1/mailboxes/:m/pairing` | `pairToken` | `{spki, ephPub, name, mac, pushToken}` → 204; 409 si ya hay uno; 410 si venció |
 | `GET /v1/mailboxes/:m/pairing` | PC | 200 `{spki, ephPub, name, mac}`; 404 si aún no |
 | `PUT /v1/mailboxes/:m/pairing/reveal` | PC | `{sigPub, ephPub, nonce, name}` → 204; 409 si no hay oferta o ya se reveló |
@@ -271,8 +271,10 @@ JSON, `Authorization: Bearer <token>`. Errores: `{"error":"codigo"}`. Cuerpo má
 Al vencer, una alarma borra la solicitud y su respuesta. Emparejamiento sin confirmar en 5 minutos: se borra
 el buzón. Al confirmar se borran `pairToken`, la oferta y lo revelado. 401 para token ausente o inválido **y también** para buzón inexistente, sin distinguirlos.
 
-Un `ENROLL_TOKEN` de menos de 32 caracteres desactiva el alta. Las rutas con buzón se limitan por IP antes de llegar al
-buzón, y un buzón confirmado que nadie usa en 180 días se borra.
+Crear un buzón no pide credencial: el ID son 16 bytes aleatorios del PC y solo lo usa quien tiene sus tokens. Se limita
+a 10 por minuto por IP (en IPv6, por /64) y a 30 por minuto y 2.000 por día en todo el Worker; al pasarse responde 429
+con `Retry-After`. Las demás rutas también se limitan por IP antes de llegar al buzón, y un buzón confirmado que nadie
+usa en 180 días se borra.
 
 Push (FCM, opcional): mensaje de datos `{"m":mailbox,"id":id}`, prioridad alta, TTL hasta el vencimiento. Nunca
 lleva motivo, comando ni etiqueta. Un fallo de push no hace fallar la solicitud: devuelve `pushed:false`.

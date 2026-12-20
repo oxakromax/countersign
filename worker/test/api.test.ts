@@ -1,20 +1,22 @@
-import { env, listDurableObjectIds, reset, runDurableObjectAlarm } from "cloudflare:test";
+import { env, listDurableObjectIds, reset, runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { b64urlDecodeStrict, hashToken } from "../src/crypto";
-import { handleFetch } from "../src/index";
+import { handleFetch, ipKey } from "../src/index";
 import type { Env } from "../src/mailbox";
 import { resetSharedNotifier } from "../src/notifier";
 import {
   ABANDONED_AFTER_SECONDS,
   ACTIVITY_TOUCH_INTERVAL_SECONDS,
-  CREATE_RATE_LIMIT_MAX,
+  CREATE_MAX_PER_DAY,
+  CREATE_MAX_PER_MINUTE,
   MAX_BODY_BYTES,
   MAX_PENDING_REQUESTS,
   RATE_LIMIT_MAX,
 } from "../src/limits";
 import {
   BASE_URL,
-  ENROLL_TOKEN,
+  enrollHeaders,
+  randomIp,
   api,
   bearer,
   confirmMailbox,
@@ -189,7 +191,7 @@ describe("API del Worker", () => {
     expect(decodeJsonB64(vectors.deny.body)).toMatchObject({ id: vectors.envelope.id });
   });
 
-  it("crea buzones con ENROLL_TOKEN y rechaza conflictos y cuerpos inválidos", async () => {
+  it("crea buzones sin credencial y rechaza conflictos y cuerpos inválidos", async () => {
     const body = {
       mailbox: newId(),
       pcTokenHash: await hashTokenIndependent(newToken()),
@@ -197,7 +199,7 @@ describe("API del Worker", () => {
     };
     const created = await api("/v1/mailboxes", {
       method: "POST",
-      headers: jsonHeaders(ENROLL_TOKEN),
+      headers: enrollHeaders(),
       body: JSON.stringify(body),
     });
     expect(created.status).toBe(201);
@@ -209,29 +211,23 @@ describe("API del Worker", () => {
 
     const duplicate = await api("/v1/mailboxes", {
       method: "POST",
-      headers: jsonHeaders(ENROLL_TOKEN),
+      headers: enrollHeaders(),
       body: JSON.stringify(body),
     });
     await expectJsonError(duplicate, 409, "conflict");
 
-    const missingToken = await api("/v1/mailboxes", {
+    // Un cliente anterior todavía manda su token de inscripción: se ignora.
+    const oldClient = await api("/v1/mailboxes", {
       method: "POST",
-      headers: jsonHeaders(),
-      body: JSON.stringify(body),
+      headers: { ...enrollHeaders(), ...bearer("token-viejo") },
+      body: JSON.stringify({ ...body, mailbox: newId() }),
     });
-    await expectJsonError(missingToken, 401, "unauthorized");
-
-    const wrongToken = await api("/v1/mailboxes", {
-      method: "POST",
-      headers: jsonHeaders("otro-token"),
-      body: JSON.stringify(body),
-    });
-    await expectJsonError(wrongToken, 401, "unauthorized");
+    expect(oldClient.status).toBe(201);
 
     await expectJsonError(
       await api("/v1/mailboxes", {
         method: "POST",
-        headers: jsonHeaders(ENROLL_TOKEN),
+        headers: enrollHeaders(),
         body: "{",
       }),
       400,
@@ -240,7 +236,7 @@ describe("API del Worker", () => {
     await expectJsonError(
       await api("/v1/mailboxes", {
         method: "POST",
-        headers: jsonHeaders(ENROLL_TOKEN),
+        headers: enrollHeaders(),
         body: "[]",
       }),
       400,
@@ -260,67 +256,13 @@ describe("API del Worker", () => {
       await expectJsonError(
         await api("/v1/mailboxes", {
           method: "POST",
-          headers: jsonHeaders(ENROLL_TOKEN),
+          headers: enrollHeaders(),
           body: JSON.stringify(invalid),
         }),
         400,
         "bad_request",
       );
     }
-  });
-
-  it("desactiva el alta con ENROLL_TOKEN ausente o de menos de 32 caracteres y avisa sin el valor", async () => {
-    const cases: { token: string | undefined; supplied?: string }[] = [
-      { token: undefined },
-      { token: "", supplied: "cualquier-token" },
-      { token: "x".repeat(31), supplied: "x".repeat(31) },
-    ];
-    for (const item of cases) {
-      const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
-      try {
-        const overrideEnv = Object.create(env) as Env;
-        Object.defineProperty(overrideEnv, "ENROLL_TOKEN", {
-          value: item.token,
-          enumerable: true,
-        });
-        const request = new Request(`${BASE_URL}/v1/mailboxes`, {
-          method: "POST",
-          headers: jsonHeaders(item.supplied ?? "token-falso"),
-          body: JSON.stringify({
-            mailbox: newId(),
-            pcTokenHash: await hashTokenIndependent(newToken()),
-            pairTokenHash: await hashTokenIndependent(newToken()),
-          }),
-        });
-        const response = await handleFetch(request, overrideEnv);
-        await expectJsonError(response, 401, "unauthorized");
-        expect(warnSpy).toHaveBeenCalledTimes(1);
-        const logged = (warnSpy.mock.calls[0] ?? []).map(String).join(" ");
-        expect(logged).toContain("ENROLL_TOKEN");
-        if (item.token !== undefined && item.token.length > 0) {
-          expect(logged).not.toContain(item.token);
-        }
-      } finally {
-        warnSpy.mockRestore();
-      }
-    }
-  });
-
-  it("acepta un ENROLL_TOKEN de exactamente 32 caracteres", async () => {
-    const secret = "z".repeat(32);
-    const overrideEnv = Object.create(env) as Env;
-    Object.defineProperty(overrideEnv, "ENROLL_TOKEN", { value: secret, enumerable: true });
-    const request = new Request(`${BASE_URL}/v1/mailboxes`, {
-      method: "POST",
-      headers: jsonHeaders(secret),
-      body: JSON.stringify({
-        mailbox: newId(),
-        pcTokenHash: await hashTokenIndependent(newToken()),
-        pairTokenHash: await hashTokenIndependent(newToken()),
-      }),
-    });
-    const response = await handleFetch(request, overrideEnv);
-    expect(response.status).toBe(201);
   });
 
   it("da 401 idéntico para token inválido y buzón inexistente sin crear almacenamiento", async () => {
@@ -1385,30 +1327,82 @@ describe("API del Worker", () => {
     expect(storedResponse).toBe(vectors.approve.body);
   });
 
-  it("limita la creación de buzones con 429", async () => {
-    for (let i = 0; i < CREATE_RATE_LIMIT_MAX; i++) {
-      const response = await api("/v1/mailboxes", {
-        method: "POST",
-        headers: jsonHeaders(ENROLL_TOKEN),
-        body: JSON.stringify({
-          mailbox: newId(),
-          pcTokenHash: await hashTokenIndependent(newToken()),
-          pairTokenHash: await hashTokenIndependent(newToken()),
-        }),
-      });
-      expect(response.status).toBe(201);
-    }
-    const createLimited = await api("/v1/mailboxes", {
-      method: "POST",
-      headers: jsonHeaders(ENROLL_TOKEN),
-      body: JSON.stringify({
-        mailbox: newId(),
-        pcTokenHash: await hashTokenIndependent(newToken()),
-        pairTokenHash: await hashTokenIndependent(newToken()),
-      }),
+  const newMailboxBody = async (): Promise<string> =>
+    JSON.stringify({
+      mailbox: newId(),
+      pcTokenHash: await hashTokenIndependent(newToken()),
+      pairTokenHash: await hashTokenIndependent(newToken()),
     });
-    await expectJsonError(createLimited, 429, "rate_limited");
-    expect(Number(createLimited.headers.get("retry-after"))).toBeGreaterThan(0);
+
+  it("limita los buzones que crea una misma IP, sin gastar el cupo global ni el de otras", async () => {
+    const ip = randomIp();
+    const post = async (from: string): Promise<Response> =>
+      api("/v1/mailboxes", { method: "POST", headers: enrollHeaders(from), body: await newMailboxBody() });
+    let limited: Response | undefined;
+    let created = 0;
+    while (limited === undefined && created <= 10) {
+      const response = await post(ip);
+      if (response.status === 429) limited = response;
+      else {
+        expect(response.status).toBe(201);
+        created++;
+      }
+    }
+    expect(created).toBe(10);
+    await expectJsonError(limited!, 429, "rate_limited");
+    expect(limited!.headers.get("retry-after")).toBe("60");
+    expect((await post(randomIp())).status).toBe(201);
+    const limiter = env.ENROLL_LIMITER.get(env.ENROLL_LIMITER.idFromName("enroll"));
+    const counted = await runInDurableObject(limiter, (_instance, state) =>
+      state.storage.kv.get<{ count: number }>("day"),
+    );
+    expect(counted?.count).toBe(11);
+  });
+
+  it("limita los buzones de todo el Worker por minuto y por día, sin crear el sobrante", async () => {
+    const limiter = env.ENROLL_LIMITER.get(env.ENROLL_LIMITER.idFromName("enroll"));
+    const cases = [
+      { key: "minute", ms: 60_000, max: CREATE_MAX_PER_MINUTE },
+      { key: "day", ms: 86_400_000, max: CREATE_MAX_PER_DAY },
+    ];
+    for (const { key, ms, max } of cases) {
+      const fill = (count: number): Promise<void> =>
+        runInDurableObject(limiter, (_instance, state) => {
+          for (const other of cases) state.storage.kv.delete(other.key);
+          const now = Date.now();
+          state.storage.kv.put(key, { start: now - (now % ms), count });
+        });
+      const send = async (): Promise<Response> =>
+        api("/v1/mailboxes", { method: "POST", headers: enrollHeaders(), body: await newMailboxBody() });
+      await fill(max - 1);
+      expect((await send()).status).toBe(201);
+      await fill(max);
+      const before = (await listDurableObjectIds(env.MAILBOX)).length;
+      const limited = await send();
+      await expectJsonError(limited, 429, "rate_limited");
+      const retryAfter = Number(limited.headers.get("retry-after"));
+      expect(retryAfter).toBeGreaterThan(0);
+      expect(retryAfter).toBeLessThanOrEqual(ms / 1000);
+      expect((await listDurableObjectIds(env.MAILBOX)).length).toBe(before);
+      // Una ventana anterior ya no cuenta.
+      await runInDurableObject(limiter, (_instance, state) => {
+        const now = Date.now();
+        state.storage.kv.put(key, { start: now - (now % ms) - ms, count: max });
+      });
+      expect((await send()).status).toBe(201);
+    }
+  });
+
+  it("agrupa IPv6 por /64 para los cupos", () => {
+    const key = (ip?: string): string =>
+      ipKey(new Request(BASE_URL, ip === undefined ? {} : { headers: { "cf-connecting-ip": ip } }));
+    expect(key("203.0.113.7")).toBe("203.0.113.7");
+    expect(key()).toBe("unknown");
+    expect(key("2001:db8:1:2:3:4:5:6")).toBe("2001:db8:1:2::/64");
+    expect(key("2001:DB8:0001:2::9")).toBe("2001:db8:1:2::/64");
+    expect(key("2001:db8::1")).toBe("2001:db8:0:0::/64");
+    expect(key("2001:db8:1:3::9")).not.toBe(key("2001:db8:1:2::9"));
+    expect(key("::1")).toBe("0:0:0:0::/64");
   });
 
   it("limita el cuerpo a 64 KiB aunque falte Content-Length y sin CORS", async () => {

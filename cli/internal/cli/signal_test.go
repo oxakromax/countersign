@@ -68,7 +68,7 @@ func helperEnv(home string, kr helperKeyring, args []string) []string {
 		if i := strings.IndexByte(kv, '='); i >= 0 {
 			key = kv[:i]
 		}
-		if key == "HOME" || strings.HasPrefix(key, "CSIGN_TEST_") || key == "CSIGN_ENROLL_TOKEN" || isSessionVar(key) {
+		if key == "HOME" || strings.HasPrefix(key, "CSIGN_TEST_") || isSessionVar(key) {
 			continue
 		}
 		env = append(env, kv)

@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/oxakromax/countersign/cli/internal/config"
+	"github.com/oxakromax/countersign/cli/internal/pairing"
 	"github.com/oxakromax/countersign/cli/internal/protocol"
 	"github.com/oxakromax/countersign/cli/internal/worker"
 	"github.com/zalando/go-keyring"
@@ -990,7 +991,7 @@ func TestRequestHostMatchesPairedName(t *testing.T) {
 		t.Fatal(err)
 	}
 	req, _ := openPending(t, fx, env)
-	if want := adaptDeviceName(raw); req.Host != want || !protocol.ValidDeviceName(req.Host) {
+	if want := pairing.DeviceName(raw); req.Host != want || !protocol.ValidDeviceName(req.Host) {
 		t.Fatalf("host %q, quiero %q", req.Host, want)
 	}
 	_, res := denyPending(t, fx, env)

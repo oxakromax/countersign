@@ -5,7 +5,6 @@ import { b64urlEncode, b64urlDecodeStrict } from "../src/crypto";
 import type { Mailbox } from "../src/mailbox";
 
 export const BASE_URL = "https://worker.test";
-export const ENROLL_TOKEN = "enroll-token-falso-de-pruebas-1234";
 
 export { vectors };
 
@@ -36,6 +35,15 @@ export function jsonHeaders(token?: string): Record<string, string> {
   const headers: Record<string, string> = { "content-type": "application/json" };
   if (token !== undefined) headers.authorization = `Bearer ${token}`;
   return headers;
+}
+
+/** Cabeceras para crear un buzón, desde una IP nueva para no gastar el cupo de otra prueba. */
+export function enrollHeaders(ip = randomIp()): Record<string, string> {
+  return { ...jsonHeaders(), "cf-connecting-ip": ip };
+}
+
+export function randomIp(): string {
+  return `10.${Array.from(randomBytes(3)).join(".")}`;
 }
 
 export async function api(
@@ -76,7 +84,7 @@ export async function createMailbox(options: {
   const phoneTokenHash = options.phoneTokenHash ?? (await hashTokenIndependent(phoneToken));
   const response = await api("/v1/mailboxes", {
     method: "POST",
-    headers: jsonHeaders(ENROLL_TOKEN),
+    headers: enrollHeaders(),
     body: JSON.stringify({ mailbox, pcTokenHash, pairTokenHash }),
   });
   expect(response.status).toBe(201);

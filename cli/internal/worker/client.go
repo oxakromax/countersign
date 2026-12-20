@@ -354,8 +354,9 @@ func (c *Client) do(ctx context.Context, method, path, query, token string, body
 	return 0, nil, 0, lastErr
 }
 
-// CreateMailbox creates a mailbox with the enrollment token.
-func (c *Client) CreateMailbox(ctx context.Context, enrollToken, mailbox, pcTokenHash, pairTokenHash string) (int64, error) {
+// CreateMailbox creates a mailbox. It needs no credential: the Worker limits
+// how many can be created instead.
+func (c *Client) CreateMailbox(ctx context.Context, mailbox, pcTokenHash, pairTokenHash string) (int64, error) {
 	body, err := json.Marshal(struct {
 		Mailbox       string `json:"mailbox"`
 		PCTokenHash   string `json:"pcTokenHash"`
@@ -364,7 +365,7 @@ func (c *Client) CreateMailbox(ctx context.Context, enrollToken, mailbox, pcToke
 	if err != nil {
 		return 0, err
 	}
-	status, data, retryAfter, err := c.do(ctx, http.MethodPost, "/v1/mailboxes", "", enrollToken, body, c.opts.RequestTimeout, false)
+	status, data, retryAfter, err := c.do(ctx, http.MethodPost, "/v1/mailboxes", "", "", body, c.opts.RequestTimeout, false)
 	if err != nil {
 		return 0, err
 	}

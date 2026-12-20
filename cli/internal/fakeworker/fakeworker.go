@@ -43,17 +43,15 @@ type Fake struct {
 	mu        sync.Mutex
 	server    *httptest.Server
 	mux       *http.ServeMux
-	enrollH   string
 	mailboxes map[string]*mailbox
 	offset    time.Duration
 	hook      func(http.ResponseWriter, *http.Request) bool
 	counts    map[string]int
 }
 
-// New starts a fake Worker that accepts enrollToken for mailbox creation.
-func New(enrollToken string) *Fake {
+// New starts a fake Worker.
+func New() *Fake {
 	f := &Fake{
-		enrollH:   protocol.TokenHash(enrollToken),
 		mailboxes: make(map[string]*mailbox),
 		counts:    make(map[string]int),
 	}
@@ -192,11 +190,6 @@ func (f *Fake) authLocked(w http.ResponseWriter, r *http.Request, id, kind strin
 }
 
 func (f *Fake) handleCreateMailbox(w http.ResponseWriter, r *http.Request) {
-	tok := tokenFrom(r)
-	if !tokenMatches(tok, f.enrollH) {
-		writeErr(w, http.StatusUnauthorized, "unauthorized")
-		return
-	}
 	var body struct {
 		Mailbox       string `json:"mailbox"`
 		PCTokenHash   string `json:"pcTokenHash"`

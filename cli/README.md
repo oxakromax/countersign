@@ -19,8 +19,9 @@ GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build -o /tmp/csign-mac ./cmd/csign
 ## Uso
 
 ```sh
-# Emparejar: pide el token de forma oculta. No lo escribas en la línea de
-# comandos: quedaría en el historial del shell. CSIGN_ENROLL_TOKEN también sirve.
+# Muestra el QR y pide el código del celular. Sin cuenta ni registro.
+csign emparejar
+# Con un Worker propio:
 csign emparejar --url https://worker.example
 
 # Pedir un secreto y entregarlo por variable de entorno al comando aprobado.

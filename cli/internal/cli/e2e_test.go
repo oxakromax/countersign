@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oxakromax/countersign/cli/internal/pairing"
 	"github.com/oxakromax/countersign/cli/internal/protocol"
 	"github.com/zalando/go-keyring"
 )
@@ -26,7 +27,7 @@ const e2eSecretA, e2eSecretB = "secreto-falso-e2e-AAAA", "secreto-falso-e2e-AAAA
 
 type e2ePhone struct {
 	t     *testing.T
-	p     pairPayload
+	p     pairing.Payload
 	sim   protocol.SimulatedPhone
 	pcPub ed25519.PublicKey
 }
@@ -100,7 +101,6 @@ func TestE2E(t *testing.T) {
 	}
 	keyring.MockInit()
 	t.Setenv("HOME", t.TempDir())
-	t.Setenv("CSIGN_ENROLL_TOKEN", os.Getenv("CSIGN_E2E_ENROLL"))
 
 	uris := make(chan string, 1)
 	codeCh := make(chan string, 1)
@@ -109,7 +109,7 @@ func TestE2E(t *testing.T) {
 	deps := DefaultDeps()
 	deps.OnQR = func(u string) { uris <- u }
 	pair, pairOut, _ := startCLI(t, []string{"emparejar", "--url", url}, term, deps)
-	var p pairPayload
+	var p pairing.Payload
 	select {
 	case u := <-uris:
 		p = parsePairingURI(t, u)

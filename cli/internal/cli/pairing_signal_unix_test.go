@@ -15,7 +15,6 @@ import (
 
 func TestPairingCtrlCDuringCodePromptDeletesMailbox(t *testing.T) {
 	fake, deps, term, qrCh := pairingSetup(t)
-	t.Setenv("CSIGN_ENROLL_TOKEN", testEnrollToken)
 	lineStarted := make(chan struct{}, 1)
 	term.lineFn = func(ctx context.Context, _ string) (string, error) {
 		select {
@@ -53,7 +52,6 @@ func TestPairingCtrlCDuringCodePromptDeletesMailbox(t *testing.T) {
 
 func TestPairingInterruptedDeletesMailbox(t *testing.T) {
 	fake, deps, term, qrCh := pairingSetup(t)
-	t.Setenv("CSIGN_ENROLL_TOKEN", testEnrollToken)
 	done, _, _ := startCLI(t, []string{"emparejar", "--url", fake.URL()}, term, deps)
 	uri := awaitQR(t, qrCh)
 	p := parsePairingURI(t, uri)

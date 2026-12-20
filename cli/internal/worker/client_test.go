@@ -128,7 +128,7 @@ func TestRetriesOnlySafeAndIncreasing(t *testing.T) {
 		t.Fatalf("esperas %v, quiero [5ms 10ms]", gotSleeps)
 	}
 	// POST must not be retried.
-	_, err = c.CreateMailbox(context.Background(), "enroll", "mb", "h1", "h2")
+	_, err = c.CreateMailbox(context.Background(), "mb", "h1", "h2")
 	var apiErr *APIError
 	if !errors.As(err, &apiErr) || apiErr.Status != http.StatusServiceUnavailable {
 		t.Fatalf("CreateMailbox error %v", err)
@@ -317,7 +317,6 @@ func TestHTTP2DisabledAndNoTokenWithGODEBUG(t *testing.T) {
 	} else if len(cert.IPAddresses) > 0 {
 		serverName = cert.IPAddresses[0].String()
 	}
-	const enrollToken = "enroll-token-secreto-falso"
 	const pcToken = "pc-token-secreto-falso"
 	exe, err := os.Executable()
 	if err != nil {
@@ -339,7 +338,6 @@ func TestHTTP2DisabledAndNoTokenWithGODEBUG(t *testing.T) {
 		"GODEBUG=http2debug=1",
 		"CSIGN_H2_HELPER=1",
 		"CSIGN_TEST_URL="+srv.URL,
-		"CSIGN_TEST_ENROLL="+enrollToken,
 		"CSIGN_TEST_TOKEN="+pcToken,
 		"CSIGN_TEST_CERT="+certFile,
 		"CSIGN_TEST_SERVERNAME="+serverName,
@@ -351,7 +349,7 @@ func TestHTTP2DisabledAndNoTokenWithGODEBUG(t *testing.T) {
 	if sawHTTP2.Load() {
 		t.Fatal("el servidor vio HTTP/2")
 	}
-	if strings.Contains(string(out), enrollToken) || strings.Contains(string(out), pcToken) {
+	if strings.Contains(string(out), pcToken) {
 		t.Fatalf("GODEBUG=http2debug=1 filtró un token: %s", out)
 	}
 }
@@ -377,7 +375,7 @@ func TestHTTP2HelperProcess(t *testing.T) {
 	tr.TLSClientConfig = &tls.Config{RootCAs: pool, ServerName: os.Getenv("CSIGN_TEST_SERVERNAME")}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	if _, err := c.CreateMailbox(ctx, os.Getenv("CSIGN_TEST_ENROLL"), "mb-helper", "pc-hash", "pair-hash"); err != nil {
+	if _, err := c.CreateMailbox(ctx, "mb-helper", "pc-hash", "pair-hash"); err != nil {
 		os.Exit(5)
 	}
 	if _, _, err := c.GetPairing(ctx, os.Getenv("CSIGN_TEST_TOKEN"), "mb-helper"); err != nil {

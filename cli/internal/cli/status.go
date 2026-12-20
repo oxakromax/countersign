@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/oxakromax/countersign/cli/internal/config"
+	"github.com/oxakromax/countersign/cli/internal/pairing"
 	"github.com/oxakromax/countersign/cli/internal/worker"
 )
 
@@ -48,9 +49,9 @@ func (a *app) runStatus(args []string) int {
 	fmt.Fprintf(a.streams.Out, "Worker: %s\n", cfg.URL)
 	fmt.Fprintf(a.streams.Out, "Buzón: %s\n", cfg.Mailbox)
 	if cfg.PCName != "" {
-		fmt.Fprintf(a.streams.Out, "PC: %s\n", safeDeviceName(cfg.PCName))
+		fmt.Fprintf(a.streams.Out, "PC: %s\n", pairing.SafeDeviceName(cfg.PCName))
 	}
-	fmt.Fprintf(a.streams.Out, "Celular: %s\n", safeDeviceName(cfg.PhoneName))
+	fmt.Fprintf(a.streams.Out, "Celular: %s\n", pairing.SafeDeviceName(cfg.PhoneName))
 	return ExitOK
 }
 
@@ -90,6 +91,7 @@ seguir vivo.
 		if err := config.DeleteConfig(); err != nil {
 			return a.fail(ExitUnpaired, "No se pudo borrar la configuración local.")
 		}
+		a.pairingChanged()
 		fmt.Fprintln(a.streams.Err, "Aviso: se borró solo el emparejamiento local; el buzón remoto puede seguir vivo.")
 		fmt.Fprintln(a.streams.Out, "Emparejamiento local eliminado.")
 		return ExitOK
@@ -125,6 +127,7 @@ seguir vivo.
 	if err := config.DeleteConfig(); err != nil {
 		return a.fail(ExitUnpaired, "No se pudo borrar la configuración local.")
 	}
+	a.pairingChanged()
 	fmt.Fprintln(a.streams.Out, "Emparejamiento eliminado.")
 	return ExitOK
 }

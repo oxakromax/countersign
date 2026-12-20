@@ -21,6 +21,7 @@ import (
 	"github.com/oxakromax/countersign/cli/internal/agent"
 	"github.com/oxakromax/countersign/cli/internal/config"
 	"github.com/oxakromax/countersign/cli/internal/desktop"
+	"github.com/oxakromax/countersign/cli/internal/pairing"
 	"github.com/oxakromax/countersign/cli/internal/proc"
 	"github.com/oxakromax/countersign/cli/internal/protocol"
 	"github.com/oxakromax/countersign/cli/internal/runner"
@@ -584,7 +585,7 @@ func (a *app) executeRequest(opts requestOptions) int {
 	}
 	rawHost, _ := a.deps.Hostname()
 	// Igual que al emparejar: el celular compara este nombre con el del PC.
-	host := adaptDeviceName(rawHost)
+	host := pairing.DeviceName(rawHost)
 	requester := proc.DetectRequester(a.deps.ProcRoot, os.Getpid())
 
 	inputs := make([]protocol.Input, len(opts.inputs))

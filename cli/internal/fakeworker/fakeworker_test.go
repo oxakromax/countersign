@@ -11,7 +11,7 @@ import (
 )
 
 func TestPairingAPIOrderAndSecondOffer(t *testing.T) {
-	f := New("enroll-token-falso")
+	f := New()
 	defer f.Close()
 	mailbox := protocol.NewID()
 	pcToken := "pc-token-falso"
@@ -23,7 +23,6 @@ func TestPairingAPIOrderAndSecondOffer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	req.Header.Set("Authorization", "Bearer enroll-token-falso")
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)

@@ -8,7 +8,6 @@ import (
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/x509"
-	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -43,46 +42,16 @@ func (s *syncBuffer) String() string {
 }
 
 type mockTerminal struct {
-	mu              sync.Mutex
-	interactive     bool
-	passwords       []string
-	lines           []string
-	lineErr         error
-	lineFn          func(ctx context.Context, prompt string) (string, error)
-	lineStarted     chan struct{}
-	lineRelease     chan struct{}
-	passwordStarted chan struct{}
-	passwordRelease chan struct{}
+	mu          sync.Mutex
+	interactive bool
+	lines       []string
+	lineErr     error
+	lineFn      func(ctx context.Context, prompt string) (string, error)
+	lineStarted chan struct{}
+	lineRelease chan struct{}
 }
 
 func (m *mockTerminal) Interactive() bool { return m.interactive }
-
-func (m *mockTerminal) ReadPassword(ctx context.Context, _ string) ([]byte, error) {
-	m.mu.Lock()
-	if m.passwordStarted != nil {
-		select {
-		case m.passwordStarted <- struct{}{}:
-		default:
-		}
-	}
-	release := m.passwordRelease
-	if release != nil {
-		m.mu.Unlock()
-		select {
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		case <-release:
-			return []byte("token-falso"), nil
-		}
-	}
-	defer m.mu.Unlock()
-	if len(m.passwords) == 0 {
-		return nil, errors.New("sin contraseña preparada")
-	}
-	s := m.passwords[0]
-	m.passwords = m.passwords[1:]
-	return []byte(s), nil
-}
 
 func (m *mockTerminal) ReadLine(ctx context.Context, prompt string) (string, error) {
 	m.mu.Lock()
@@ -133,14 +102,12 @@ type testFixture struct {
 	home     string
 }
 
-const testEnrollToken = "token-inscripcion-falso"
-
 func newFixture(t *testing.T) *testFixture {
 	t.Helper()
 	keyring.MockInit()
 	home := t.TempDir()
 	t.Setenv("HOME", home)
-	fake := fakeworker.New(testEnrollToken)
+	fake := fakeworker.New()
 	t.Cleanup(fake.Close)
 	mailbox := protocol.NewID()
 	root := make([]byte, 32)

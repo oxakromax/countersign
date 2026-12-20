@@ -31,21 +31,13 @@ de token y los cuerpos de ejemplo. No usan secretos reales.
 Los secretos no viven en `wrangler.jsonc`. En producción se cargan con `wrangler secret put` (no ejecutar desde
 este repositorio sin autorización):
 
-- `ENROLL_TOKEN`: bearer necesario para `POST /v1/mailboxes`, de al menos 32 caracteres. Si falta o es más corto,
-  nadie puede crear buzones: la ruta responde `401 unauthorized` igual que con un token inválido y se registra un
-  aviso sin el valor.
 - `FCM_SERVICE_ACCOUNT`: JSON de una cuenta de servicio de Firebase con `project_id`, `client_email`,
   `private_key` y, opcionalmente, `token_uri`. Si falta, las solicitudes se guardan igual y responden
   `{"pushed":false}`. El envío push tiene un plazo total de 4 s; si FCM responde `UNREGISTERED`, el Worker
   borra el `pushToken`.
 
-Para desarrollo local, crea `worker/.dev.vars` (está en `.gitignore`) con valores falsos:
-
-```dotenv
-ENROLL_TOKEN=token-falso-solo-para-local-con-32-o-mas
-```
-
-Si quieres probar push contra un FCM simulado, añade `FCM_SERVICE_ACCOUNT` con una clave falsa. No uses
+Si quieres probar push contra un FCM simulado, pon `FCM_SERVICE_ACCOUNT` con una clave falsa en
+`worker/.dev.vars` (está en `.gitignore`). No uses
 credenciales reales en el repositorio.
 
 ## Límite por IP
@@ -56,6 +48,21 @@ y período de 60 s, según la API de rate limiting de Workers
 (`cf-connecting-ip`). Se aplica antes de llegar al Durable Object y responde `429` con `Retry-After`. Si el binding
 no existe en local o falla, la petición continúa. El margen de 300/minuto permite un PC que espera con `wait=25`,
 el sondeo de emparejamiento cada dos segundos y varios celulares consultando cada pocos segundos desde la misma IP.
+
+## Alta abierta
+
+`POST /v1/mailboxes` no pide credencial, para que cualquiera pueda emparejar sin cuenta. El ID del buzón son 16 bytes
+aleatorios, así que dos personas no chocan, y solo lo usa quien tiene sus tokens. Lo que hay que cuidar es el gasto:
+
+- 10 buzones por minuto por IP (`ENROLL_RATE_LIMITER`; en IPv6 cuenta la red /64).
+- 30 por minuto y 2.000 por día en todo el Worker (`EnrollLimiter`). Al llegar al tope no se pueden crear buzones
+  nuevos, pero los ya emparejados siguen funcionando.
+
+## Página de instalación
+
+`/` muestra la página para instalar la app y `/countersign.apk` entrega el APK publicado, los dos desde el bucket R2
+`countersign-downloads` (`DOWNLOADS`). `scripts/publicar-apk.sh` sube un APK ya firmado y solo después apunta
+`publicado.json` a él. Sin nada publicado, la página lo dice y el APK responde 404.
 
 ## Comportamiento resumido
 
@@ -72,7 +79,7 @@ el sondeo de emparejamiento cada dos segundos y varios celulares consultando cad
 - Límites: vigencia de solicitudes 30–900 s, 10 pendientes por buzón, `wait` de 0 a 25 s, y emparejamiento sin
   confirmar de 5 minutos.
 - Frecuencia por buzón: 60 peticiones autenticadas por minuto para cada rol por separado (PC y celular no
-  comparten cupo), más 20 creaciones de buzón por minuto. Al excederlas responde `429` con `Retry-After`.
+  comparten cupo), más los topes de creación de buzones. Al excederlas responde `429` con `Retry-After`.
 - Los errores son `{"error":"codigo"}`. Token inválido y buzón inexistente comparten el mismo `401`
   `unauthorized`; un buzón inexistente no crea tablas ni alarma.
 - Una alarma borra lo vencido y reprograma la siguiente; leer también vence lo vencido aunque la alarma se atrase.

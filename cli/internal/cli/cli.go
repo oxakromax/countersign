@@ -14,6 +14,7 @@ import (
 	"github.com/oxakromax/countersign/cli/internal/agent"
 	"github.com/oxakromax/countersign/cli/internal/config"
 	"github.com/oxakromax/countersign/cli/internal/desktop"
+	"github.com/oxakromax/countersign/cli/internal/pairing"
 	"github.com/oxakromax/countersign/cli/internal/worker"
 	"golang.org/x/term"
 )
@@ -32,7 +33,6 @@ const (
 // Terminal abstracts interactive terminal operations for testability.
 type Terminal interface {
 	Interactive() bool
-	ReadPassword(ctx context.Context, prompt string) ([]byte, error)
 	ReadLine(ctx context.Context, prompt string) (string, error)
 }
 
@@ -46,7 +46,6 @@ type Streams struct {
 
 // Deps contains injectable dependencies. Tests adjust timings and hooks.
 type Deps struct {
-	Getenv       func(string) string
 	Now          func() time.Time
 	Hostname     func() (string, error)
 	ProcRoot     string
@@ -62,6 +61,10 @@ type Deps struct {
 	NoticeDelay time.Duration
 	// Agent habla con el proceso local `csign agente`. Nil significa sin agente.
 	Agent AgentClient
+	// DefaultURL es el Worker de 'emparejar' sin --url. Vacío = obligatorio.
+	DefaultURL string
+	// PairingChanged avisa al agente local que cambió el emparejamiento.
+	PairingChanged func()
 	// Local muestra la ventana de aprobación del escritorio. Nil significa sin ventana.
 	Local LocalApprover
 }
@@ -69,7 +72,6 @@ type Deps struct {
 // DefaultDeps returns production defaults.
 func DefaultDeps() *Deps {
 	return &Deps{
-		Getenv:       os.Getenv,
 		Now:          time.Now,
 		Hostname:     os.Hostname,
 		ProcRoot:     "/proc",
@@ -87,9 +89,6 @@ type app struct {
 func (a *app) fillDefaults() {
 	if a.deps == nil {
 		a.deps = DefaultDeps()
-	}
-	if a.deps.Getenv == nil {
-		a.deps.Getenv = os.Getenv
 	}
 	if a.deps.Now == nil {
 		a.deps.Now = time.Now
@@ -174,6 +173,8 @@ func productionDeps() *Deps {
 	d.NoticeDelay = 8 * time.Second
 	d.Agent = agentBridge{}
 	d.Local = agentBridge{}
+	d.DefaultURL = pairing.DefaultURL
+	d.PairingChanged = agentBridge{}.pairingChanged
 	return d
 }
 
@@ -217,11 +218,11 @@ func (a *app) printMainHelp(w io.Writer) {
 	fmt.Fprint(w, `Uso: csign <comando> [opciones]
 
 Comandos:
-  emparejar --url URL
+  emparejar [--url URL]
       Crea el buzón, muestra el QR y espera la oferta del celular. Publica la
       revelación y pide escribir el código de 6 dígitos que muestra el celular
       (nunca muestra el del PC); tras 3 intentos fallidos borra el buzón.
-      El token de inscripción se lee de CSIGN_ENROLL_TOKEN o se pide oculto.
+      No hace falta cuenta. --url solo se usa con un Worker propio.
 
   pedir --motivo TEXTO [--env NOMBRE[=@credencial]]... [--texto NOMBRE[=@credencial]]...
         [--stdin[=@credencial]] [--etiqueta NOMBRE=descripción]... [--vence 5m] -- comando args...
@@ -274,9 +275,6 @@ Códigos de salida:
 type nonInteractiveTerminal struct{}
 
 func (nonInteractiveTerminal) Interactive() bool { return false }
-func (nonInteractiveTerminal) ReadPassword(context.Context, string) ([]byte, error) {
-	return nil, errors.New("no hay terminal interactiva")
-}
 func (nonInteractiveTerminal) ReadLine(context.Context, string) (string, error) {
 	return "", errors.New("no hay terminal interactiva")
 }
@@ -293,13 +291,6 @@ func newRealTerminal(in, out *os.File) *realTerminal {
 
 func (t *realTerminal) Interactive() bool {
 	return term.IsTerminal(int(t.in.Fd())) && term.IsTerminal(int(t.out.Fd()))
-}
-
-func (t *realTerminal) ReadPassword(ctx context.Context, prompt string) ([]byte, error) {
-	fmt.Fprint(t.out, prompt)
-	b, err := readPasswordContext(int(t.in.Fd()), ctx)
-	fmt.Fprintln(t.out)
-	return b, err
 }
 
 func (t *realTerminal) ReadLine(ctx context.Context, prompt string) (string, error) {

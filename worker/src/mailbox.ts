@@ -4,8 +4,8 @@ import {
   ABANDONED_AFTER_SECONDS,
   ACTIVITY_TOUCH_INTERVAL_SECONDS,
   CLOCK_SKEW_SECONDS,
-  CREATE_RATE_LIMIT_MAX,
-  CREATE_RATE_WINDOW_MS,
+  CREATE_MAX_PER_DAY,
+  CREATE_MAX_PER_MINUTE,
   MAX_PENDING_REQUESTS,
   PAIRING_TTL_SECONDS,
   RATE_LIMIT_MAX,
@@ -26,9 +26,9 @@ export interface Env {
   MAILBOX: DurableObjectNamespace<Mailbox>;
   ENROLL_LIMITER: DurableObjectNamespace<EnrollLimiter>;
   IP_RATE_LIMITER?: RateLimit;
+  ENROLL_RATE_LIMITER?: RateLimit;
   /** APK publicados y `publicado.json`. Solo lo lee la página de instalación. */
   DOWNLOADS?: R2Bucket;
-  ENROLL_TOKEN?: string;
   FCM_SERVICE_ACCOUNT?: string;
 }
 
@@ -857,32 +857,34 @@ export class Mailbox extends DurableObject<Env> {
   }
 }
 
+interface EnrollWindow {
+  start: number;
+  count: number;
+}
+
+const ENROLL_WINDOWS = [
+  { key: "day", ms: 24 * 60 * 60 * 1000, max: CREATE_MAX_PER_DAY },
+  { key: "minute", ms: 60_000, max: CREATE_MAX_PER_MINUTE },
+] as const;
+
+/** Cuenta los buzones creados en todo el Worker, en ventanas fijas. */
 export class EnrollLimiter extends DurableObject<Env> {
-  async consume(): Promise<{ allowed: boolean; retryAfter?: number }> {
-    const nowMs = Date.now();
-    try {
-      const sql = this.ctx.storage.sql;
-      sql.exec("CREATE TABLE IF NOT EXISTS enroll_events (ts INTEGER NOT NULL)");
-      const cutoff = nowMs - CREATE_RATE_WINDOW_MS;
-      sql.exec("DELETE FROM enroll_events WHERE ts <= ?", cutoff);
-      const countRows = sql
-        .exec<{ c: number }>("SELECT COUNT(*) AS c FROM enroll_events")
-        .toArray();
-      const count = countRows.length > 0 ? (countRows[0]?.c ?? 0) : 0;
-      if (count >= CREATE_RATE_LIMIT_MAX) {
-        const oldestRows = sql
-          .exec<{ ts: number | null }>("SELECT MIN(ts) AS ts FROM enroll_events")
-          .toArray();
-        const oldest = oldestRows.length > 0 ? (oldestRows[0]?.ts ?? null) : null;
-        const retryAfter =
-          oldest !== null ? Math.max(1, Math.ceil((oldest + CREATE_RATE_WINDOW_MS - nowMs) / 1000)) : 1;
-        return { allowed: false, retryAfter };
-      }
-      sql.exec("INSERT INTO enroll_events (ts) VALUES (?)", nowMs);
-      return { allowed: true };
-    } catch (error) {
-      if (isMissingTable(error)) return { allowed: true };
-      throw error;
+  /** Segundos que hay que esperar, o 0 si la creación queda permitida y contada. */
+  async consume(): Promise<{ retryAfter: number }> {
+    const now = Date.now();
+    const kv = this.ctx.storage.kv;
+    const windows = ENROLL_WINDOWS.map(({ key, ms, max }) => {
+      const start = now - (now % ms);
+      const saved = kv.get<EnrollWindow>(key);
+      return { key, max, start, end: start + ms, count: saved?.start === start ? saved.count : 0 };
+    });
+    const full = windows.find((window) => window.count >= window.max);
+    if (full !== undefined) {
+      return { retryAfter: Math.max(1, Math.ceil((full.end - now) / 1000)) };
     }
+    for (const { key, start, count } of windows) {
+      kv.put<EnrollWindow>(key, { start, count: count + 1 });
+    }
+    return { retryAfter: 0 };
   }
 }

@@ -1,41 +1,26 @@
-export const FAKE_PRIVATE_KEY = `-----BEGIN PRIVATE KEY-----
-MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC4UeNlCyzB1qgH
-jTRNYuH8gNdpB6nXRotZuM5mUP5BTC3NLSnd53XmHfyIBh0BF6u5ecYfnIkuH53x
-w4Rrs/L4l/KBHrm0nARUY3P8507Dd/2P1Aav9F/H6g60/s1pRznGoGFtpTh6f99j
-POy00ppFVK3xMnO9V4XEesv6NLSoEAQcp5b02U8S10SCeIkyDR+5tM8Qi184kacG
-lXKntvcQCp6g/9aoHn8q1MyE7NBVkW70MCpYFl7XkgUaBjkiEyWwxOjtUM7yowSl
-gTBcb8wcbV6mtAPX3tJE00Gz8Ri3iW2qLU6ugBOc+z5TPDUzmyOwBJq+5d6H6hT3
-5T2rgCTDAgMBAAECggEACwQx8B8b3LYEsvbYkmt/kETvGwLvPsOjnogyJeFfYO25
-qxKw9udXn5pZNpQO9brBc8N4ePk1JcGUAhgqePl3Yy5Juzfn54iPpa+QBiSZC4vH
-ZupIQAn+E4fEu0KjalBsfpelWxVN69xqsJa6mxAfUld+UfUu/7kUcKraOCkgRw8b
-2i1IEk1FadElbkm7kumTHNybRWrAx/K4B+O0JH1075pILPZbS2efIBzqCZycuLkP
-tQXdbuuIo/878s6msFZSTl47jWRZlx+ADkZDtPm5neCFQH53klIzaJyJryfg2c5U
-heLNIrERse6wAvCGJUoLAbJPWn6lSrYkGB/8zk7jMQKBgQD0aEekiXU02Q0AZvI5
-QxQ9MvW2nLd9UY0/rEzko7DzWrhy5C3wlsXqn+gqGV1Sa9tSifWz9H+bZMNawaMQ
-WZjDPAXOzD1y7g7VUiG1xZfusY/fb2I9xYNQ66kj+ZiZYBiloe4YxnZgU9z8Gdr6
-B6QiDuWNn8aZxcuqc+aNJs2HWQKBgQDBD/7PvhwIgisK08C/6WhABcB1lVqRiKz1
-Zaw4hGi9YZXk8N+8xzzVp5z0mpMQjNq/aFxq9zsIO9nYSbVYTDxBFE+cFOz/Hatw
-oZVVYsqf0AcOFWr/NPIafXDP6KV8jUg9M59IXrYVpYG8AcrGlq3af4HujDObuVUy
-fO5a4eplewKBgQDQeq86A+LNnKQBhs7x121JMtHz3kSKimkBOlkw4wyK2QTjRA6H
-3iSfGZ3xY0d+ifBAvNuwkEvVYqNdJDWTOcocJ3QQzZlREw3mGzQUGKOcASxnfFyB
-spxsB0l1HXB0zErZ5oHx8kCBtKeZB/kJNEFmp+xZ3UOMYfNzx3+PQd0pqQKBgAvs
-wQBz7adY4u+4RJ+V+yp5MHoSz5VNq+E8dnbHNvD7phaOCkPOyqMnxzoUkiDjkl9g
-QtUYkDzh9YK2isz5aH9ckc5CPKFFY+GBGYg8oeddIhJsoD9DNfEM7nrpE8+tqlid
-Z6lAsF6F6o2CTtQVWoe0eIIThtyHhguoS9CxQ5khAoGAB2Aoq17HRbGi7sbW8YEY
-1mI06FGt1GB5uqfxsDVDDg9/T5xaitYz4hT/MkEGYurHuxfHEnmENY5bTxsiSElL
-Jm+eqAV8KdNkOZv4qpwYu6yR0AdYfagYm4JVxPpb7b2GrXDHK7TYjETn31reGa5B
-W7FuA8emTadzC6ZDfBueIoM=
------END PRIVATE KEY-----`;
+/**
+ * Cuenta de servicio inventada para las pruebas. El par RSA se genera en cada
+ * corrida: así no hay ninguna clave privada en el repositorio, ni falsa.
+ */
+const keyPair = (await crypto.subtle.generateKey(
+  {
+    name: "RSASSA-PKCS1-v1_5",
+    modulusLength: 2048,
+    publicExponent: new Uint8Array([1, 0, 1]),
+    hash: "SHA-256",
+  },
+  true,
+  ["sign", "verify"],
+)) as CryptoKeyPair;
 
-export const FAKE_PUBLIC_KEY = `-----BEGIN PUBLIC KEY-----
-MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAuFHjZQsswdaoB400TWLh
-/IDXaQep10aLWbjOZlD+QUwtzS0p3ed15h38iAYdAReruXnGH5yJLh+d8cOEa7Py
-+JfygR65tJwEVGNz/OdOw3f9j9QGr/Rfx+oOtP7NaUc5xqBhbaU4en/fYzzstNKa
-RVSt8TJzvVeFxHrL+jS0qBAEHKeW9NlPEtdEgniJMg0fubTPEItfOJGnBpVyp7b3
-EAqeoP/WqB5/KtTMhOzQVZFu9DAqWBZe15IFGgY5IhMlsMTo7VDO8qMEpYEwXG/M
-HG1eprQD197SRNNBs/EYt4ltqi1OroATnPs+Uzw1M5sjsASavuXeh+oU9+U9q4Ak
-wwIDAQAB
------END PUBLIC KEY-----`;
+async function toPem(format: "pkcs8" | "spki", key: CryptoKey, label: string): Promise<string> {
+  const der = new Uint8Array((await crypto.subtle.exportKey(format, key)) as ArrayBuffer);
+  const body = btoa(String.fromCharCode(...der)).replace(/.{64}(?=.)/g, "$&\n");
+  return `-----BEGIN ${label}-----\n${body}\n-----END ${label}-----`;
+}
+
+export const FAKE_PRIVATE_KEY = await toPem("pkcs8", keyPair.privateKey, "PRIVATE KEY");
+export const FAKE_PUBLIC_KEY = await toPem("spki", keyPair.publicKey, "PUBLIC KEY");
 
 export const FAKE_PROJECT_ID = "proyecto-falso";
 export const FAKE_CLIENT_EMAIL = "falso@proyecto-falso.iam.gserviceaccount.com";

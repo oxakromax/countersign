@@ -60,3 +60,13 @@ func (b agentBridge) ApproveLocal(ctx context.Context, req agent.LocalRequest) (
 	}
 	return c.ApproveLocal(ctx, req)
 }
+
+// pairingChanged drops everything the agent remembered from the old pairing.
+// Without an agent there is nothing to do.
+func (b agentBridge) pairingChanged() {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	if c, err := b.dial(ctx); err == nil {
+		_ = c.Forget(ctx, "")
+	}
+}

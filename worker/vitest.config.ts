@@ -8,7 +8,6 @@ export default defineConfig({
       wrangler: { configPath: "./wrangler.jsonc" },
       miniflare: {
         bindings: {
-          ENROLL_TOKEN: "enroll-token-falso-de-pruebas-1234",
           FCM_SERVICE_ACCOUNT: fakeServiceAccount(),
         },
       },

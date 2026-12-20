@@ -4,7 +4,6 @@ set -euo pipefail
 raiz=$(cd "$(dirname "$0")/.." && pwd)
 tmp=$(mktemp -d)
 puerto=${CSIGN_E2E_PORT:-8799}
-token="token-falso-de-prueba-con-largo-suficiente-$RANDOM$RANDOM"
 pid=
 fin() {
   [ -z "$pid" ] || kill -- "-$pid" 2>/dev/null || true
@@ -14,7 +13,7 @@ trap fin EXIT
 
 cd "$raiz/worker"
 [ -d node_modules ] || npm ci --silent
-setsid npx wrangler dev --port "$puerto" --persist-to "$tmp/estado" --var "ENROLL_TOKEN:$token" \
+setsid npx wrangler dev --port "$puerto" --persist-to "$tmp/estado" \
   --show-interactive-dev-session=false >"$tmp/worker.log" 2>&1 &
 pid=$!
 for _ in $(seq 60); do
@@ -24,7 +23,7 @@ for _ in $(seq 60); do
 done
 
 cd "$raiz/cli"
-CSIGN_E2E_URL="http://127.0.0.1:$puerto" CSIGN_E2E_ENROLL="$token" go test -race -tags e2e -count=1 -run '^TestE2E$' -v ./internal/cli
+CSIGN_E2E_URL="http://127.0.0.1:$puerto" go test -race -tags e2e -count=1 -run '^TestE2E$' -v ./internal/cli
 
 python3 - "$tmp" <<'PY'
 import base64

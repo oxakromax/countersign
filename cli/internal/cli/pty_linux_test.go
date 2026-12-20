@@ -19,7 +19,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oxakromax/countersign/cli/internal/fakeworker"
 	"github.com/oxakromax/countersign/cli/internal/protocol"
 	"golang.org/x/sys/unix"
 )
@@ -55,7 +54,7 @@ func ptyEnv(home string, args []string) []string {
 		if i := strings.IndexByte(kv, '='); i >= 0 {
 			key = kv[:i]
 		}
-		if key == "HOME" || strings.HasPrefix(key, "CSIGN_TEST_") || key == "CSIGN_ENROLL_TOKEN" || isSessionVar(key) {
+		if key == "HOME" || strings.HasPrefix(key, "CSIGN_TEST_") || isSessionVar(key) {
 			continue
 		}
 		env = append(env, kv)
@@ -220,109 +219,10 @@ func TestPTYCloseTerminalKillsChild(t *testing.T) {
 	}
 }
 
-func TestHiddenTokenCtrlCRestoresEcho(t *testing.T) {
-	home := t.TempDir()
-	fake := fakeworker.New(testEnrollToken)
-	defer fake.Close()
-	master, slave := openPTY(t)
-	defer master.Close()
-	defer slave.Close()
-
-	exe, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
-	cmd := exec.Command(exe, "-test.run=^TestCLIHelper$")
-	cmd.Env = ptyEnv(home, []string{"emparejar", "--url", fake.URL()})
-	cmd.Stdin = slave
-	cmd.Stdout = slave
-	cmd.Stderr = slave
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true, Setctty: true, Ctty: 0}
-	if err := cmd.Start(); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		if cmd.Process != nil {
-			_ = cmd.Process.Kill()
-		}
-	})
-
-	var mu sync.Mutex
-	var out bytes.Buffer
-	promptCh := make(chan struct{})
-	go func() {
-		buf := make([]byte, 1024)
-		for {
-			n, err := master.Read(buf)
-			if n > 0 {
-				mu.Lock()
-				out.Write(buf[:n])
-				seen := strings.Contains(out.String(), "Token de inscripción:")
-				mu.Unlock()
-				if seen {
-					select {
-					case promptCh <- struct{}{}:
-					default:
-					}
-				}
-			}
-			if err != nil {
-				return
-			}
-		}
-	}()
-
-	select {
-	case <-promptCh:
-	case <-time.After(5 * time.Second):
-		t.Fatalf("no apareció el pedido de token; salida=%q", func() string {
-			mu.Lock()
-			defer mu.Unlock()
-			return out.String()
-		}())
-	}
-
-	// Esperar a que la lectura oculta haya desactivado el eco.
-	deadline := time.Now().Add(2 * time.Second)
-	for {
-		st, err := unix.IoctlGetTermios(int(slave.Fd()), unix.TCGETS)
-		if err == nil && st.Lflag&unix.ECHO == 0 {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("la lectura oculta no desactivó el eco")
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
-
-	// Ctrl+C por la terminal (ISIG envía SIGINT al grupo en primer plano).
-	if _, err := master.Write([]byte{0x03}); err != nil {
-		t.Fatal(err)
-	}
-	code, err := waitHelper(t, cmd, 5*time.Second)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if code != 128+int(syscall.SIGINT) {
-		t.Fatalf("código %d, quiero %d", code, 128+int(syscall.SIGINT))
-	}
-	st, err := unix.IoctlGetTermios(int(slave.Fd()), unix.TCGETS)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if st.Lflag&unix.ECHO == 0 {
-		t.Fatal("el eco de la terminal quedó desactivado tras Ctrl+C")
-	}
-	if ids := fake.MailboxIDs(); len(ids) != 0 {
-		t.Fatalf("creó un buzón tras Ctrl+C en el token: %v", ids)
-	}
-}
-
 func TestPairingQRClearedOnTerminal(t *testing.T) {
 	for _, mode := range []string{"exito", "fallo", "interrupcion"} {
 		t.Run(mode, func(t *testing.T) {
 			fake, deps, term, qrCh := pairingSetup(t)
-			t.Setenv("CSIGN_ENROLL_TOKEN", testEnrollToken)
 			master, slave := openPTY(t)
 			defer master.Close()
 			defer slave.Close()
