@@ -9,57 +9,76 @@ import 'state_views.dart';
 import 'theme.dart';
 
 class _RuleDuration {
-  const _RuleDuration(this.seconds, this.label);
+  const _RuleDuration(this.seconds);
 
   final int? seconds;
-  final String label;
 }
 
 const List<_RuleDuration> _ruleDurations = <_RuleDuration>[
-  _RuleDuration(3600, '1 h'),
-  _RuleDuration(28800, '8 h'),
-  _RuleDuration(86400, '24 h'),
-  _RuleDuration(604800, '7 días'),
-  _RuleDuration(null, 'Hasta que la quite'),
+  _RuleDuration(3600),
+  _RuleDuration(28800),
+  _RuleDuration(86400),
+  _RuleDuration(604800),
+  _RuleDuration(null),
 ];
 
-String _autoRuleErrorMessage(String code) {
-  return switch (code) {
-    'invalidDuration' => 'Elige una duración válida.',
-    'missing' => 'La credencial ya no existe.',
-    'missingPairing' => 'El PC ya no está emparejado.',
-    'cancelled' => 'Huella cancelada.',
-    'unavailable' => 'La huella no está disponible.',
-    'changed' => 'Las huellas cambiaron. Vuelve a emparejar tu PC.',
-    'locked' => 'Demasiados intentos fallidos. Espera un momento.',
-    'keyDeleteFailed' => 'No se pudo borrar la clave automática del teléfono.',
-    'noHardware' =>
-      'Este teléfono no puede guardar credenciales con protección de hardware.',
-    'secureStore' => 'No se pudo guardar en el almacén seguro.',
-    'stateUnavailable' =>
-      'No se pudieron leer los datos guardados. Reintenta antes de guardar.',
-    _ => 'No se pudo completar la operación.',
+String _ruleDurationLabel(AppLocalizations l10n, _RuleDuration duration) {
+  return switch (duration.seconds) {
+    3600 => l10n.credentialDetailDuration1h,
+    28800 => l10n.credentialDetailDuration8h,
+    86400 => l10n.credentialDetailDuration24h,
+    604800 => l10n.credentialDetailDuration7Days,
+    _ => l10n.credentialDetailDurationForever,
   };
 }
 
-String _formatRuleRemaining(int seconds) {
+String _ruleDurationKeySuffix(_RuleDuration duration) {
+  return switch (duration.seconds) {
+    3600 => '1 h',
+    28800 => '8 h',
+    86400 => '24 h',
+    604800 => '7 d\u00edas',
+    _ => 'Hasta que la quite',
+  };
+}
+
+String _autoRuleErrorMessage(AppLocalizations l10n, String code) {
+  return switch (code) {
+    'invalidDuration' => l10n.credentialsErrorInvalidDuration,
+    'missing' => l10n.credentialsErrorMissing,
+    'missingPairing' => l10n.credentialsErrorMissingPairing,
+    'cancelled' => l10n.credentialsErrorCancelled,
+    'unavailable' => l10n.credentialsErrorUnavailable,
+    'changed' => l10n.credentialsErrorChanged,
+    'locked' => l10n.credentialsErrorLocked,
+    'keyDeleteFailed' => l10n.credentialsErrorKeyDeleteFailed,
+    'noHardware' => l10n.credentialsErrorNoHardware,
+    'secureStore' => l10n.credentialsErrorSecureStore,
+    'stateUnavailable' => l10n.credentialsErrorStateUnavailable,
+    _ => l10n.credentialsErrorGeneric,
+  };
+}
+
+String _formatRuleRemaining(AppLocalizations l10n, int seconds) {
   if (seconds <= 0) {
-    return 'menos de un minuto';
+    return l10n.credentialDetailRemainingLessThanMinute;
   }
   final days = seconds ~/ 86400;
   final hours = (seconds % 86400) ~/ 3600;
   final minutes = (seconds % 3600) ~/ 60;
   if (days > 0) {
-    return '$days ${days == 1 ? 'día' : 'días'}';
+    return l10n.credentialDetailRemainingDays(days);
   }
   if (hours > 0) {
-    final hourText = '$hours ${hours == 1 ? 'hora' : 'horas'}';
-    return minutes > 0 ? '$hourText $minutes min' : hourText;
+    if (minutes > 0) {
+      return l10n.credentialDetailRemainingHoursMinutes(hours, minutes);
+    }
+    return l10n.credentialDetailRemainingHours(hours);
   }
   if (minutes > 0) {
-    return '$minutes min';
+    return l10n.credentialDetailRemainingMinutes(minutes);
   }
-  return 'menos de un minuto';
+  return l10n.credentialDetailRemainingLessThanMinute;
 }
 
 class CredentialDetailScreen extends StatefulWidget {
@@ -108,17 +127,26 @@ class _CredentialDetailScreenState extends State<CredentialDetailScreen> {
               .pairingForMailbox(widget.mailbox)
               ?.activeDeliveredAutoKey !=
           null;
-      final until = seconds == null
-          ? 'hasta que la quites'
-          : 'hasta ${context.formatMoment(DateTime.now().add(Duration(seconds: seconds)))}';
+      final l10n = context.l10n;
+      final name = widget.credentialName;
+      final String message;
+      if (seconds == null) {
+        message = ready
+            ? l10n.credentialDetailAutoEnabledForever(name)
+            : l10n.credentialDetailAutoEnabledForeverPending(name);
+      } else {
+        final moment = context.formatMoment(
+          DateTime.now().add(Duration(seconds: seconds)),
+        );
+        message = ready
+            ? l10n.credentialDetailAutoEnabledUntil(name, moment)
+            : l10n.credentialDetailAutoEnabledUntilPending(name, moment);
+      }
       ScaffoldMessenger.of(context)
         ..clearSnackBars()
         ..showSnackBar(
           SnackBar(
-            content: Text(
-              'Entrega automática activada para ${widget.credentialName}, $until.'
-              '${ready ? '' : ' Empieza a funcionar después de tu próxima aprobación con huella de ese PC.'}',
-            ),
+            content: Text(message),
             duration: const Duration(seconds: 6),
           ),
         );
@@ -128,12 +156,12 @@ class _CredentialDetailScreenState extends State<CredentialDetailScreen> {
         return;
       }
       setState(() {
-        _error = _autoRuleErrorMessage(error.code);
+        _error = _autoRuleErrorMessage(context.l10n, error.code);
       });
     } catch (_) {
       if (mounted) {
         setState(() {
-          _error = _autoRuleErrorMessage('error');
+          _error = _autoRuleErrorMessage(context.l10n, 'error');
         });
       }
     } finally {
@@ -166,7 +194,7 @@ class _CredentialDetailScreenState extends State<CredentialDetailScreen> {
         ..showSnackBar(
           SnackBar(
             content: Text(
-              'Listo: ${widget.credentialName} vuelve a pedir tu huella.',
+              context.l10n.credentialDetailRuleRemoved(widget.credentialName),
             ),
           ),
         );
@@ -176,12 +204,12 @@ class _CredentialDetailScreenState extends State<CredentialDetailScreen> {
         return;
       }
       setState(() {
-        _error = _autoRuleErrorMessage(error.code);
+        _error = _autoRuleErrorMessage(context.l10n, error.code);
       });
     } catch (_) {
       if (mounted) {
         setState(() {
-          _error = _autoRuleErrorMessage('error');
+          _error = _autoRuleErrorMessage(context.l10n, 'error');
         });
       }
     } finally {
@@ -194,18 +222,22 @@ class _CredentialDetailScreenState extends State<CredentialDetailScreen> {
   }
 
   String _expiryText(AutoRule rule, int now) {
+    final l10n = context.l10n;
     final expiresAt = rule.expiresAt;
     if (expiresAt == null) {
-      return 'Hasta que la quites';
+      return l10n.credentialDetailExpiresNever;
     }
     final remaining = expiresAt - now;
     if (remaining <= 0) {
-      return 'Vencida';
+      return l10n.credentialDetailExpired;
     }
     final moment = context.formatMoment(
       DateTime.fromMillisecondsSinceEpoch(expiresAt * 1000),
     );
-    return 'Vence $moment (en ${_formatRuleRemaining(remaining)})';
+    return l10n.credentialDetailExpiresAtMoment(
+      moment,
+      _formatRuleRemaining(l10n, remaining),
+    );
   }
 
   @override
@@ -214,22 +246,23 @@ class _CredentialDetailScreenState extends State<CredentialDetailScreen> {
       listenable: controller,
       builder: (context, _) {
         final colors = CsColors.of(context);
+        final l10n = context.l10n;
         final pairing = controller.pairingForMailbox(widget.mailbox);
         final credential = pairing?.credentialByName(widget.credentialName);
         if (controller.requiresRepair) {
           return Scaffold(
-            appBar: AppBar(title: const Text('Credencial')),
+            appBar: AppBar(title: Text(l10n.credentialDetailTitle)),
             body: RepairView(controller: controller),
           );
         }
         if (pairing == null || credential == null) {
           return Scaffold(
-            appBar: AppBar(title: const Text('Credencial')),
+            appBar: AppBar(title: Text(l10n.credentialDetailTitle)),
             body: Center(
               child: Padding(
                 padding: const EdgeInsets.all(CsSpace.screenPadding),
                 child: Text(
-                  'La credencial ya no está guardada.',
+                  l10n.credentialDetailNotFound,
                   style: CsType.body.copyWith(color: colors.secondary),
                 ),
               ),
@@ -240,7 +273,7 @@ class _CredentialDetailScreenState extends State<CredentialDetailScreen> {
         final rule = credential.autoRule;
         final active = rule != null && rule.isActiveAt(now);
         return Scaffold(
-          appBar: AppBar(title: const Text('Credencial')),
+          appBar: AppBar(title: Text(l10n.credentialDetailTitle)),
           body: ListView(
             padding: const EdgeInsets.fromLTRB(
               CsSpace.screenPadding,
@@ -257,18 +290,18 @@ class _CredentialDetailScreenState extends State<CredentialDetailScreen> {
               const SizedBox(height: CsSpace.s4),
               Text(
                 credential.type == inputTypeText
-                    ? 'Tipo: dato visible'
-                    : 'Tipo: secreto (oculto)',
+                    ? l10n.credentialsTypeVisible
+                    : l10n.credentialsTypeSecret,
                 style: CsType.secondary.copyWith(color: colors.secondary),
               ),
               const SizedBox(height: CsSpace.s4),
               Text(
-                'Guardada el ${formatShortDate(credential.savedAt)}',
+                l10n.credentialsSavedOn(formatShortDate(credential.savedAt)),
                 style: CsType.secondary.copyWith(color: colors.secondary),
               ),
               const SizedBox(height: CsSpace.s20),
               Text(
-                'Entregar sin preguntar',
+                l10n.credentialsAutoDeliver,
                 key: const ValueKey('auto-rule-title'),
                 style: CsType.title.copyWith(
                   color: colors.text,
@@ -277,15 +310,14 @@ class _CredentialDetailScreenState extends State<CredentialDetailScreen> {
               ),
               const SizedBox(height: CsSpace.s6),
               Text(
-                'Cualquier comando de este PC podrá recibir esta credencial '
-                'sin que la veas antes.',
+                l10n.credentialDetailRisk,
                 key: const ValueKey('auto-rule-risk'),
                 style: CsType.body.copyWith(color: colors.text),
               ),
               const SizedBox(height: CsSpace.s12),
               if (active) ...[
                 Text(
-                  'Entrega automática activa',
+                  l10n.credentialDetailActive,
                   key: const ValueKey('auto-rule-active'),
                   style: CsType.label.copyWith(
                     color: colors.text,
@@ -305,18 +337,18 @@ class _CredentialDetailScreenState extends State<CredentialDetailScreen> {
                     key: const ValueKey('remove-auto-rule-button'),
                     onPressed: _busy ? null : _remove,
                     icon: const Icon(Icons.block),
-                    label: const Text('Quitar regla'),
+                    label: Text(l10n.credentialDetailRemoveRule),
                   ),
                 ),
               ] else ...[
-                const CsSectionLabel('Duración'),
+                CsSectionLabel(l10n.credentialDetailDuration),
                 for (var i = 0; i < _ruleDurations.length; i++)
                   _DurationOption(
                     key: ValueKey(
-                      'auto-rule-duration-${_ruleDurations[i].label}',
+                      'auto-rule-duration-${_ruleDurationKeySuffix(_ruleDurations[i])}',
                     ),
                     selected: _selectedDuration == i,
-                    label: _ruleDurations[i].label,
+                    label: _ruleDurationLabel(l10n, _ruleDurations[i]),
                     enabled: !_busy,
                     onTap: () {
                       if (_busy) {
@@ -334,7 +366,7 @@ class _CredentialDetailScreenState extends State<CredentialDetailScreen> {
                     key: const ValueKey('enable-auto-rule-button'),
                     onPressed: _busy ? null : _enable,
                     icon: const Icon(Icons.fingerprint),
-                    label: const Text('Activar'),
+                    label: Text(l10n.credentialDetailEnable),
                   ),
                 ),
               ],
