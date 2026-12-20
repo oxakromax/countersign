@@ -17,7 +17,7 @@ servicio de push que lean, alteren o reenvíen datos; reutilizar aprobaciones vi
 - **`PATH` y el resto del entorno.** `csign` quita las variables más peligrosas, pero el comando hereda las demás del agente.
 - **Quién pide.** El nombre del solicitante es una pista que cualquier proceso puede imitar. La app lo muestra como dicho por el
   PC. Lo verificado es desde qué PC emparejado llega.
-- **FCM.** Google ve el buzón, el ID y la hora de cada aviso. Quien controle la cuenta de Firebase puede mostrar una
+- **FCM.** Google ve el buzón, el ID y la hora de cada aviso, y pasa cifrados los cambios de la bóveda. Quien controle la cuenta de Firebase puede mostrar una
   notificación con cualquier texto, pero no crear una solicitud.
 
 **Emparejamiento:** quien vea el QR durante los 5 minutos puede estorbar, pero no quedar emparejado: para eso el código que
@@ -78,6 +78,19 @@ de memoria cuando puede.
 Emparejar desde la app de escritorio usa una conexión propia, la única que recibe el QR. Un proceso con tu usuario puede
 iniciar un emparejamiento si el PC no tiene ninguno, igual que puede ejecutar `csign emparejar`; no puede reemplazar el que
 ya existe sin desemparejar antes.
+
+**Bóvedas sincronizadas:** los valores viajan cifrados a una clave que solo abre la bóveda del otro lado. El Worker y Google ven
+cuándo hay cambios y su tamaño aproximado, no nombres ni valores; pueden demorarlos o descartarlos, pero no alterarlos,
+inventarlos ni repetirlos. Además:
+
+- Lo que marcas con «Tener también en este PC» queda protegido en el PC por el PIN de la bóveda, no por tu huella, y con la
+  bóveda abierta cualquier proceso con tu usuario puede pedirlo.
+- Un proceso con tu usuario puede agregar, cambiar o borrar entradas de la bóveda abierta, y eso llega al celular. Un valor
+  cambiado necesita tu huella; un borrado no, pero se puede recuperar durante 30 días.
+- El celular confía en la primera bóveda que aceptas. Un proceso que lea el llavero del PC podría presentarse antes que la
+  verdadera: recibiría lo que marques después, no lo que ya tenías. Cuando la verdadera se presente, el celular avisa que la
+  bóveda cambió. Activa la sincronización solo si acabas de abrir la bóveda en el PC.
+- El celular no sincroniza entre PC: cada emparejamiento tiene sus credenciales.
 
 **Regla para `sudo` (`root-lease`):** la clave pública del celular vive en un archivo de root. El helper de root define el motivo
 y el comando, y verifica él mismo la firma `ES256` sobre los bytes exactos de la solicitud, su contenido, su vigencia y que no se

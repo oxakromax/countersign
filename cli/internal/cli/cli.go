@@ -273,8 +273,9 @@ Comandos:
   olvidar [--buzon BUZON]
       Borra los valores recordados por 'csign agente'.
 
-  boveda crear|agregar NOMBRE [--texto]|quitar NOMBRE|listar
-      Administra la bóveda del escritorio, cifrada con un PIN.
+  boveda crear|agregar NOMBRE [--texto]|quitar NOMBRE...|listar|sincronizar
+      Administra la bóveda del escritorio, cifrada con un PIN. Lo que agregas o
+      quitas también cambia en el celular, si activaste la sincronización ahí.
 
   version
       Muestra la versión instalada.

@@ -16,6 +16,7 @@ Pedir secretos y aprobaciones desde el PC y responderlos en el celular con huell
 4. **Prueba en el celular** con valores falsos contra el Worker local.
 5. **Publicación** del Worker y activación de FCM. Requiere confirmación de la persona dueña.
 6. **`sudo`:** aprobación firmada en `root-lease`, verificada como root. Hecho: `csign aprobar --comprobante` + `root-lease link-phone`.
+7. **Sincronización** de la bóveda del PC con el celular, en los dos sentidos. Ver [protocolo](PROTOCOLO.md#sincronización-de-las-bóvedas).
 
 ## Listo cuando
 - El secreto nunca aparece en la salida de `csign`, en sus registros, en argumentos ni en el Worker.

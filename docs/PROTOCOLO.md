@@ -2,7 +2,7 @@
 
 Contrato único entre `cli/` (PC), `worker/` (intermediario) y `app/` (celular). Si el código y este
 documento difieren, manda este documento. La implementación de referencia es `cli/internal/protocol`
-y los valores exactos están en `protocolo/vectores.json`.
+y los valores exactos están en `protocolo/vectores.json` y `protocolo/sincronizacion.json`.
 
 ## Convenciones
 
@@ -32,6 +32,7 @@ Todas las claves de 32 bytes salen de HKDF con `salt = bytes UTF-8 de mailbox`:
   - `kMeta = HKDF(info="vistobueno/v1/meta")`: cifra las solicitudes.
   - `kMac = HKDF(info="vistobueno/v1/mac")`: autentica los rechazos.
   - `phoneToken = b64(HKDF(info="vistobueno/v1/phone-token"))`: bearer del celular ante el Worker.
+  - `kSync = HKDF(info="vistobueno/v1/sync")`: cifra los cambios de las bóvedas.
 
 El PC genera aparte `pcToken` (b64 de 32 bytes aleatorios). El Worker guarda solo
 `b64(SHA-256(UTF-8 del token))` de cada token y nunca recibe `S` ni `R`.
@@ -179,6 +180,61 @@ vencer, al bloquear la sesión, al cerrar sesión o con `csign olvidar`. Una sol
 recordados y de tipo compatible se responde desde el agente sin contactar al celular. `csign` lo dice en stderr y con un aviso de
 escritorio. Una credencial `secret` recordada nunca llena un campo `text`.
 
+## Sincronización de las bóvedas
+
+La bóveda de `csign agente` y las credenciales del celular se mantienen iguales en lo que la persona comparte:
+
+- **Del PC al celular va todo**, pero el celular no guarda ningún valor sin huella.
+- **Del celular al PC va solo lo marcado** con «Tener también en este PC», apagado por defecto, y marcarlo pide huella.
+- **Borrar se propaga** en los dos sentidos, después de confirmar en el lado donde se borra. No pide huella: no revela nada.
+  El celular guarda 30 días lo que se borró desde el PC, para recuperarlo.
+
+Cada lado tiene un par X25519 para recibir valores. El del PC vive dentro de la bóveda cifrada con el PIN; la clave privada del
+celular está cifrada con la llave de credenciales, que exige huella. `R` no basta para leer un valor en tránsito.
+
+**Mensaje.** `{seq, nonce, box}`, en una dirección `dir`: `"pc"` (lo manda el PC) o `"phone"`. `seq` es
+`max(anterior + 1, hora en milisegundos)`.
+
+- `M` (JSON): `{"v":1, "seq", "key", "to", "ops":[{"op","name","type"}], "eph", "nonce", "ct"}`.
+  - `key`: clave pública X25519 de quien envía. `to`: la de quien recibe; `""` si aún no se conoce, y entonces `ops` es `[]`.
+  - `ops`: hasta 32, sin nombres repetidos. `op` es `set` (`type` es `secret` o `text`) o `delete` (`type` es `""`).
+  - `eph`, `nonce` y `ct` son `""` si no hay ningún `set`.
+- Valores: `ct = AES-GCM(kVal, nonce, relleno(JSON [valores de los set, en orden]), aad)`, con el mismo relleno y tope que
+  los valores de una respuesta.
+  - `kVal = HKDF(ikm = X25519(eph, to), salt = vacío, info = LP("vistobueno/v1/sync-values-key", to, eph))`; se rechaza un
+    secreto compartido de todo ceros.
+  - `aad = LP("vistobueno/v1/sync-values", mailbox, dir, seq, key, to) ‖ LP(op, name, type)` de cada cambio.
+- Firma `s` sobre `LP("vistobueno/v1/sync", mailbox, dir, M)`: `pcSig` si la manda el PC; `phSig` en DER, con huella, si la
+  manda el celular. Solo puede faltar en mensajes del celular sin ningún `set`, y entonces `key` debe ser la ya fijada.
+- `box = AES-GCM(kSync, nonce, JSON {"p":b64(M),"s":b64(s)}, aad = LP("vistobueno/v1/sync-box", mailbox, dir, seq))`.
+
+En los `LP`, `seq` va como texto decimal. Quien recibe ignora un `seq` que no sea mayor que el último que confirmó, y descarta
+sin aplicar nada un mensaje que no verifique.
+
+**Activación.**
+
+1. Al abrirse, la bóveda del PC saluda: un mensaje firmado con su `key`, sin `to` ni cambios.
+2. El celular ofrece activar la sincronización. Con la huella fija esa `key`, crea su par y contesta firmado con la suya.
+3. El PC fija la clave del celular y manda toda la bóveda. El celular muestra los nombres y guarda los elegidos con una huella.
+
+Si después llega otra `key` del PC (bóveda creada de nuevo), el celular no aplica nada, avisa que la bóveda cambió y pide
+activarla otra vez. Ninguna credencial queda marcada como compartida hasta que la persona la marque de nuevo. Un
+emparejamiento nuevo empieza de cero.
+
+**Conflictos.** Gana el último cambio de cada nombre. Mientras un valor que mandó el PC espera la huella, el celular no deja
+compartir otro con el mismo nombre. Si al aprobar una solicitud se guarda un valor nuevo sobre una credencial compartida, el
+celular avisa que el PC tiene el anterior y ofrece enviarlo, con huella.
+
+**Entrega.** Cada lado guarda lo que no pudo enviar y lo reintenta. El Worker conserva cada mensaje hasta que el otro lado lo
+confirma con `ack`. Para gastar pocas llamadas:
+
+- Los cambios del PC llegan al celular dentro del push de FCM cuando caben (3.600 caracteres) y no hay otro sin confirmar. Si
+  no, el push solo avisa. Con la app cerrada se muestra un aviso genérico; los cambios se procesan al abrirla.
+- El celular recoge y confirma en la misma consulta de solicitudes que ya hace (`?sync=`).
+- El PC no consulta cada cierto tiempo: sincroniza al abrir la bóveda, 2 s después de un cambio, al volver a la app de
+  escritorio si pasó más de 1 minuto, o cuando una respuesta trae `"sync":true`. Mientras espera la activación o tras un
+  error reintenta cada vez más espaciado, hasta 7 veces.
+
 ## Aprobación en el escritorio (local, fuera del protocolo)
 
 `csign agente` puede abrir una bóveda local cifrada con una clave derivada de un PIN (Argon2id) que se escribe una vez por sesión.
@@ -186,6 +242,14 @@ Una solicitud de **este mismo PC** también puede responderse desde el escritori
 (zenity) o una app de escritorio conectada al agente permiten aprobar o rechazar con los valores de la bóveda o escritos
 ahí. Gana la primera respuesta, del celular o del escritorio; la otra se cancela. No pasa por el Worker ni sirve para otros
 PC. Bloquear la sesión cierra la bóveda.
+
+Órdenes del agente sobre la bóveda, una línea JSON por conexión:
+
+- `{"op":"vault_list"}` → `entries:[{name, type, sync}]`, sin valores. `sync` es `sent` (el celular ya la recibió), `skip` (no se
+  puede enviar: vacía o muy larga) o falta si está pendiente.
+- `{"op":"vault_remove","names":["…"]}` quita todas o ninguna; un nombre que no existe responde `not_found`.
+- `{"op":"vault_send","names":["…"]}` vuelve a mandarlas al celular.
+- `{"op":"sync"}` sincroniza ahora. Con `"type":"auto"` no repite una de hace menos de 1 minuto.
 
 ### Conexión `watch` de la app de escritorio
 
@@ -206,7 +270,9 @@ Los eventos posibles son:
 
 - `{"event":"status","status":{"vaultOpen":bool,"remembered":int,"saved":["nombres"]}}` — al conectar y cada vez que
   cambie el estado: abrir o cerrar la bóveda, recordar u olvidar valores, agregar o quitar entradas de la bóveda y
-  bloqueo de sesión. `saved` son solo nombres, nunca valores.
+  bloqueo de sesión. `saved` son solo nombres, nunca valores. Con la bóveda abierta y un celular emparejado trae
+  `"sync":{"state":"waiting"|"syncing"|"ok"|"error","pending":int}`: `waiting` es que el celular aún no activa la
+  sincronización, y `pending` son los cambios que le faltan.
 - `{"event":"pending","pending":{"id":"…","reason":"…","requester":"…","command":["…"],"cwd":"…","inputs":[{"name":"","label":"","type":"","saved":"","fromVault":bool}],"expires":"RFC3339"}}` —
   una solicitud local esperando decisión. `id` son 16 bytes aleatorios en b64url sin relleno (22 caracteres). `fromVault`
   es `true` si la bóveda está abierta y tiene una entrada con ese nombre y tipo compatible. **Nunca incluye valores.**
@@ -289,10 +355,11 @@ JSON, `Authorization: Bearer <token>`. Errores: `{"error":"codigo"}`. Cuerpo má
 | `PUT /v1/mailboxes/:m/push` | celular | `{pushToken}` (puede ser `""`) → 204 |
 | `DELETE /v1/mailboxes/:m` | PC, celular o `pairToken` antes de confirmar | → 204, borra todo |
 | `POST /v1/mailboxes/:m/requests` | PC | `{id, expiresAt, nonce, box}` → 201 `{pushed}` |
-| `GET /v1/mailboxes/:m/requests` | celular | 200 `{requests:[{id, expiresAt, nonce, box}]}`, solo pendientes |
+| `GET /v1/mailboxes/:m/requests[?sync=ACK]` | celular | 200 `{requests:[{id, expiresAt, nonce, box}]}`, solo pendientes. Con `sync`, confirma hasta `ACK` y agrega `sync:[{seq, nonce, box}]` |
 | `PUT /v1/mailboxes/:m/requests/:id/response` | celular | `{body, alg, sig}` → 204; 409 si ya respondida; 410 si venció |
-| `GET /v1/mailboxes/:m/requests/:id/response?wait=0..25` | PC | 200 `{body, alg, sig}`; 204 si sigue pendiente; 410 si venció; 404 si no existe |
+| `GET /v1/mailboxes/:m/requests/:id/response?wait=0..25` | PC | 200 `{body, alg, sig}`, más `"sync":true` si el celular dejó cambios; 204 si sigue pendiente; 410 si venció; 404 si no existe |
 | `DELETE /v1/mailboxes/:m/requests/:id` | PC | → 204 (confirma recepción o cancela) |
+| `POST /v1/mailboxes/:m/sync` | PC o celular | `{ack, message}` (`message` puede ser `null`) → 200 `{messages:[{seq, nonce, box}], pushed}`. Confirma lo del otro lado hasta `ack` y devuelve lo que falte, por páginas; 409 si `seq` no es mayor que el último guardado; 429 con 40 sin confirmar |
 
 `wait` es una petición, no una garantía: un buzón tiene como máximo 4 esperas a la vez y 2 horas de espera por día (UTC). Al pasarse,
 el Worker contesta 204 de inmediato y el PC consulta cada vez más espaciado, hasta cada 4 s.
@@ -308,4 +375,5 @@ el navegador de quien la visita. Las demás rutas también se limitan por IP ant
 usa en 180 días se borra.
 
 Push (FCM, opcional): mensaje de datos `{"m":mailbox,"id":id}`, prioridad alta, TTL hasta el vencimiento. Nunca
-lleva motivo, comando ni etiqueta. Un fallo de push no hace fallar la solicitud: devuelve `pushed:false`.
+lleva motivo, comando ni etiqueta. Un fallo de push no hace fallar la solicitud: devuelve `pushed:false`. Para sincronizar es
+`{"m":mailbox,"sync":…}`, con el mensaje cifrado o `""`. Solo el PC genera estos avisos.
