@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/oxakromax/countersign/cli/internal/pairing"
 	"github.com/oxakromax/countersign/cli/internal/protocol"
 )
 
@@ -53,8 +54,7 @@ var (
 // maxRemember is the maximum time a value may stay in memory.
 const maxRemember = 8 * time.Hour
 
-// Local copies of the wire field types and limits keep this package decoupled
-// from the protocol package (only protocol.Input is imported).
+// Local copies of the wire field types and limits.
 const (
 	typeSecret = "secret"
 	typeText   = "text"
@@ -77,6 +77,8 @@ type Options struct {
 	// Session watches for desktop session lock signals. Nil uses the D-Bus
 	// session bus (org.freedesktop.ScreenSaver and org.freedesktop.login1).
 	Session SessionWatcher
+	// StartPairing creates a pairing session. Nil uses the public Worker.
+	StartPairing func(ctx context.Context) (*pairing.Session, error)
 }
 
 // SessionWatcher receives desktop lock notifications. Watch must block until
@@ -90,6 +92,27 @@ type Status struct {
 	VaultOpen  bool     `json:"vaultOpen"`
 	Remembered int      `json:"remembered"`
 	Saved      []string `json:"saved"`
+	// Paired is true when this PC has a pairing, even a damaged one.
+	Paired bool `json:"paired"`
+	// Phone is the name of the paired phone, safe to display.
+	Phone string `json:"phone,omitempty"`
+}
+
+// PairingProgress is one step of a `pair` connection. Only that connection
+// receives it: URI carries the pairing secret.
+type PairingProgress struct {
+	// State is "qr", "code", "done" or "failed".
+	State string `json:"state"`
+	// URI is the content of the QR code (state "qr").
+	URI string `json:"uri,omitempty"`
+	// Expires is when the pairing ends, in RFC 3339 (state "qr").
+	Expires string `json:"expires,omitempty"`
+	// Phone is the name of the phone (states "code" and "done").
+	Phone string `json:"phone,omitempty"`
+	// Left is how many times the code can still be typed (state "code").
+	Left int `json:"left,omitempty"`
+	// Reason is a short code (state "failed").
+	Reason string `json:"reason,omitempty"`
 }
 
 // PendingInput is the non-secret description of one pending input sent to
@@ -116,11 +139,12 @@ type PendingInfo struct {
 
 // Event is one line sent by the agent over a watch connection.
 type Event struct {
-	Event   string       `json:"event"`
-	Status  *Status      `json:"status,omitempty"`
-	Pending *PendingInfo `json:"pending,omitempty"`
-	ID      string       `json:"id,omitempty"`
-	Outcome string       `json:"outcome,omitempty"`
+	Event   string           `json:"event"`
+	Status  *Status          `json:"status,omitempty"`
+	Pair    *PairingProgress `json:"pair,omitempty"`
+	Pending *PendingInfo     `json:"pending,omitempty"`
+	ID      string           `json:"id,omitempty"`
+	Outcome string           `json:"outcome,omitempty"`
 }
 
 // LocalRequest describes a same-PC request shown in the local approval window.

@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/zalando/go-keyring"
 	"golang.org/x/sys/unix"
 
 	"github.com/oxakromax/countersign/cli/internal/protocol"
@@ -39,6 +40,9 @@ func (f *fakeSession) Watch(ctx context.Context, onLock func()) error {
 func testEnv(t *testing.T) (string, Options, *fakeSession) {
 	t.Helper()
 	base := t.TempDir()
+	// The agent reads the pairing: never the real one of this user.
+	t.Setenv("HOME", filepath.Join(base, "home"))
+	keyring.MockInit()
 	t.Setenv("XDG_RUNTIME_DIR", base)
 	t.Setenv("XDG_DATA_HOME", filepath.Join(base, "data"))
 	sess := newFakeSession()

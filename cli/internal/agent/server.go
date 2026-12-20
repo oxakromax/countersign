@@ -71,6 +71,9 @@ type Server struct {
 	watches   map[*watchConn]struct{}
 	pending   map[string]*guiPending
 
+	// pairMu is held during a pairing: there is at most one at a time.
+	pairMu sync.Mutex
+
 	connMu sync.Mutex
 	conns  map[net.Conn]struct{}
 	wg     sync.WaitGroup
@@ -389,6 +392,10 @@ func (s *Server) handleConn(ctx context.Context, conn *net.UnixConn) {
 			s.serveWatch(ctx, conn, lines)
 			return
 		}
+		if req.Op == "pair" {
+			s.servePair(ctx, conn, lines)
+			return
+		}
 		reqCtx, cancel := context.WithCancel(ctx)
 		done := make(chan rpcResponse, 1)
 		go func() {
@@ -509,7 +516,8 @@ func (s *Server) status() Status {
 	if names == nil {
 		names = []string{}
 	}
-	return Status{VaultOpen: s.vault.IsOpen(), Remembered: count, Saved: names}
+	paired, phone := pairedPhone()
+	return Status{VaultOpen: s.vault.IsOpen(), Remembered: count, Saved: names, Paired: paired, Phone: phone}
 }
 
 func (s *Server) lockAll() {
