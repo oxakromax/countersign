@@ -40,23 +40,29 @@ class _CredentialsScreenState extends State<CredentialsScreen> {
   }
 
   String _lastUseText(StoredCredential credential, int nowSeconds) {
+    final l10n = context.l10n;
     final last = credential.lastUsedAt;
     if (last == null) {
-      return 'Sin usar';
+      return l10n.credentialsUnused;
     }
     final program = credential.lastUsedProgram ?? '';
-    final suffix = program.isEmpty
-        ? ''
-        : ' con ${escapeUntrusted(programDisplayName(program))}';
+    final programText = program.isEmpty
+        ? null
+        : escapeUntrusted(programDisplayName(program));
     final now = DateTime.fromMillisecondsSinceEpoch(nowSeconds * 1000)
         .toLocal();
     final then = DateTime.fromMillisecondsSinceEpoch(last * 1000).toLocal();
     final sameDay =
         now.year == then.year && now.month == then.month && now.day == then.day;
     if (sameDay) {
-      return 'Usada hoy$suffix';
+      return programText == null
+          ? l10n.credentialsUsedToday
+          : l10n.credentialsUsedTodayWithProgram(programText);
     }
-    return 'Usada el ${formatShortDate(last)}$suffix';
+    final date = formatShortDate(last);
+    return programText == null
+        ? l10n.credentialsUsedOn(date)
+        : l10n.credentialsUsedOnWithProgram(date, programText);
   }
 
   Future<void> _openAdd() async {
@@ -112,19 +118,21 @@ class _CredentialsScreenState extends State<CredentialsScreen> {
       context: context,
       builder: (dialogContext) => AlertDialog(
         scrollable: true,
-        title: Text('¿Borrar ${escapeUntrusted(entry.credential.name)}?'),
-        content: const Text(
-          'Se borrará el valor guardado en este celular. No se puede deshacer.',
+        title: Text(
+          dialogContext.l10n.credentialsDeleteTitle(
+            escapeUntrusted(entry.credential.name),
+          ),
         ),
+        content: Text(dialogContext.l10n.credentialsDeleteMessage),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(dialogContext).pop(false),
-            child: const Text('Cancelar'),
+            child: Text(dialogContext.l10n.credentialsCancel),
           ),
           FilledButton(
             key: const ValueKey('confirm-delete-credential-button'),
             onPressed: () => Navigator.of(dialogContext).pop(true),
-            child: const Text('Borrar'),
+            child: Text(dialogContext.l10n.credentialsDelete),
           ),
         ],
       ),
@@ -140,7 +148,7 @@ class _CredentialsScreenState extends State<CredentialsScreen> {
       return;
     }
     ScaffoldMessenger.of(context)
-        .showSnackBar(const SnackBar(content: Text('Credencial borrada.')));
+        .showSnackBar(SnackBar(content: Text(context.l10n.credentialsDeleted)));
   }
 
   Future<void> _openMenu(_CredentialEntry entry) async {
@@ -162,7 +170,7 @@ class _CredentialsScreenState extends State<CredentialsScreen> {
               constraints: const BoxConstraints(minHeight: CsSpace.iconTarget),
               child: Align(
                 alignment: Alignment.centerLeft,
-                child: Text('Renombrar'),
+                child: Text(dialogContext.l10n.credentialsRename),
               ),
             ),
           ),
@@ -176,7 +184,7 @@ class _CredentialsScreenState extends State<CredentialsScreen> {
               constraints: const BoxConstraints(minHeight: CsSpace.iconTarget),
               child: Align(
                 alignment: Alignment.centerLeft,
-                child: Text('Entregar sin preguntar'),
+                child: Text(dialogContext.l10n.credentialsAutoDeliver),
               ),
             ),
           ),
@@ -190,7 +198,7 @@ class _CredentialsScreenState extends State<CredentialsScreen> {
               constraints: const BoxConstraints(minHeight: CsSpace.iconTarget),
               child: Align(
                 alignment: Alignment.centerLeft,
-                child: Text('Reemplazar valor'),
+                child: Text(dialogContext.l10n.credentialsReplaceValue),
               ),
             ),
           ),
@@ -204,7 +212,7 @@ class _CredentialsScreenState extends State<CredentialsScreen> {
               constraints: const BoxConstraints(minHeight: CsSpace.iconTarget),
               child: Align(
                 alignment: Alignment.centerLeft,
-                child: Text('Borrar'),
+                child: Text(dialogContext.l10n.credentialsDelete),
               ),
             ),
           ),
@@ -219,10 +227,11 @@ class _CredentialsScreenState extends State<CredentialsScreen> {
       listenable: controller,
       builder: (context, _) {
         final colors = CsColors.of(context);
+        final l10n = context.l10n;
         final entries = _entries();
         final now = controller.nowSeconds();
         return Scaffold(
-          appBar: AppBar(title: const Text('Credenciales')),
+          appBar: AppBar(title: Text(l10n.credentialsTitle)),
           body: controller.requiresRepair
               ? RepairView(controller: controller)
               : ListView(
@@ -234,17 +243,15 @@ class _CredentialsScreenState extends State<CredentialsScreen> {
                   ),
                   children: [
                     Text(
-                      'Solo en este celular. Cada uso pide tu huella.',
+                      l10n.credentialsSubtitle,
                       style: CsType.secondary.copyWith(color: colors.secondary),
                     ),
                     if (controller.biometricUnavailable) ...[
                       const SizedBox(height: CsSpace.s12),
-                      const WarningNotice(
+                      WarningNotice(
                         icon: Icons.fingerprint,
-                        title: 'Huella no disponible',
-                        message:
-                            'No podrás usar ni guardar credenciales hasta '
-                            'configurar una huella en el teléfono.',
+                        title: l10n.credentialsFingerprintUnavailable,
+                        message: l10n.credentialsFingerprintUnavailableMessage,
                       ),
                     ],
                     const SizedBox(height: CsSpace.s12),
@@ -265,7 +272,7 @@ class _CredentialsScreenState extends State<CredentialsScreen> {
                             Semantics(
                               header: true,
                               child: Text(
-                                'No hay credenciales guardadas',
+                                l10n.credentialsEmptyTitle,
                                 style: CsType.reason.copyWith(
                                   color: colors.text,
                                 ),
@@ -274,9 +281,8 @@ class _CredentialsScreenState extends State<CredentialsScreen> {
                             const SizedBox(height: CsSpace.s8),
                             Text(
                               controller.pairings.isEmpty
-                                  ? 'Empareja un PC para poder guardar credenciales.'
-                                  : 'Cuando elijas «Guardar en este celular» '
-                                        'al responder una solicitud, aparecerá aquí.',
+                                  ? l10n.credentialsEmptyNoPairing
+                                  : l10n.credentialsEmptyHint,
                               style: CsType.body.copyWith(
                                 color: colors.secondary,
                               ),
@@ -300,7 +306,7 @@ class _CredentialsScreenState extends State<CredentialsScreen> {
                           key: const ValueKey('add-credential-button'),
                           onPressed: _openAdd,
                           icon: const Icon(Icons.add),
-                          label: const Text('Agregar credencial'),
+                          label: Text(l10n.credentialsAdd),
                         ),
                       ),
                     ],
@@ -328,6 +334,7 @@ class _CredentialRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = CsColors.of(context);
+    final l10n = context.l10n;
     final credential = entry.credential;
     return Container(
       constraints: const BoxConstraints(minHeight: CsSpace.rowMinHeight),
@@ -367,8 +374,8 @@ class _CredentialRow extends StatelessWidget {
                       const SizedBox(height: CsSpace.s2),
                       Text(
                         credential.type == inputTypeText
-                            ? 'Tipo: dato visible'
-                            : 'Tipo: secreto (oculto)',
+                            ? l10n.credentialsTypeVisible
+                            : l10n.credentialsTypeSecret,
                         key: ValueKey(
                           'credential-type-${entry.pairing.mailbox}-${credential.name}',
                         ),
@@ -378,7 +385,9 @@ class _CredentialRow extends StatelessWidget {
                       ),
                       const SizedBox(height: CsSpace.s2),
                       Text(
-                        'Guardada el ${formatShortDate(credential.savedAt)}',
+                        l10n.credentialsSavedOn(
+                          formatShortDate(credential.savedAt),
+                        ),
                         style: CsType.secondary.copyWith(
                           color: colors.secondary,
                         ),
@@ -413,7 +422,9 @@ class _CredentialRow extends StatelessWidget {
                     'credential-menu-${entry.pairing.mailbox}-${credential.name}',
                   ),
                   icon: Icons.more_vert,
-                  label: 'Opciones de ${escapeUntrusted(credential.name)}',
+                  label: l10n.credentialsOptionsFor(
+                    escapeUntrusted(credential.name),
+                  ),
                   onPressed: onMenu,
                 ),
               ],
@@ -425,31 +436,26 @@ class _CredentialRow extends StatelessWidget {
   }
 }
 
-String _credentialErrorMessage(String code) {
+String _credentialErrorMessage(AppLocalizations l10n, String code) {
   return switch (code) {
-    'invalidName' =>
-      'Usa minúsculas, números, punto, guion o guion bajo; '
-          'debe empezar por letra o número y tener hasta 64 caracteres.',
-    'duplicateName' => 'Ya existe una credencial con ese nombre.',
-    'empty' => 'Escribe un valor.',
-    'tooLong' => 'El valor es demasiado largo (máximo 16384 bytes).',
-    'cancelled' => 'Huella cancelada.',
-    'unavailable' => 'La huella no está disponible.',
-    'changed' => 'Las huellas cambiaron. Vuelve a emparejar tu PC.',
-    'locked' => 'Demasiados intentos fallidos. Espera un momento.',
-    'missing' => 'La credencial ya no existe.',
-    'missingPairing' => 'El PC ya no está emparejado.',
-    'secureStore' => 'No se pudo guardar en el almacén seguro.',
-    'stateUnavailable' =>
-      'No se pudieron leer los datos guardados. Reintenta antes de guardar.',
-    'invalidType' => 'El tipo de credencial no es válido.',
-    'newValueRequired' =>
-      'Para cambiar a dato visible, escribe un valor nuevo.',
-    'noHardware' =>
-      'Este teléfono no puede guardar credenciales con protección de hardware.',
-    'invalidDuration' => 'Elige una duración válida.',
-    'keyDeleteFailed' => 'No se pudo borrar la clave automática del teléfono.',
-    _ => 'No se pudo completar la operación.',
+    'invalidName' => l10n.credentialsErrorInvalidName,
+    'duplicateName' => l10n.credentialsErrorDuplicateName,
+    'empty' => l10n.credentialsErrorEmpty,
+    'tooLong' => l10n.credentialsErrorTooLong,
+    'cancelled' => l10n.credentialsErrorCancelled,
+    'unavailable' => l10n.credentialsErrorUnavailable,
+    'changed' => l10n.credentialsErrorChanged,
+    'locked' => l10n.credentialsErrorLocked,
+    'missing' => l10n.credentialsErrorMissing,
+    'missingPairing' => l10n.credentialsErrorMissingPairing,
+    'secureStore' => l10n.credentialsErrorSecureStore,
+    'stateUnavailable' => l10n.credentialsErrorStateUnavailable,
+    'invalidType' => l10n.credentialsErrorInvalidType,
+    'newValueRequired' => l10n.credentialsErrorNewValueRequired,
+    'noHardware' => l10n.credentialsErrorNoHardware,
+    'invalidDuration' => l10n.credentialsErrorInvalidDuration,
+    'keyDeleteFailed' => l10n.credentialsErrorKeyDeleteFailed,
+    _ => l10n.credentialsErrorGeneric,
   };
 }
 
@@ -506,7 +512,7 @@ class _CredentialValueDialogState extends State<_CredentialValueDialog> {
     final newType = _visible ? inputTypeText : inputTypeSecret;
     if (!_replace && !isValidCredentialName(name)) {
       setState(() {
-        _error = _credentialErrorMessage('invalidName');
+        _error = _credentialErrorMessage(context.l10n, 'invalidName');
       });
       return;
     }
@@ -515,20 +521,20 @@ class _CredentialValueDialogState extends State<_CredentialValueDialog> {
     if (_replace && !willReplaceValue) {
       if (existing!.type != inputTypeText && newType == inputTypeText) {
         setState(() {
-          _error = _credentialErrorMessage('newValueRequired');
+          _error = _credentialErrorMessage(context.l10n, 'newValueRequired');
         });
         return;
       }
       if (existing.type == inputTypeText && newType == inputTypeText) {
         setState(() {
-          _error = _credentialErrorMessage('empty');
+          _error = _credentialErrorMessage(context.l10n, 'empty');
         });
         return;
       }
     }
     if (!_replace && !willReplaceValue) {
       setState(() {
-        _error = _credentialErrorMessage('empty');
+        _error = _credentialErrorMessage(context.l10n, 'empty');
       });
       return;
     }
@@ -571,7 +577,7 @@ class _CredentialValueDialogState extends State<_CredentialValueDialog> {
         return;
       }
       setState(() {
-        _error = _credentialErrorMessage(error.code);
+        _error = _credentialErrorMessage(context.l10n, error.code);
       });
     } finally {
       if (mounted) {
@@ -585,9 +591,12 @@ class _CredentialValueDialogState extends State<_CredentialValueDialog> {
   @override
   Widget build(BuildContext context) {
     final colors = CsColors.of(context);
+    final l10n = context.l10n;
     return AlertDialog(
       scrollable: true,
-      title: Text(_replace ? 'Reemplazar valor' : 'Agregar credencial'),
+      title: Text(
+        _replace ? l10n.credentialsReplaceValue : l10n.credentialsAdd,
+      ),
       content: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -595,7 +604,7 @@ class _CredentialValueDialogState extends State<_CredentialValueDialog> {
           if (!_replace && widget.pairings.length > 1) ...[
             DropdownButtonFormField<String>(
               initialValue: _selectedMailbox,
-              decoration: const InputDecoration(labelText: 'PC'),
+              decoration: InputDecoration(labelText: l10n.credentialsPcLabel),
               items: [
                 for (final pairing in widget.pairings)
                   DropdownMenuItem(
@@ -617,7 +626,9 @@ class _CredentialValueDialogState extends State<_CredentialValueDialog> {
           ],
           if (_replace)
             Text(
-              'Credencial: ${escapeUntrusted(widget.existing!.name)}',
+              l10n.credentialsExistingName(
+                escapeUntrusted(widget.existing!.name),
+              ),
               style: CsType.secondary.copyWith(color: colors.secondary),
             )
           else
@@ -627,9 +638,9 @@ class _CredentialValueDialogState extends State<_CredentialValueDialog> {
               enabled: !_busy,
               enableSuggestions: false,
               autocorrect: false,
-              decoration: const InputDecoration(
-                labelText: 'Nombre',
-                helperText: 'Minúsculas, números, punto, guion o guion bajo.',
+              decoration: InputDecoration(
+                labelText: l10n.credentialsNameLabel,
+                helperText: l10n.credentialsNameHelper,
               ),
             ),
           const SizedBox(height: CsSpace.s12),
@@ -645,14 +656,14 @@ class _CredentialValueDialogState extends State<_CredentialValueDialog> {
             smartQuotesType: SmartQuotesType.disabled,
             spellCheckConfiguration: const SpellCheckConfiguration.disabled(),
             autofillHints: null,
-            decoration: const InputDecoration(
-              labelText: 'Valor',
-              helperText: 'No se mostrará después de guardarlo.',
+            decoration: InputDecoration(
+              labelText: l10n.credentialsValueLabel,
+              helperText: l10n.credentialsValueHelper,
             ),
           ),
           const SizedBox(height: CsSpace.s8),
           Text(
-            _visible ? 'Tipo: dato visible' : 'Tipo: secreto (oculto)',
+            _visible ? l10n.credentialsTypeVisible : l10n.credentialsTypeSecret,
             key: const ValueKey('credential-type-label'),
             style: CsType.secondary.copyWith(
               color: colors.secondary,
@@ -662,7 +673,7 @@ class _CredentialValueDialogState extends State<_CredentialValueDialog> {
           const SizedBox(height: CsSpace.s4),
           Semantics(
             toggled: _visible,
-            label: 'Dato visible, como un correo',
+            label: l10n.credentialsVisibleLabel,
             child: InkWell(
               key: const ValueKey('credential-visible-toggle'),
               borderRadius: BorderRadius.circular(CsSpace.radiusField),
@@ -681,7 +692,7 @@ class _CredentialValueDialogState extends State<_CredentialValueDialog> {
                   children: [
                     Expanded(
                       child: Text(
-                        'Dato visible, como un correo',
+                        l10n.credentialsVisibleLabel,
                         style: CsType.body.copyWith(color: colors.text),
                       ),
                     ),
@@ -705,7 +716,7 @@ class _CredentialValueDialogState extends State<_CredentialValueDialog> {
               _visible) ...[
             const SizedBox(height: CsSpace.s4),
             Text(
-              'Escribe un valor nuevo para guardarlo como visible.',
+              l10n.credentialsNewValueForVisible,
               style: CsType.secondary.copyWith(color: colors.secondary),
             ),
           ],
@@ -724,12 +735,14 @@ class _CredentialValueDialogState extends State<_CredentialValueDialog> {
       actions: [
         TextButton(
           onPressed: _busy ? null : () => Navigator.of(context).pop(),
-          child: const Text('Cancelar'),
+          child: Text(l10n.credentialsCancel),
         ),
         FilledButton(
           key: const ValueKey('save-credential-button'),
           onPressed: _busy ? null : _save,
-          child: Text(_replace ? 'Reemplazar' : 'Guardar'),
+          child: Text(
+            _replace ? l10n.credentialsReplace : l10n.credentialsSave,
+          ),
         ),
       ],
     );
@@ -776,7 +789,7 @@ class _RenameCredentialDialogState extends State<_RenameCredentialDialog> {
     final newName = _nameController.text.trim();
     if (!isValidCredentialName(newName)) {
       setState(() {
-        _error = _credentialErrorMessage('invalidName');
+        _error = _credentialErrorMessage(context.l10n, 'invalidName');
       });
       return;
     }
@@ -799,7 +812,7 @@ class _RenameCredentialDialogState extends State<_RenameCredentialDialog> {
         return;
       }
       setState(() {
-        _error = _credentialErrorMessage(error.code);
+        _error = _credentialErrorMessage(context.l10n, error.code);
       });
     } finally {
       if (mounted) {
@@ -813,9 +826,10 @@ class _RenameCredentialDialogState extends State<_RenameCredentialDialog> {
   @override
   Widget build(BuildContext context) {
     final colors = CsColors.of(context);
+    final l10n = context.l10n;
     return AlertDialog(
       scrollable: true,
-      title: const Text('Renombrar credencial'),
+      title: Text(l10n.credentialsRenameTitle),
       content: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -826,7 +840,9 @@ class _RenameCredentialDialogState extends State<_RenameCredentialDialog> {
             enabled: !_busy,
             enableSuggestions: false,
             autocorrect: false,
-            decoration: const InputDecoration(labelText: 'Nuevo nombre'),
+            decoration: InputDecoration(
+              labelText: l10n.credentialsNewNameLabel,
+            ),
           ),
           if (_error != null) ...[
             const SizedBox(height: CsSpace.s10),
@@ -843,12 +859,12 @@ class _RenameCredentialDialogState extends State<_RenameCredentialDialog> {
       actions: [
         TextButton(
           onPressed: _busy ? null : () => Navigator.of(context).pop(),
-          child: const Text('Cancelar'),
+          child: Text(l10n.credentialsCancel),
         ),
         FilledButton(
           key: const ValueKey('confirm-rename-credential-button'),
           onPressed: _busy ? null : _save,
-          child: const Text('Renombrar'),
+          child: Text(l10n.credentialsRename),
         ),
       ],
     );
