@@ -475,17 +475,6 @@
       }
     }
   },
-  "homePcClaimsToBe": "{pcName} · dice ser {requester}",
-  "@homePcClaimsToBe": {
-    "placeholders": {
-      "pcName": {
-        "type": "String"
-      },
-      "requester": {
-        "type": "String"
-      }
-    }
-  },
   "homeUnconfirmed": "Sin confirmar",
   "homeTimeRemainingSemantic": "Tiempo restante: {time}",
   "@homeTimeRemainingSemantic": {
@@ -563,7 +552,7 @@
   "fullScreenNotificationsTitle": "Avisos a pantalla completa",
   "fullScreenNotificationsMessage": "Con el celular bloqueado, una solicitud nueva enciende la pantalla y se abre sola. Android pide que lo permitas aparte.",
   "fullScreenAllowButton": "Permitir",
-  "pairInvalidQr": "El código QR no es válido o no es de countersign.",
+  "pairInvalidQr": "El código QR no es válido o no es de Countersign.",
   "pairFailedRetry": "No se pudo emparejar. Inténtalo de nuevo.",
   "pairCodeExpired": "El código QR venció. Genera uno nuevo en el PC.",
   "pairCodeAlreadyUsed": "Este código QR ya se usó. Si no fuiste tú, cancela en el PC y genera otro.",
@@ -617,5 +606,426 @@
   "pairPendingTitle": "Emparejamiento sin confirmar",
   "pairCancelButton": "Cancelar",
   "pairCodeEnteredButton": "Ya lo escribí",
-  "pairCameraError": "No se pudo abrir la cámara. Revisa el permiso de cámara."
+  "pairCameraError": "No se pudo abrir la cámara. Revisa el permiso de cámara.",
+  "commonNeverConnected": "Sin conexión todavía",
+  "commonJustNow": "hace un momento",
+  "commonMinutesAgo": "{count, plural, =1{hace 1 minuto} other{hace {count} minutos}}",
+  "@commonMinutesAgo": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "commonHoursAgo": "{count, plural, =1{hace 1 hora} other{hace {count} horas}}",
+  "@commonHoursAgo": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "commonDurationSeconds": "{count, plural, =0{0 segundos} =1{1 segundo} other{{count} segundos}}",
+  "@commonDurationSeconds": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "commonDurationMinutes": "{count, plural, =0{0 minutos} =1{1 minuto} other{{count} minutos}}",
+  "@commonDurationMinutes": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "commonDurationMinutesAndSeconds": "{minutes, plural, =0{0 minutos} =1{1 minuto} other{{minutes} minutos}} y {seconds, plural, =0{0 segundos} =1{1 segundo} other{{seconds} segundos}}",
+  "@commonDurationMinutesAndSeconds": {
+    "placeholders": {
+      "minutes": {
+        "type": "int"
+      },
+      "seconds": {
+        "type": "int"
+      }
+    }
+  },
+  "commonNoCommand": "sin comando",
+  "requestTitle": "Solicitud",
+  "requestBack": "Volver",
+  "requestApprove": "Aprobar",
+  "requestDeny": "Rechazar",
+  "requestExpiresIn": "Vence en {time}",
+  "@requestExpiresIn": {
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "requestTimeRemaining": "Tiempo restante: {time}",
+  "@requestTimeRemaining": {
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "requestOfflineRetrying": "Sin conexión. Reintentando.",
+  "requestFingerprintUnavailableTitle": "Huella no disponible",
+  "requestFingerprintUnavailableBody": "Puedes rechazar la solicitud, pero para aprobar necesitas configurar una huella en el teléfono.",
+  "requestHostMismatchTitle": "El equipo no coincide",
+  "requestHostMismatchBody": "La solicitud dice venir de {host}, pero llegó del PC emparejado {pc}.",
+  "@requestHostMismatchBody": {
+    "placeholders": {
+      "host": {
+        "type": "String"
+      },
+      "pc": {
+        "type": "String"
+      }
+    }
+  },
+  "requestInvisibleCharTitle": "Hay un carácter invisible",
+  "requestInvisibleCharsTitle": "Hay caracteres invisibles",
+  "requestNonLatinTitle": "Hay letras poco comunes",
+  "requestRunsIfApproved": "Si apruebas, se ejecuta",
+  "requestNoReason": "(sin motivo)",
+  "requestReasonWrittenBy": "Motivo escrito por {requester}, sin verificar",
+  "@requestReasonWrittenBy": {
+    "placeholders": {
+      "requester": {
+        "type": "String"
+      }
+    }
+  },
+  "requestClaimsToBe": "dice ser",
+  "requestAsksPermission": "pide permiso",
+  "requestAsksOneField": "pide un dato",
+  "requestAsksFields": "{count, plural, =1{pide 1 dato} other{pide {count} datos}}",
+  "@requestAsksFields": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "requestActionHintRetrying": "No sabemos si llegó tu respuesta. Reintentando.",
+  "requestActionHintPending": "Tu respuesta está en curso.",
+  "requestActionHintOffline": "Podrás responder cuando vuelva la conexión.",
+  "requestHintDuplicateSave": "Revisa los nombres de guardar duplicados",
+  "requestHintMissingOne": "Falta un dato: {field}",
+  "@requestHintMissingOne": {
+    "placeholders": {
+      "field": {
+        "type": "String"
+      }
+    }
+  },
+  "requestHintMissingOneOfMany": "Falta 1 de {total} datos: {field}",
+  "@requestHintMissingOneOfMany": {
+    "placeholders": {
+      "total": {
+        "type": "int"
+      },
+      "field": {
+        "type": "String"
+      }
+    }
+  },
+  "requestHintMissingMany": "{count, plural, =1{Falta 1 dato} other{Faltan {count} datos}}",
+  "@requestHintMissingMany": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "requestHintScroll": "Desplázate para ver todo el comando",
+  "requestHintDuplicateSaveScroll": "Revisa los nombres de guardar duplicados. Desplázate para ver todo el comando",
+  "requestHintMissingOneScroll": "Falta un dato: {field}. Desplázate para ver todo el comando",
+  "@requestHintMissingOneScroll": {
+    "placeholders": {
+      "field": {
+        "type": "String"
+      }
+    }
+  },
+  "requestHintMissingOneOfManyScroll": "Falta 1 de {total} datos: {field}. Desplázate para ver todo el comando",
+  "@requestHintMissingOneOfManyScroll": {
+    "placeholders": {
+      "total": {
+        "type": "int"
+      },
+      "field": {
+        "type": "String"
+      }
+    }
+  },
+  "requestHintMissingManyScroll": "{count, plural, =1{Falta 1 dato. Desplázate para ver todo el comando} other{Faltan {count} datos. Desplázate para ver todo el comando}}",
+  "@requestHintMissingManyScroll": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "requestResponseAlreadyPending": "Ya hay una respuesta en camino para esta solicitud.",
+  "requestApprovalCancelled": "Aprobación cancelada. No se envió nada.",
+  "requestDenialCancelled": "Rechazo cancelado.",
+  "requestFingerprintUnavailableMessage": "La huella no está disponible. No se puede aprobar.",
+  "requestLocked": "Demasiados intentos fallidos. Espera un momento.",
+  "requestInvalidInput": "Revisa los datos e inténtalo de nuevo.",
+  "requestSendFailed": "No se pudo enviar la respuesta. Inténtalo de nuevo.",
+  "requestNonLatinCommand": "Hay letras poco comunes en el comando.",
+  "requestNonLatinFolder": "Hay letras poco comunes en la carpeta.",
+  "requestNonLatinRequester": "Hay letras poco comunes en el solicitante.",
+  "requestNonLatinCommandFolder": "Hay letras poco comunes en el comando, la carpeta.",
+  "requestNonLatinCommandRequester": "Hay letras poco comunes en el comando, el solicitante.",
+  "requestNonLatinFolderRequester": "Hay letras poco comunes en la carpeta, el solicitante.",
+  "requestNonLatinCommandFolderRequester": "Hay letras poco comunes en el comando, la carpeta, el solicitante.",
+  "requestInvisibleExecutable": "el ejecutable",
+  "requestInvisibleArgument": "el argumento {index}",
+  "@requestInvisibleArgument": {
+    "placeholders": {
+      "index": {
+        "type": "int"
+      }
+    }
+  },
+  "requestInvisibleExecutableItem": "el ejecutable",
+  "requestInvisibleArgumentItem": "el argumento {index}",
+  "@requestInvisibleArgumentItem": {
+    "placeholders": {
+      "index": {
+        "type": "int"
+      }
+    }
+  },
+  "requestInvisibleMarkedOne": "Está marcado en {label}.",
+  "@requestInvisibleMarkedOne": {
+    "placeholders": {
+      "label": {
+        "type": "String"
+      }
+    }
+  },
+  "requestInvisibleMarkedMany": "Están marcados en {items} y {last}.",
+  "@requestInvisibleMarkedMany": {
+    "placeholders": {
+      "items": {
+        "type": "String"
+      },
+      "last": {
+        "type": "String"
+      }
+    }
+  },
+  "requestApprovedTitle": "Aprobaste la solicitud",
+  "requestApprovedBody": "Tu respuesta se envió a {pc}. La app no sabe si el comando funcionó: eso se ve en el PC.",
+  "@requestApprovedBody": {
+    "placeholders": {
+      "pc": {
+        "type": "String"
+      }
+    }
+  },
+  "requestRejectedTitle": "Rechazaste la solicitud",
+  "requestRejectedBody": "Tu respuesta se envió a {pc}. No se ejecutó el comando.",
+  "@requestRejectedBody": {
+    "placeholders": {
+      "pc": {
+        "type": "String"
+      }
+    }
+  },
+  "requestExpiredTitle": "La solicitud venció",
+  "requestExpiredBody": "No se envió nada y el comando no se ejecutó. Lo que escribiste se borró.",
+  "requestExpiredAskResend": "Para seguir, pídele a quien dice ser {requester} en {pc} que la envíe de nuevo.",
+  "@requestExpiredAskResend": {
+    "placeholders": {
+      "requester": {
+        "type": "String"
+      },
+      "pc": {
+        "type": "String"
+      }
+    }
+  },
+  "requestAlreadyAnsweredTitle": "Esta solicitud ya fue respondida",
+  "requestAlreadyAnsweredBody": "Ya respondiste esta solicitud de {pc}; no se envió nada más.",
+  "@requestAlreadyAnsweredBody": {
+    "placeholders": {
+      "pc": {
+        "type": "String"
+      }
+    }
+  },
+  "requestAlreadyAnsweredApproved": "Ya respondiste esta solicitud de {pc}: Aprobada.",
+  "@requestAlreadyAnsweredApproved": {
+    "placeholders": {
+      "pc": {
+        "type": "String"
+      }
+    }
+  },
+  "requestAlreadyAnsweredRejected": "Ya respondiste esta solicitud de {pc}: Rechazada.",
+  "@requestAlreadyAnsweredRejected": {
+    "placeholders": {
+      "pc": {
+        "type": "String"
+      }
+    }
+  },
+  "requestCancelledByPcTitle": "El PC canceló la solicitud",
+  "requestCancelledByPcBody": "La solicitud ya no existe en el PC. No se envió nada.",
+  "requestPairedPcIs": "El PC emparejado es {pc}.",
+  "@requestPairedPcIs": {
+    "placeholders": {
+      "pc": {
+        "type": "String"
+      }
+    }
+  },
+  "requestUnconfirmedTitle": "No sabemos si llegó tu respuesta",
+  "requestUnconfirmedNotApproved": "Se perdió la conexión al enviarla. Si no llegó, la solicitud vence sola y el comando no se ejecuta.",
+  "requestUnconfirmedWithData": "Se perdió la conexión al enviarla. El PC pudo recibir tu aprobación y los datos. Revísalo en el PC.",
+  "requestUnconfirmedWithCommand": "Se perdió la conexión al enviarla. El PC pudo recibir tu aprobación y ejecutar el comando. Revísalo en el PC.",
+  "requestUnconfirmedApprovalOnly": "Se perdió la conexión al enviarla. El PC pudo recibir tu aprobación. Revísalo en el PC.",
+  "requestUnconfirmedPairedPc": "El PC emparejado es {pc}. Revisa directamente en ese PC.",
+  "@requestUnconfirmedPairedPc": {
+    "placeholders": {
+      "pc": {
+        "type": "String"
+      }
+    }
+  },
+  "requestNoCommandNote": "Esta solicitud no incluye un comando. Apruebas solo la pregunta: la app no puede comprobar qué hará quien dice ser {requester} después.",
+  "@requestNoCommandNote": {
+    "placeholders": {
+      "requester": {
+        "type": "String"
+      }
+    }
+  },
+  "requestEmpty": "(vacío)",
+  "requestExecutableLabel": "Ejecutable: {name}",
+  "@requestExecutableLabel": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "requestArgumentLabel": "Argumento {index}: {value}",
+  "@requestArgumentLabel": {
+    "placeholders": {
+      "index": {
+        "type": "int"
+      },
+      "value": {
+        "type": "String"
+      }
+    }
+  },
+  "requestInFolder": "en {folder}",
+  "@requestInFolder": {
+    "placeholders": {
+      "folder": {
+        "type": "String"
+      }
+    }
+  },
+  "requestNoFolder": "(sin carpeta)",
+  "requestRememberInPc": "Recordar en este PC",
+  "requestOneHour": "1 h",
+  "requestEightHours": "8 h",
+  "requestRememberHelp": "El PC no volverá a preguntar por estas credenciales mientras dure. Se borran al bloquear el PC.",
+  "requestReplaceSaved": "Reemplazar {name} guardada",
+  "@requestReplaceSaved": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "requestSaveAs": "Guardar como {name}",
+  "@requestSaveAs": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "requestSecretNotOffered": "{name} es una credencial secreta y no se ofrece en un campo visible.",
+  "@requestSecretNotOffered": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "requestFirstTimeProgramTitle": "Primera vez con este programa",
+  "requestFirstTimeNoCommand": "{name} nunca se ha usado en una solicitud sin comando. Quien lo pide recibirá el valor completo.",
+  "@requestFirstTimeNoCommand": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "requestFirstTimeWithProgram": "{name} nunca se ha usado con {program}. Ese programa recibirá el valor completo.",
+  "@requestFirstTimeWithProgram": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      },
+      "program": {
+        "type": "String"
+      }
+    }
+  },
+  "requestUseCredential": "Usar {name}",
+  "@requestUseCredential": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "requestUseCredentialWithProgram": "Usar {name} con {program}",
+  "@requestUseCredentialWithProgram": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      },
+      "program": {
+        "type": "String"
+      }
+    }
+  },
+  "requestSavedOnPhone": "Guardada en este celular",
+  "requestBeforeProgram": "Antes: {program}",
+  "@requestBeforeProgram": {
+    "placeholders": {
+      "program": {
+        "type": "String"
+      }
+    }
+  },
+  "requestWriteAnotherValue": "Escribir otro valor",
+  "requestWriteValue": "Escribir un valor",
+  "requestTypeOrPasteSecret": "Escribe o pega el secreto",
+  "requestTypeOrPasteValue": "Escribe o pega el valor",
+  "requestHoldToReveal": "Mantén pulsado para mostrar el valor",
+  "requestDuplicateSave": "Otro campo también guarda como {name}. Cambia el nombre o apaga «Guardar».",
+  "@requestDuplicateSave": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  }
 }

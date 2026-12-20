@@ -48,7 +48,7 @@ class _CredentialsScreenState extends State<CredentialsScreen> {
     final program = credential.lastUsedProgram ?? '';
     final programText = program.isEmpty
         ? null
-        : escapeUntrusted(programDisplayName(program));
+        : escapeUntrusted(programDisplayName(program, l10n));
     final now = DateTime.fromMillisecondsSinceEpoch(nowSeconds * 1000)
         .toLocal();
     final then = DateTime.fromMillisecondsSinceEpoch(last * 1000).toLocal();
@@ -59,7 +59,7 @@ class _CredentialsScreenState extends State<CredentialsScreen> {
           ? l10n.credentialsUsedToday
           : l10n.credentialsUsedTodayWithProgram(programText);
     }
-    final date = formatShortDate(last);
+    final date = formatShortDate(last, l10n);
     return programText == null
         ? l10n.credentialsUsedOn(date)
         : l10n.credentialsUsedOnWithProgram(date, programText);
@@ -386,7 +386,7 @@ class _CredentialRow extends StatelessWidget {
                       const SizedBox(height: CsSpace.s2),
                       Text(
                         l10n.credentialsSavedOn(
-                          formatShortDate(credential.savedAt),
+                          formatShortDate(credential.savedAt, l10n),
                         ),
                         style: CsType.secondary.copyWith(
                           color: colors.secondary,

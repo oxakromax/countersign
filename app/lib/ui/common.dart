@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
+import 'package:intl/intl.dart' show DateFormat;
 
+import '../l10n/l10n.dart';
 import '../text/untrusted.dart';
 import 'theme.dart';
 
@@ -33,42 +35,29 @@ String formatRemaining(int seconds) {
   return '$minutes:${rest.toString().padLeft(2, '0')}';
 }
 
-String spokenRemaining(int seconds) {
+String spokenRemaining(int seconds, AppLocalizations l10n) {
   if (seconds <= 0) {
-    return '0 segundos';
+    return l10n.commonDurationSeconds(0);
   }
   final minutes = seconds ~/ 60;
   final rest = seconds % 60;
-  final parts = <String>[
-    if (minutes > 0) '$minutes ${minutes == 1 ? 'minuto' : 'minutos'}',
-    if (rest > 0) '$rest ${rest == 1 ? 'segundo' : 'segundos'}',
-  ];
-  return parts.join(' y ');
+  if (minutes > 0 && rest > 0) {
+    return l10n.commonDurationMinutesAndSeconds(minutes, rest);
+  }
+  if (minutes > 0) {
+    return l10n.commonDurationMinutes(minutes);
+  }
+  return l10n.commonDurationSeconds(rest);
 }
 
-const List<String> _monthsEs = <String>[
-  'ene',
-  'feb',
-  'mar',
-  'abr',
-  'may',
-  'jun',
-  'jul',
-  'ago',
-  'sep',
-  'oct',
-  'nov',
-  'dic',
-];
-
-String formatShortDate(int seconds) {
+String formatShortDate(int seconds, AppLocalizations l10n) {
   final date = DateTime.fromMillisecondsSinceEpoch(seconds * 1000).toLocal();
-  return '${date.day} ${_monthsEs[date.month - 1]}';
+  return DateFormat.MMMd(l10n.localeName).format(date);
 }
 
-String programDisplayName(String program) {
+String programDisplayName(String program, AppLocalizations l10n) {
   if (program.isEmpty) {
-    return 'sin comando';
+    return l10n.commonNoCommand;
   }
   final normalized = program.replaceAll('\\', '/');
   final parts = normalized.split('/');
@@ -80,20 +69,22 @@ String programDisplayName(String program) {
   return program;
 }
 
-String formatLastConnection(int? lastConnectedAt, int nowSeconds) {
+String formatLastConnection(
+  int? lastConnectedAt,
+  int nowSeconds,
+  AppLocalizations l10n,
+) {
   if (lastConnectedAt == null) {
-    return 'Sin conexión todavía';
+    return l10n.commonNeverConnected;
   }
   final diff = nowSeconds - lastConnectedAt;
   if (diff < 60) {
-    return 'hace un momento';
+    return l10n.commonJustNow;
   }
   if (diff < 3600) {
-    final minutes = diff ~/ 60;
-    return 'hace $minutes ${minutes == 1 ? 'minuto' : 'minutos'}';
+    return l10n.commonMinutesAgo(diff ~/ 60);
   }
-  final hours = diff ~/ 3600;
-  return 'hace $hours ${hours == 1 ? 'hora' : 'horas'}';
+  return l10n.commonHoursAgo(diff ~/ 3600);
 }
 
 class CsIconButton extends StatelessWidget {

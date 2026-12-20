@@ -365,6 +365,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                                   formatLastConnection(
                                     controller.lastConnectedAt,
                                     now,
+                                    l10n,
                                   ),
                                 ),
                               )
@@ -383,6 +384,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                                   formatLastConnection(
                                     controller.lastConnectedAt,
                                     now,
+                                    l10n,
                                   ),
                                 ),
                               )
@@ -477,38 +479,6 @@ class _EmptyHome extends StatelessWidget {
   }
 }
 
-List<InlineSpan> _claimSpans(
-  String full,
-  String pcName,
-  String requester,
-  TextStyle nameStyle,
-  TextStyle connectorStyle,
-) {
-  final pcAt = pcName.isEmpty ? -1 : full.indexOf(pcName);
-  final reqAt = requester.isEmpty || pcAt < 0
-      ? -1
-      : full.indexOf(requester, pcAt + pcName.length);
-  if (pcAt < 0 || reqAt < 0) {
-    return <InlineSpan>[TextSpan(text: full, style: connectorStyle)];
-  }
-  return <InlineSpan>[
-    if (pcAt > 0)
-      TextSpan(text: full.substring(0, pcAt), style: connectorStyle),
-    TextSpan(text: pcName, style: nameStyle),
-    if (reqAt > pcAt + pcName.length)
-      TextSpan(
-        text: full.substring(pcAt + pcName.length, reqAt),
-        style: connectorStyle,
-      ),
-    TextSpan(text: requester, style: nameStyle),
-    if (reqAt + requester.length < full.length)
-      TextSpan(
-        text: full.substring(reqAt + requester.length),
-        style: connectorStyle,
-      ),
-  ];
-}
-
 class _PendingCard extends StatelessWidget {
   const _PendingCard({
     required this.pending,
@@ -555,16 +525,26 @@ class _PendingCard extends StatelessWidget {
             children: [
               Text.rich(
                 TextSpan(
-                  children: _claimSpans(
-                    l10n.homePcClaimsToBe(pcName, requester),
-                    pcName,
-                    requester,
-                    CsType.secondary.copyWith(
-                      color: colors.text,
-                      fontWeight: FontWeight.w500,
+                  children: [
+                    TextSpan(
+                      text: pcName,
+                      style: CsType.secondary.copyWith(
+                        color: colors.text,
+                        fontWeight: FontWeight.w500,
+                      ),
                     ),
-                    CsType.secondary.copyWith(color: colors.secondary),
-                  ),
+                    TextSpan(
+                      text: ' · ${l10n.requestClaimsToBe} ',
+                      style: CsType.secondary.copyWith(color: colors.secondary),
+                    ),
+                    TextSpan(
+                      text: requester,
+                      style: CsType.secondary.copyWith(
+                        color: colors.text,
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
+                  ],
                 ),
               ),
               if (unconfirmed)
@@ -579,7 +559,7 @@ class _PendingCard extends StatelessWidget {
               else
                 Semantics(
                   label: l10n.homeTimeRemainingSemantic(
-                    spokenRemaining(remaining),
+                    spokenRemaining(remaining, l10n),
                   ),
                   child: Text(
                     l10n.homeExpiresIn(formatRemaining(remaining)),

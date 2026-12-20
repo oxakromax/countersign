@@ -267,7 +267,7 @@ void main() {
       expect(find.text('7 días'), findsOneWidget);
       expect(find.text('Hasta que la quite'), findsOneWidget);
 
-      final sevenDays = find.byKey(const ValueKey('auto-rule-duration-7 días'));
+      final sevenDays = find.byKey(const ValueKey('auto-rule-duration-604800'));
       await tester.ensureVisible(sevenDays);
       await tester.tap(sevenDays);
       await tester.pump();
@@ -343,9 +343,7 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      final forever = find.byKey(
-        const ValueKey('auto-rule-duration-Hasta que la quite'),
-      );
+      final forever = find.byKey(const ValueKey('auto-rule-duration-forever'));
       await tester.ensureVisible(forever);
       await tester.tap(forever);
       await tester.pump();

@@ -32,16 +32,6 @@ String _ruleDurationLabel(AppLocalizations l10n, _RuleDuration duration) {
   };
 }
 
-String _ruleDurationKeySuffix(_RuleDuration duration) {
-  return switch (duration.seconds) {
-    3600 => '1 h',
-    28800 => '8 h',
-    86400 => '24 h',
-    604800 => '7 d\u00edas',
-    _ => 'Hasta que la quite',
-  };
-}
-
 String _autoRuleErrorMessage(AppLocalizations l10n, String code) {
   return switch (code) {
     'invalidDuration' => l10n.credentialsErrorInvalidDuration,
@@ -296,7 +286,9 @@ class _CredentialDetailScreenState extends State<CredentialDetailScreen> {
               ),
               const SizedBox(height: CsSpace.s4),
               Text(
-                l10n.credentialsSavedOn(formatShortDate(credential.savedAt)),
+                l10n.credentialsSavedOn(
+                  formatShortDate(credential.savedAt, l10n),
+                ),
                 style: CsType.secondary.copyWith(color: colors.secondary),
               ),
               const SizedBox(height: CsSpace.s20),
@@ -345,7 +337,7 @@ class _CredentialDetailScreenState extends State<CredentialDetailScreen> {
                 for (var i = 0; i < _ruleDurations.length; i++)
                   _DurationOption(
                     key: ValueKey(
-                      'auto-rule-duration-${_ruleDurationKeySuffix(_ruleDurations[i])}',
+                      'auto-rule-duration-${_ruleDurations[i].seconds ?? 'forever'}',
                     ),
                     selected: _selectedDuration == i,
                     label: _ruleDurationLabel(l10n, _ruleDurations[i]),
