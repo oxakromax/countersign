@@ -9,8 +9,9 @@ Map<String, dynamic> arb(String locale) =>
     jsonDecode(File('lib/l10n/app_$locale.arb').readAsStringSync())
         as Map<String, dynamic>;
 
+/// Nombres de datos: `{x}` o `{x, plural, …}`, sin las ramas del plural.
 Set<String> placeholders(String message) =>
-    RegExp(r'\{([a-zA-Z]+)')
+    RegExp(r'(?<!other|=\d)\{(\w+)(?=[,}])')
         .allMatches(message)
         .map((match) => match.group(1)!)
         .toSet();

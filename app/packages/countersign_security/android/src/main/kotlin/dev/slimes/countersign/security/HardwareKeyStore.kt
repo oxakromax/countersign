@@ -537,10 +537,10 @@ class HardwareKeyStore(private val context: Context) {
 
         val prompt = BiometricPrompt(currentActivity, mainExecutor, callback)
         val infoBuilder = BiometricPrompt.PromptInfo.Builder()
-            .setTitle(title.ifBlank { "Aprobar en el PC" })
-            .setSubtitle(subtitle.ifBlank { "Sin comando" })
+            .setTitle(title.ifBlank { "Countersign" })
+            .setSubtitle(subtitle.ifBlank { "—" })
             .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG)
-            .setNegativeButtonText("Cancelar")
+            .setNegativeButtonText(currentActivity.getString(android.R.string.cancel))
         if (description.isNotBlank()) {
             infoBuilder.setDescription(description)
         }
@@ -652,9 +652,9 @@ class HardwareKeyStore(private val context: Context) {
         }
         val biometricPrompt = BiometricPrompt(currentActivity, mainExecutor, callback)
         val info = BiometricPrompt.PromptInfo.Builder()
-            .setTitle(prompt.ifBlank { "Confirmar" })
+            .setTitle(prompt.ifBlank { "Countersign" })
             .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG)
-            .setNegativeButtonText("Cancelar")
+            .setNegativeButtonText(currentActivity.getString(android.R.string.cancel))
             .build()
         mainHandler.post {
             if (stateSaved() || activity !== currentActivity) {
@@ -841,9 +841,9 @@ class HardwareKeyStore(private val context: Context) {
         }
         val biometricPrompt = BiometricPrompt(currentActivity, mainExecutor, callback)
         val info = BiometricPrompt.PromptInfo.Builder()
-            .setTitle(prompt.ifBlank { "Credencial guardada" })
+            .setTitle(prompt.ifBlank { "Countersign" })
             .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG)
-            .setNegativeButtonText("Cancelar")
+            .setNegativeButtonText(currentActivity.getString(android.R.string.cancel))
             .build()
         mainHandler.post {
             if (stateSaved() || activity !== currentActivity) {

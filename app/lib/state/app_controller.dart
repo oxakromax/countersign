@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 
+import '../l10n/l10n.dart';
 import '../protocol/protocol.dart';
 import '../services/push_service.dart';
 import '../services/security_service.dart';
@@ -160,18 +161,20 @@ ApprovalPromptTexts buildApprovalPrompt(PendingRequest pending) {
   final pcName = escapeUntrusted(pending.pairing.pcName);
   final requester = escapeUntrusted(payload.requester);
   final command = payload.command.map(escapeUntrusted).join(' ');
-  final action = payload.inputs.isEmpty
-      ? 'Aprobar la solicitud'
-      : 'Entregar ${payload.inputs.length} '
-            '${payload.inputs.length == 1 ? 'dato' : 'datos'}: '
-            '${payload.inputs.map((input) {
-              final title = input.label.isEmpty ? input.name : '${input.label} (${input.name})';
-              return escapeUntrusted(title);
-            }).join(', ')}';
+  final l10n = deviceL10n;
+  final names = payload.inputs
+      .map(
+        (input) => escapeUntrusted(
+          input.label.isEmpty ? input.name : '${input.label} (${input.name})',
+        ),
+      )
+      .join(', ');
   return ApprovalPromptTexts(
-    title: 'Aprobar en $pcName',
-    subtitle: command.isEmpty ? 'Sin comando' : command,
-    description: '$action · dice ser $requester',
+    title: l10n.promptTitle(pcName),
+    subtitle: command.isEmpty ? l10n.promptNoCommand : command,
+    description: payload.inputs.isEmpty
+        ? l10n.promptApprove(requester)
+        : l10n.promptDeliver(payload.inputs.length, names, requester),
   );
 }
 
@@ -2109,7 +2112,7 @@ class AppController extends ChangeNotifier {
       final cipher = await security.encryptCredential(
         value: bytes,
         aad: credentialAad(mailbox, name),
-        prompt: 'Guardar credencial',
+        prompt: deviceL10n.promptSaveCredential,
         createIfMissing: _canCreateCredentialKey,
       );
       final record = StoredCredential(
@@ -2177,7 +2180,7 @@ class AppController extends ChangeNotifier {
       final cipher = await security.encryptCredential(
         value: bytes,
         aad: credentialAad(mailbox, name),
-        prompt: 'Reemplazar credencial',
+        prompt: deviceL10n.promptReplaceCredential,
         createIfMissing: _canCreateCredentialKey,
       );
       await _updatePairing(
@@ -2288,7 +2291,7 @@ class AppController extends ChangeNotifier {
         ciphertext: credential.cipher,
         oldAad: credentialAad(mailbox, oldName),
         newAad: credentialAad(mailbox, newName),
-        prompt: 'Renombrar credencial',
+        prompt: deviceL10n.promptRenameCredential,
       );
       AutoRule? renamedRule;
       final existingRule = credential.autoRule;
@@ -2522,7 +2525,7 @@ class AppController extends ChangeNotifier {
     if (pairing == null || credential == null) {
       throw const CredentialException('missing');
     }
-    final prompt = 'Entregar ${credential.name} sin preguntar';
+    final prompt = deviceL10n.promptAutoDeliver(credential.name);
     final auth = await security.confirmBiometric(prompt: prompt);
     if (!auth.succeeded) {
       final code = auth.errorCode ?? 'error';
@@ -3068,23 +3071,23 @@ class AppController extends ChangeNotifier {
     }
     try {
       if (storageBlocked) {
-        return const SubmitResult(
+        return SubmitResult(
           SubmitOutcome.failed,
-          'No se pudieron leer los datos guardados.',
+          deviceL10n.submitStateUnreadable,
         );
       }
       if (remember < 0 || remember > maxRememberSeconds) {
-        return const SubmitResult(
+        return SubmitResult(
           SubmitOutcome.invalidInput,
-          'El tiempo para recordar en el PC no es válido.',
+          deviceL10n.submitRememberInvalid,
         );
       }
       if (remember != 0 &&
           (request.payload.v != requestVersionV2 ||
               request.payload.inputs.every((input) => input.saved.isEmpty))) {
-        return const SubmitResult(
+        return SubmitResult(
           SubmitOutcome.invalidInput,
-          'No se puede recordar esta solicitud en el PC.',
+          deviceL10n.submitRememberUnsupported,
         );
       }
       final now = nowSeconds();
@@ -3101,9 +3104,9 @@ class AppController extends ChangeNotifier {
         return const SubmitResult(SubmitOutcome.alreadyAnswered);
       }
       if (_hasOppositeSignedDecision(request, RequestFinalState.approved)) {
-        return const SubmitResult(
+        return SubmitResult(
           SubmitOutcome.failed,
-          'Ya firmaste una respuesta para esta solicitud. No se puede responder lo contrario.',
+          deviceL10n.submitAlreadySigned,
         );
       }
       if (!_activeResponses.add(request.key)) {
@@ -3127,9 +3130,9 @@ class AppController extends ChangeNotifier {
         }
       } else {
         if (ownedChoices == null || ownedChoices.length != inputs.length) {
-          return const SubmitResult(
+          return SubmitResult(
             SubmitOutcome.invalidInput,
-            'Completa todos los campos.',
+            deviceL10n.submitIncomplete,
           );
         }
         final saveNames = <String, String>{};
@@ -3141,9 +3144,9 @@ class AppController extends ChangeNotifier {
               choice.credentialName!.isNotEmpty;
           final hasTyped = choice.typed != null;
           if (hasSaved == hasTyped) {
-            return const SubmitResult(
+            return SubmitResult(
               SubmitOutcome.invalidInput,
-              'Completa todos los campos.',
+              deviceL10n.submitIncomplete,
             );
           }
           if (hasSaved) {
@@ -3152,44 +3155,44 @@ class AppController extends ChangeNotifier {
               choice.credentialName!,
             );
             if (credential == null) {
-              return const SubmitResult(
+              return SubmitResult(
                 SubmitOutcome.invalidInput,
-                'La credencial ya no está guardada.',
+                deviceL10n.submitCredentialMissing,
               );
             }
             if (input.type == inputTypeText &&
                 credential.type != inputTypeText) {
-              return const SubmitResult(
+              return SubmitResult(
                 SubmitOutcome.invalidInput,
-                'Esa credencial es secreta y no se puede usar en un campo visible.',
+                deviceL10n.submitCredentialSecret,
               );
             }
           }
           if (hasTyped) {
             if (choice.typed!.isEmpty) {
-              return const SubmitResult(
+              return SubmitResult(
                 SubmitOutcome.invalidInput,
-                'Completa todos los campos.',
+                deviceL10n.submitIncomplete,
               );
             }
             if (choice.typed!.contains(0)) {
-              return const SubmitResult(
+              return SubmitResult(
                 SubmitOutcome.invalidInput,
-                'El valor contiene un carácter no permitido (U+0000).',
+                deviceL10n.submitInvalidCharacter,
               );
             }
             if (choice.save) {
               final saveName = input.saved;
               if (!isValidCredentialName(saveName)) {
-                return const SubmitResult(
+                return SubmitResult(
                   SubmitOutcome.invalidInput,
-                  'Esta solicitud no tiene un nombre de credencial para guardar.',
+                  deviceL10n.submitNoSaveName,
                 );
               }
               if (saveNames.containsKey(saveName)) {
                 return SubmitResult(
                   SubmitOutcome.invalidInput,
-                  'Dos campos no pueden guardarse con el mismo nombre ($saveName).',
+                  deviceL10n.submitDuplicateSaveName(saveName),
                 );
               }
               saveNames[saveName] = input.name;
@@ -3241,16 +3244,16 @@ class AppController extends ChangeNotifier {
           if (choice.credentialName != null) {
             final credential = pairing.credentialByName(choice.credentialName!);
             if (credential == null) {
-              return const SubmitResult(
+              return SubmitResult(
                 SubmitOutcome.invalidInput,
-                'La credencial ya no está guardada.',
+                deviceL10n.submitCredentialMissing,
               );
             }
             if (input.type == inputTypeText &&
                 credential.type != inputTypeText) {
-              return const SubmitResult(
+              return SubmitResult(
                 SubmitOutcome.invalidInput,
-                'Esa credencial es secreta y no se puede usar en un campo visible.',
+                deviceL10n.submitCredentialSecret,
               );
             }
             try {
@@ -3261,9 +3264,9 @@ class AppController extends ChangeNotifier {
               );
               decrypted.add(plain);
               if (plain.contains(0)) {
-                return const SubmitResult(
+                return SubmitResult(
                   SubmitOutcome.invalidInput,
-                  'El valor contiene un carácter no permitido (U+0000).',
+                  deviceL10n.submitInvalidCharacter,
                 );
               }
               final value = _decodeUtf8(plain);
@@ -3277,9 +3280,9 @@ class AppController extends ChangeNotifier {
           } else {
             final bytes = choice.typed!;
             if (bytes.contains(0)) {
-              return const SubmitResult(
+              return SubmitResult(
                 SubmitOutcome.invalidInput,
-                'El valor contiene un carácter no permitido (U+0000).',
+                deviceL10n.submitInvalidCharacter,
               );
             }
             final value = _decodeUtf8(bytes);
@@ -3293,7 +3296,7 @@ class AppController extends ChangeNotifier {
                 final cipher = await security.encryptCredential(
                   value: bytes,
                   aad: credentialAad(request.mailbox, saveName),
-                  prompt: 'Guardar credencial',
+                  prompt: deviceL10n.promptSaveCredential,
                   createIfMissing: _canCreateCredentialKey,
                 );
                 pendingSaves.add(
@@ -3335,9 +3338,9 @@ class AppController extends ChangeNotifier {
         if (inputs.isNotEmpty) {
           final valuesLength = utf8.encode(jsonEncode(values)).length;
           if (valuesLength > maxValuesBytes) {
-            return const SubmitResult(
+            return SubmitResult(
               SubmitOutcome.invalidInput,
-              'Los valores son demasiado largos (máximo 16384 bytes).',
+              deviceL10n.submitTooLong,
             );
           }
         }
@@ -3398,9 +3401,9 @@ class AppController extends ChangeNotifier {
           },
         );
         if (!persisted) {
-          return const SubmitResult(
+          return SubmitResult(
             SubmitOutcome.failed,
-            'No se pudo guardar la respuesta en este teléfono. No se envió nada.',
+            deviceL10n.submitStoreFailed,
           );
         }
         signedUnsent = false;
@@ -3450,9 +3453,9 @@ class AppController extends ChangeNotifier {
 
   Future<SubmitResult> deny({required PendingRequest request}) async {
     if (storageBlocked) {
-      return const SubmitResult(
+      return SubmitResult(
         SubmitOutcome.failed,
-        'No se pudieron leer los datos guardados.',
+        deviceL10n.submitStateUnreadable,
       );
     }
     final now = nowSeconds();
@@ -3469,10 +3472,7 @@ class AppController extends ChangeNotifier {
       return const SubmitResult(SubmitOutcome.alreadyAnswered);
     }
     if (_hasOppositeSignedDecision(request, RequestFinalState.rejected)) {
-      return const SubmitResult(
-        SubmitOutcome.failed,
-        'Ya firmaste una respuesta para esta solicitud. No se puede responder lo contrario.',
-      );
+      return SubmitResult(SubmitOutcome.failed, deviceL10n.submitAlreadySigned);
     }
     if (!_activeResponses.add(request.key)) {
       return const SubmitResult(SubmitOutcome.pendingResponse);
@@ -3509,10 +3509,7 @@ class AppController extends ChangeNotifier {
       );
       if (!persisted) {
         _signedDecisions.remove(request.key);
-        return const SubmitResult(
-          SubmitOutcome.failed,
-          'No se pudo guardar la respuesta en este teléfono. No se envió nada.',
-        );
+        return SubmitResult(SubmitOutcome.failed, deviceL10n.submitStoreFailed);
       }
       return await _upload(
         request,

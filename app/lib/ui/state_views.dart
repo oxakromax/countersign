@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../l10n/l10n.dart';
 import '../state/app_controller.dart';
 import 'common.dart';
 import 'pair_screen.dart';
@@ -13,14 +14,14 @@ class TerminalStateView extends StatelessWidget {
     required this.title,
     required this.paragraphs,
     required this.onBack,
-    this.backLabel = 'Volver a solicitudes',
+    this.backLabel,
   });
 
   final IconData icon;
   final String title;
   final List<String> paragraphs;
   final VoidCallback onBack;
-  final String backLabel;
+  final String? backLabel;
 
   @override
   Widget build(BuildContext context) {
@@ -65,7 +66,7 @@ class TerminalStateView extends StatelessWidget {
             child: OutlinedButton(
               key: const ValueKey('state-back-button'),
               onPressed: onBack,
-              child: Text(backLabel),
+              child: Text(backLabel ?? context.l10n.stateBackToRequests),
             ),
           ),
         ),
@@ -126,20 +127,17 @@ class _RepairViewState extends State<RepairView> {
       context: context,
       builder: (dialogContext) => AlertDialog(
         scrollable: true,
-        title: const Text('¿Borrar emparejamientos y credenciales?'),
-        content: const Text(
-          'Se borrarán los emparejamientos y las credenciales guardadas de '
-          'este teléfono para poder crear llaves nuevas. No se puede deshacer.',
-        ),
+        title: Text(context.l10n.repairDialogTitle),
+        content: Text(context.l10n.repairDialogBody),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(dialogContext).pop(false),
-            child: const Text('Cancelar'),
+            child: Text(context.l10n.stateCancel),
           ),
           FilledButton(
             key: const ValueKey('confirm-repair-button'),
             onPressed: () => Navigator.of(dialogContext).pop(true),
-            child: const Text('Borrar y continuar'),
+            child: Text(context.l10n.repairDialogConfirm),
           ),
         ],
       ),
@@ -167,8 +165,8 @@ class _RepairViewState extends State<RepairView> {
       }
       setState(() {
         _error = error.code == 'secureStore'
-            ? 'No se pudo borrar el estado guardado. No se cambió nada.'
-            : 'No se pudieron borrar las llaves del teléfono. Inténtalo de nuevo.';
+            ? context.l10n.repairErrorStore
+            : context.l10n.repairErrorKeys;
       });
     } finally {
       if (mounted) {
@@ -212,28 +210,23 @@ class _RepairViewState extends State<RepairView> {
                   header: true,
                   child: Text(
                     missingKey
-                        ? 'No encontramos la llave de este celular'
-                        : 'Cambiaron las huellas de este celular',
+                        ? context.l10n.repairMissingKeyTitle
+                        : context.l10n.repairChangedTitle,
                     style: CsType.reason.copyWith(color: colors.text),
                   ),
                 ),
                 const SizedBox(height: CsSpace.s12),
                 Text(
                   missingKey
-                      ? 'Android no encontró la llave protegida que usan tus '
-                            'PCs emparejados. Antes de borrar nada, reinicia el '
-                            'celular y vuelve a intentarlo. Si sigue igual, hay '
-                            'que emparejar de nuevo y crear llaves nuevas.'
-                      : 'Por seguridad, Android anuló las llaves de la app. '
-                            'Para seguir hay que emparejar de nuevo y crear '
-                            'llaves nuevas.',
+                      ? context.l10n.repairMissingKeyBody
+                      : context.l10n.repairChangedBody,
                   style: CsType.body.copyWith(color: colors.secondary),
                 ),
                 const SizedBox(height: CsSpace.s12),
                 Text(
                   active.isEmpty && pending.isEmpty
-                      ? 'No hay emparejamientos guardados para borrar.'
-                      : 'Al continuar se borrará de este teléfono:',
+                      ? context.l10n.repairNothingToDelete
+                      : context.l10n.repairWillDelete,
                   style: CsType.body.copyWith(color: colors.secondary),
                 ),
                 if (active.isNotEmpty || pending.isNotEmpty) ...[
@@ -242,9 +235,10 @@ class _RepairViewState extends State<RepairView> {
                     Padding(
                       padding: const EdgeInsets.only(bottom: CsSpace.s4),
                       child: Text(
-                        '• ${escapeUntrusted(pairing.pcName)} '
-                        '(${pairing.credentials.length} '
-                        '${pairing.credentials.length == 1 ? 'credencial' : 'credenciales'})',
+                        context.l10n.repairPairingItem(
+                          escapeUntrusted(pairing.pcName),
+                          pairing.credentials.length,
+                        ),
                         style: CsType.body.copyWith(color: colors.text),
                       ),
                     ),
@@ -252,30 +246,23 @@ class _RepairViewState extends State<RepairView> {
                     Padding(
                       padding: const EdgeInsets.only(bottom: CsSpace.s4),
                       child: Text(
-                        '• ${escapeUntrusted(pairing.pcName)} '
-                        '(emparejamiento sin confirmar)',
+                        context.l10n.repairPendingItem(
+                          escapeUntrusted(pairing.pcName),
+                        ),
                         style: CsType.body.copyWith(color: colors.text),
                       ),
                     ),
                   const SizedBox(height: CsSpace.s8),
                   Text(
-                    active.isEmpty
-                        ? 'No hay credenciales guardadas.'
-                        : switch (credentials) {
-                            0 => 'No hay credenciales guardadas.',
-                            1 => 'También se borrará la credencial guardada.',
-                            _ =>
-                              'También se borrarán las $credentials '
-                                  'credenciales guardadas.',
-                          },
+                    // Sin emparejamientos activos no hay credenciales: da 0.
+                    context.l10n.repairCredentials(credentials),
                     style: CsType.body.copyWith(color: colors.secondary),
                   ),
                 ],
                 if (!missingKey) ...[
                   const SizedBox(height: CsSpace.s12),
                   Text(
-                    'Si no agregaste una huella, revisa los ajustes de Android '
-                    'antes de seguir.',
+                    context.l10n.repairCheckSettings,
                     style: CsType.body.copyWith(color: colors.secondary),
                   ),
                 ],
@@ -294,7 +281,7 @@ class _RepairViewState extends State<RepairView> {
                   const SizedBox(height: CsSpace.s20),
                   OutlinedButton(
                     onPressed: () => Navigator.of(context).maybePop(),
-                    child: const Text('Volver'),
+                    child: Text(context.l10n.stateBack),
                   ),
                 ],
               ],
@@ -319,7 +306,7 @@ class _RepairViewState extends State<RepairView> {
               child: FilledButton(
                 key: const ValueKey('repair-pair-button'),
                 onPressed: _busy ? null : _confirmAndPair,
-                child: const Text('Emparejar de nuevo'),
+                child: Text(context.l10n.repairPairAgain),
               ),
             ),
           ),

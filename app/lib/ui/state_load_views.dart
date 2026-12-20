@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../l10n/l10n.dart';
 import '../state/app_controller.dart';
 import 'theme.dart';
 
@@ -20,20 +21,17 @@ class _StateLoadFailedViewState extends State<StateLoadFailedView> {
       context: context,
       builder: (dialogContext) => AlertDialog(
         scrollable: true,
-        title: const Text('¿Borrar todo y empezar de nuevo?'),
-        content: const Text(
-          'Se borrarán los emparejamientos, las credenciales guardadas y las '
-          'llaves de este teléfono. No se puede deshacer.',
-        ),
+        title: Text(context.l10n.loadResetTitle),
+        content: Text(context.l10n.loadResetBody),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(dialogContext).pop(false),
-            child: const Text('Cancelar'),
+            child: Text(context.l10n.stateCancel),
           ),
           FilledButton(
             key: const ValueKey('confirm-reset-load-button'),
             onPressed: () => Navigator.of(dialogContext).pop(true),
-            child: const Text('Borrar todo'),
+            child: Text(context.l10n.loadResetConfirm),
           ),
         ],
       ),
@@ -45,11 +43,9 @@ class _StateLoadFailedViewState extends State<StateLoadFailedView> {
       await controller.resetCorruptState();
     } on CredentialException {
       if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('No se pudo borrar el estado. Inténtalo de nuevo.'),
-          ),
-        );
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(context.l10n.loadResetFailed)));
       }
     }
   }
@@ -75,19 +71,15 @@ class _StateLoadFailedViewState extends State<StateLoadFailedView> {
                 Semantics(
                   header: true,
                   child: Text(
-                    'No se pudieron leer los datos guardados',
+                    context.l10n.loadFailedTitle,
                     style: CsType.reason.copyWith(color: colors.text),
                   ),
                 ),
                 const SizedBox(height: CsSpace.s12),
                 Text(
                   permanent
-                      ? 'No se cambió nada en este teléfono. La llave del '
-                            'almacén no está o los datos cifrados no se pueden '
-                            'abrir. Puedes reintentar o borrar y empezar de '
-                            'nuevo.'
-                      : 'No se cambió nada en este teléfono. Inténtalo de '
-                            'nuevo. Si sigue igual, reinicia el celular.',
+                      ? context.l10n.loadFailedPermanent
+                      : context.l10n.loadFailedTemporary,
                   style: CsType.body.copyWith(color: colors.secondary),
                 ),
                 const SizedBox(height: CsSpace.s24),
@@ -96,7 +88,7 @@ class _StateLoadFailedViewState extends State<StateLoadFailedView> {
                   onPressed: controller.isLoading
                       ? null
                       : () => controller.retryLoadState(),
-                  child: const Text('Reintentar'),
+                  child: Text(context.l10n.loadRetry),
                 ),
                 const SizedBox(height: CsSpace.s12),
                 OutlinedButton(
@@ -104,7 +96,7 @@ class _StateLoadFailedViewState extends State<StateLoadFailedView> {
                   onPressed: controller.isLoading
                       ? null
                       : () => _confirmReset(context),
-                  child: const Text('Borrar y empezar de nuevo'),
+                  child: Text(context.l10n.loadReset),
                 ),
               ],
             ),
@@ -125,20 +117,17 @@ class CorruptStateView extends StatelessWidget {
       context: context,
       builder: (dialogContext) => AlertDialog(
         scrollable: true,
-        title: const Text('¿Borrar todo y empezar de nuevo?'),
-        content: const Text(
-          'Se borrarán los emparejamientos, las credenciales guardadas y las '
-          'llaves de este teléfono. No se puede deshacer.',
-        ),
+        title: Text(context.l10n.loadResetTitle),
+        content: Text(context.l10n.loadResetBody),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(dialogContext).pop(false),
-            child: const Text('Cancelar'),
+            child: Text(context.l10n.stateCancel),
           ),
           FilledButton(
             key: const ValueKey('confirm-reset-corrupt-button'),
             onPressed: () => Navigator.of(dialogContext).pop(true),
-            child: const Text('Borrar todo'),
+            child: Text(context.l10n.loadResetConfirm),
           ),
         ],
       ),
@@ -150,11 +139,9 @@ class CorruptStateView extends StatelessWidget {
       await controller.resetCorruptState();
     } on CredentialException {
       if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('No se pudo borrar el estado. Inténtalo de nuevo.'),
-          ),
-        );
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(context.l10n.loadResetFailed)));
       }
     }
   }
@@ -179,21 +166,20 @@ class CorruptStateView extends StatelessWidget {
                 Semantics(
                   header: true,
                   child: Text(
-                    'Los datos guardados están dañados',
+                    context.l10n.loadCorruptTitle,
                     style: CsType.reason.copyWith(color: colors.text),
                   ),
                 ),
                 const SizedBox(height: CsSpace.s12),
                 Text(
-                  'No se pueden leer los emparejamientos ni las credenciales '
-                  'guardadas en este teléfono.',
+                  context.l10n.loadCorruptBody,
                   style: CsType.body.copyWith(color: colors.secondary),
                 ),
                 const SizedBox(height: CsSpace.s24),
                 FilledButton(
                   key: const ValueKey('reset-corrupt-button'),
                   onPressed: () => _confirmReset(context),
-                  child: const Text('Borrar y empezar de nuevo'),
+                  child: Text(context.l10n.loadReset),
                 ),
               ],
             ),

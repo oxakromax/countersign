@@ -9,6 +9,7 @@ import 'package:flutter/widgets.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 
+import '../l10n/l10n.dart';
 import '../state/app_controller.dart';
 import '../text/untrusted.dart' show escapeUntrusted;
 import 'security_service.dart';
@@ -16,22 +17,17 @@ import 'worker_client.dart';
 
 /// Texto genérico de la notificación: nunca incluye motivo, comando, etiqueta
 /// ni identificadores visibles.
-const String pendingNotificationText = 'Tienes una solicitud pendiente';
+String get pendingNotificationText => deviceL10n.pushPending;
 
 const String _channelId = 'csign_requests';
-const String _channelName = 'Solicitudes';
-const String _channelDescription = 'Solicitudes pendientes de countersign';
 const String _autoChannelId = 'csign_auto_delivered';
-const String _autoChannelName = 'Entregas automáticas';
-const String _autoChannelDescription =
-    'Credenciales entregadas automáticamente por countersign';
 
 String autoDeliveredNotificationText(
   List<String> credentialNames,
   String pcName,
 ) {
   final credentials = credentialNames.map(escapeUntrusted).join(', ');
-  return 'Entregado automáticamente: $credentials a ${escapeUntrusted(pcName)}';
+  return deviceL10n.pushAutoDelivered(credentials, escapeUntrusted(pcName));
 }
 
 class PushTarget {
@@ -193,18 +189,17 @@ const InitializationSettings _initSettings = InitializationSettings(
   android: _androidInitSettings,
 );
 
-AndroidNotificationDetails _pendingDetails() =>
-    const AndroidNotificationDetails(
-      _channelId,
-      _channelName,
-      channelDescription: _channelDescription,
-      importance: Importance.high,
-      priority: Priority.high,
-      autoCancel: true,
-      fullScreenIntent: true,
-      // Ninguna solicitud dura más de 15 minutos: el aviso se va solo.
-      timeoutAfter: 900000,
-    );
+AndroidNotificationDetails _pendingDetails() => AndroidNotificationDetails(
+  _channelId,
+  deviceL10n.pushChannelRequests,
+  channelDescription: deviceL10n.pushChannelRequestsDescription,
+  importance: Importance.high,
+  priority: Priority.high,
+  autoCancel: true,
+  fullScreenIntent: true,
+  // Ninguna solicitud dura más de 15 minutos: el aviso se va solo.
+  timeoutAfter: 900000,
+);
 
 /// Cuánto queda en la bandeja el aviso de una entrega automática. Es la única
 /// señal de que una credencial salió sin huella (docs/AMENAZAS.md), así que
@@ -216,8 +211,8 @@ AndroidNotificationDetails autoDeliveredDetails() => _autoDetails();
 
 AndroidNotificationDetails _autoDetails() => AndroidNotificationDetails(
   _autoChannelId,
-  _autoChannelName,
-  channelDescription: _autoChannelDescription,
+  deviceL10n.pushChannelAuto,
+  channelDescription: deviceL10n.pushChannelAutoDescription,
   importance: Importance.high,
   priority: Priority.high,
   autoCancel: true,

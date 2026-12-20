@@ -4,12 +4,170 @@
   "appRequestCheckFailed": "No se pudo comprobar la solicitud. Revisa la conexión.",
   "appRequestGone": "La solicitud ya no está disponible (venció o ya se respondió).",
   "momentToday": "hoy a las {time}",
-  "@momentToday": {"placeholders": {"time": {"type": "String"}}},
+  "@momentToday": {
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
+  },
   "momentTomorrow": "mañana a las {time}",
-  "@momentTomorrow": {"placeholders": {"time": {"type": "String"}}},
+  "@momentTomorrow": {
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
+  },
   "momentDate": "el {date} a las {time}",
-  "@momentDate": {"placeholders": {"date": {"type": "String"}, "time": {"type": "String"}}},
+  "@momentDate": {
+    "placeholders": {
+      "date": {
+        "type": "String"
+      },
+      "time": {
+        "type": "String"
+      }
+    }
+  },
   "credentialsAutoForever": "Entrega sin preguntar, hasta que la quites",
   "credentialsAutoUntil": "Entrega sin preguntar hasta {moment}",
-  "@credentialsAutoUntil": {"placeholders": {"moment": {"type": "String"}}}
+  "@credentialsAutoUntil": {
+    "placeholders": {
+      "moment": {
+        "type": "String"
+      }
+    }
+  },
+  "stateBackToRequests": "Volver a solicitudes",
+  "stateCancel": "Cancelar",
+  "stateBack": "Volver",
+  "repairDialogTitle": "¿Borrar emparejamientos y credenciales?",
+  "repairDialogBody": "Se borrarán los emparejamientos y las credenciales guardadas de este teléfono para poder crear llaves nuevas. No se puede deshacer.",
+  "repairDialogConfirm": "Borrar y continuar",
+  "repairErrorStore": "No se pudo borrar el estado guardado. No se cambió nada.",
+  "repairErrorKeys": "No se pudieron borrar las llaves del teléfono. Inténtalo de nuevo.",
+  "repairMissingKeyTitle": "No encontramos la llave de este celular",
+  "repairChangedTitle": "Cambiaron las huellas de este celular",
+  "repairMissingKeyBody": "Android no encontró la llave protegida que usan tus PCs emparejados. Antes de borrar nada, reinicia el celular y vuelve a intentarlo. Si sigue igual, hay que emparejar de nuevo y crear llaves nuevas.",
+  "repairChangedBody": "Por seguridad, Android anuló las llaves de la app. Para seguir hay que emparejar de nuevo y crear llaves nuevas.",
+  "repairNothingToDelete": "No hay emparejamientos guardados para borrar.",
+  "repairWillDelete": "Al continuar se borrará de este teléfono:",
+  "repairPairingItem": "• {pc} ({count, plural, =1{1 credencial} other{{count} credenciales}})",
+  "@repairPairingItem": {
+    "placeholders": {
+      "pc": {
+        "type": "String"
+      },
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "repairPendingItem": "• {pc} (emparejamiento sin confirmar)",
+  "@repairPendingItem": {
+    "placeholders": {
+      "pc": {
+        "type": "String"
+      }
+    }
+  },
+  "repairCredentials": "{count, plural, =0{No hay credenciales guardadas.} =1{También se borrará la credencial guardada.} other{También se borrarán las {count} credenciales guardadas.}}",
+  "@repairCredentials": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "repairCheckSettings": "Si no agregaste una huella, revisa los ajustes de Android antes de seguir.",
+  "repairPairAgain": "Emparejar de nuevo",
+  "loadResetTitle": "¿Borrar todo y empezar de nuevo?",
+  "loadResetBody": "Se borrarán los emparejamientos, las credenciales guardadas y las llaves de este teléfono. No se puede deshacer.",
+  "loadResetConfirm": "Borrar todo",
+  "loadResetFailed": "No se pudo borrar el estado. Inténtalo de nuevo.",
+  "loadFailedTitle": "No se pudieron leer los datos guardados",
+  "loadFailedPermanent": "No se cambió nada en este teléfono. La llave del almacén no está o los datos cifrados no se pueden abrir. Puedes reintentar o borrar y empezar de nuevo.",
+  "loadFailedTemporary": "No se cambió nada en este teléfono. Inténtalo de nuevo. Si sigue igual, reinicia el celular.",
+  "loadRetry": "Reintentar",
+  "loadReset": "Borrar y empezar de nuevo",
+  "loadCorruptTitle": "Los datos guardados están dañados",
+  "loadCorruptBody": "No se pueden leer los emparejamientos ni las credenciales guardadas en este teléfono.",
+  "promptTitle": "Aprobar en {pc}",
+  "@promptTitle": {
+    "placeholders": {
+      "pc": {
+        "type": "String"
+      }
+    }
+  },
+  "promptNoCommand": "Sin comando",
+  "promptApprove": "Aprobar la solicitud · dice ser {requester}",
+  "@promptApprove": {
+    "placeholders": {
+      "requester": {
+        "type": "String"
+      }
+    }
+  },
+  "promptDeliver": "{count, plural, =1{Entregar 1 dato: {names}} other{Entregar {count} datos: {names}}} · dice ser {requester}",
+  "@promptDeliver": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      },
+      "names": {
+        "type": "String"
+      },
+      "requester": {
+        "type": "String"
+      }
+    }
+  },
+  "promptSaveCredential": "Guardar credencial",
+  "promptReplaceCredential": "Reemplazar credencial",
+  "promptRenameCredential": "Renombrar credencial",
+  "promptAutoDeliver": "Entregar {name} sin preguntar",
+  "@promptAutoDeliver": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "submitStateUnreadable": "No se pudieron leer los datos guardados.",
+  "submitRememberInvalid": "El tiempo para recordar en el PC no es válido.",
+  "submitRememberUnsupported": "No se puede recordar esta solicitud en el PC.",
+  "submitAlreadySigned": "Ya firmaste una respuesta para esta solicitud. No se puede responder lo contrario.",
+  "submitIncomplete": "Completa todos los campos.",
+  "submitCredentialMissing": "La credencial ya no está guardada.",
+  "submitCredentialSecret": "Esa credencial es secreta y no se puede usar en un campo visible.",
+  "submitInvalidCharacter": "El valor contiene un carácter no permitido (U+0000).",
+  "submitNoSaveName": "Esta solicitud no tiene un nombre de credencial para guardar.",
+  "submitDuplicateSaveName": "Dos campos no pueden guardarse con el mismo nombre ({name}).",
+  "@submitDuplicateSaveName": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "submitTooLong": "Los valores son demasiado largos (máximo 16384 bytes).",
+  "submitStoreFailed": "No se pudo guardar la respuesta en este teléfono. No se envió nada.",
+  "pushPending": "Tienes una solicitud pendiente",
+  "pushChannelRequests": "Solicitudes",
+  "pushChannelRequestsDescription": "Solicitudes pendientes de Countersign",
+  "pushChannelAuto": "Entregas automáticas",
+  "pushChannelAutoDescription": "Credenciales entregadas automáticamente por Countersign",
+  "pushAutoDelivered": "Entregado automáticamente: {credentials} a {pc}",
+  "@pushAutoDelivered": {
+    "placeholders": {
+      "credentials": {
+        "type": "String"
+      },
+      "pc": {
+        "type": "String"
+      }
+    }
+  }
 }
