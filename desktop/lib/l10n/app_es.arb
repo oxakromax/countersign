@@ -1,44 +1,5 @@
 {
   "@@locale": "es",
-  "appLoading": "Cargando Countersign",
-  "appRequestCheckFailed": "No se pudo comprobar la solicitud. Revisa la conexión.",
-  "appRequestGone": "La solicitud ya no está disponible (venció o ya se respondió).",
-  "momentToday": "hoy a las {time}",
-  "@momentToday": {
-    "placeholders": {
-      "time": {
-        "type": "String"
-      }
-    }
-  },
-  "momentTomorrow": "mañana a las {time}",
-  "@momentTomorrow": {
-    "placeholders": {
-      "time": {
-        "type": "String"
-      }
-    }
-  },
-  "momentDate": "el {date} a las {time}",
-  "@momentDate": {
-    "placeholders": {
-      "date": {
-        "type": "String"
-      },
-      "time": {
-        "type": "String"
-      }
-    }
-  },
-  "credentialsAutoForever": "Entrega sin preguntar, hasta que la quites",
-  "credentialsAutoUntil": "Entrega sin preguntar hasta {moment}",
-  "@credentialsAutoUntil": {
-    "placeholders": {
-      "moment": {
-        "type": "String"
-      }
-    }
-  },
   "appTitle": "Countersign",
   "commonSpokenSeconds": "{count, plural, =0{0 segundos} =1{1 segundo} other{{count} segundos}}",
   "@commonSpokenSeconds": {
@@ -197,6 +158,7 @@
   "pairingErrorKeyring": "El llavero del sistema no está disponible. Desbloquéalo e intenta de nuevo.",
   "pairingErrorNetwork": "No se pudo conectar con el servidor. Revisa tu conexión.",
   "pairingErrorWorkerBusy": "El servidor está recibiendo demasiados emparejamientos. Intenta en unos minutos.",
+  "pairingErrorWorkerFull": "El servidor llegó a su límite de emparejamientos por hoy. Intenta más tarde.",
   "pairingErrorExpired": "El código venció antes de terminar.",
   "pairingErrorVerification": "La respuesta del celular no pasó la verificación. No se guardó nada.",
   "pairingErrorDenied": "El código no coincidió. No se guardó nada.",

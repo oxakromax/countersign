@@ -263,6 +263,7 @@ String pairingErrorMessage(String reason, AppLocalizations l10n) {
     'keyring' => l10n.pairingErrorKeyring,
     'network' => l10n.pairingErrorNetwork,
     'worker_busy' => l10n.pairingErrorWorkerBusy,
+    'worker_full' => l10n.pairingErrorWorkerFull,
     'expired' => l10n.pairingErrorExpired,
     'verification' => l10n.pairingErrorVerification,
     'denied' => l10n.pairingErrorDenied,
