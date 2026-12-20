@@ -263,7 +263,7 @@ class _CredentialDetailScreenState extends State<CredentialDetailScreen> {
               ),
               const SizedBox(height: CsSpace.s4),
               Text(
-                'Guardada el ${formatShortDate(credential.savedAt)}',
+                'Guardada el ${formatShortDate(credential.savedAt, context.l10n)}',
                 style: CsType.secondary.copyWith(color: colors.secondary),
               ),
               const SizedBox(height: CsSpace.s20),

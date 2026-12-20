@@ -4,6 +4,7 @@ import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 
+import '../l10n/l10n.dart';
 import '../protocol/protocol.dart';
 import '../state/app_controller.dart';
 import '../state/stored_state.dart';
@@ -23,6 +24,10 @@ enum _RequestState {
 }
 
 enum _InputMode { none, saved, typed }
+
+enum _NonLatinField { command, folder, requester }
+
+enum _DoneLabel { approved, rejected }
 
 class _InputEntry {
   _InputEntry({
@@ -77,7 +82,7 @@ class _RequestScreenState extends State<RequestScreen>
   bool _commandCheckScheduled = false;
   bool _messageIsError = false;
   String? _message;
-  String? _doneLabel;
+  _DoneLabel? _doneLabel;
   bool? _uncertainApproving;
   bool _unconfirmedApproving = false;
   bool _rememberInPc = false;
@@ -288,10 +293,10 @@ class _RequestScreenState extends State<RequestScreen>
     switch (finalState) {
       case RequestFinalState.approved:
         _state = _RequestState.approved;
-        _doneLabel = 'Aprobada';
+        _doneLabel = _DoneLabel.approved;
       case RequestFinalState.rejected:
         _state = _RequestState.rejected;
-        _doneLabel = 'Rechazada';
+        _doneLabel = _DoneLabel.rejected;
       case RequestFinalState.expired:
         _state = _RequestState.expired;
         _expiredFlag = true;
@@ -444,38 +449,53 @@ class _RequestScreenState extends State<RequestScreen>
     ];
   }
 
-  String? _actionHint({
+  String? _actionHint(
+    AppLocalizations l10n, {
     required bool offline,
     required bool commandReady,
     required bool responsePending,
   }) {
     if (controller.isRetrying(request.mailbox, request.id)) {
-      return 'No sabemos si llegó tu respuesta. Reintentando.';
+      return l10n.requestActionHintRetrying;
     }
     if (responsePending) {
-      return 'Tu respuesta está en curso.';
+      return l10n.requestActionHintPending;
     }
     if (offline) {
-      return 'Podrás responder cuando vuelva la conexión.';
+      return l10n.requestActionHintOffline;
     }
     final missing = _missingFieldTitles();
-    String? fieldsHint;
-    if (_hasDuplicateSave) {
-      fieldsHint = 'Revisa los nombres de guardar duplicados';
-    } else if (missing.isNotEmpty) {
-      if (missing.length == 1 && _entries.length == 1) {
-        fieldsHint = 'Falta un dato: ${missing.single}';
-      } else if (missing.length == 1) {
-        fieldsHint = 'Falta 1 de ${_entries.length} datos: ${missing.single}';
-      } else {
-        fieldsHint = 'Faltan ${missing.length} datos';
-      }
-    }
     if (!commandReady) {
-      const scrollHint = 'Desplázate para ver todo el comando';
-      return fieldsHint == null ? scrollHint : '$fieldsHint. $scrollHint';
+      if (_hasDuplicateSave) {
+        return l10n.requestHintDuplicateSaveScroll;
+      }
+      if (missing.isEmpty) {
+        return l10n.requestHintScroll;
+      }
+      if (missing.length == 1 && _entries.length == 1) {
+        return l10n.requestHintMissingOneScroll(missing.single);
+      }
+      if (missing.length == 1) {
+        return l10n.requestHintMissingOneOfManyScroll(
+          _entries.length,
+          missing.single,
+        );
+      }
+      return l10n.requestHintMissingManyScroll(missing.length);
     }
-    return fieldsHint;
+    if (_hasDuplicateSave) {
+      return l10n.requestHintDuplicateSave;
+    }
+    if (missing.isEmpty) {
+      return null;
+    }
+    if (missing.length == 1 && _entries.length == 1) {
+      return l10n.requestHintMissingOne(missing.single);
+    }
+    if (missing.length == 1) {
+      return l10n.requestHintMissingOneOfMany(_entries.length, missing.single);
+    }
+    return l10n.requestHintMissingMany(missing.length);
   }
 
   Future<void> _approve() async {
@@ -537,7 +557,7 @@ class _RequestScreenState extends State<RequestScreen>
       if (!mounted) {
         return;
       }
-      _handleResult(result, approving: true);
+      _handleResult(result, approving: true, l10n: context.l10n);
     } finally {
       for (final bytes in buffers) {
         zeroBytes(bytes);
@@ -589,7 +609,7 @@ class _RequestScreenState extends State<RequestScreen>
       if (!mounted) {
         return;
       }
-      _handleResult(result, approving: false);
+      _handleResult(result, approving: false, l10n: context.l10n);
     } finally {
       if (mounted) {
         setState(() {
@@ -602,7 +622,7 @@ class _RequestScreenState extends State<RequestScreen>
   bool get _responsePending =>
       controller.isResponsePending(request.mailbox, request.id);
 
-  void _finishTerminal(_RequestState state, {String? doneLabel}) {
+  void _finishTerminal(_RequestState state, {_DoneLabel? doneLabel}) {
     _ticker?.cancel();
     _ticker = null;
     _clearInputFields();
@@ -613,7 +633,11 @@ class _RequestScreenState extends State<RequestScreen>
     });
   }
 
-  void _handleResult(SubmitResult result, {required bool approving}) {
+  void _handleResult(
+    SubmitResult result, {
+    required bool approving,
+    required AppLocalizations l10n,
+  }) {
     if (!mounted) {
       return;
     }
@@ -621,7 +645,7 @@ class _RequestScreenState extends State<RequestScreen>
       case SubmitOutcome.sent:
         _finishTerminal(
           approving ? _RequestState.approved : _RequestState.rejected,
-          doneLabel: approving ? 'Aprobada' : 'Rechazada',
+          doneLabel: approving ? _DoneLabel.approved : _DoneLabel.rejected,
         );
       case SubmitOutcome.alreadyAnswered:
         _ticker?.cancel();
@@ -648,25 +672,25 @@ class _RequestScreenState extends State<RequestScreen>
         });
       case SubmitOutcome.pendingResponse:
         setState(() {
-          _message = 'Ya hay una respuesta en camino para esta solicitud.';
+          _message = l10n.requestResponseAlreadyPending;
           _messageIsError = true;
         });
       case SubmitOutcome.cancelled:
         setState(() {
           _message = approving
-              ? 'Aprobación cancelada. No se envió nada.'
-              : 'Rechazo cancelado.';
+              ? l10n.requestApprovalCancelled
+              : l10n.requestDenialCancelled;
           _messageIsError = false;
         });
       case SubmitOutcome.biometricUnavailable:
         unawaited(controller.checkSecurityStatus());
         setState(() {
-          _message = 'La huella no está disponible. No se puede aprobar.';
+          _message = l10n.requestFingerprintUnavailableMessage;
           _messageIsError = true;
         });
       case SubmitOutcome.locked:
         setState(() {
-          _message = 'Demasiados intentos fallidos. Espera un momento.';
+          _message = l10n.requestLocked;
           _messageIsError = true;
         });
       case SubmitOutcome.requiresRepair:
@@ -678,21 +702,19 @@ class _RequestScreenState extends State<RequestScreen>
         });
       case SubmitOutcome.invalidInput:
         setState(() {
-          _message = result.message ?? 'Revisa los datos e inténtalo de nuevo.';
+          _message = result.message ?? l10n.requestInvalidInput;
           _messageIsError = true;
         });
       case SubmitOutcome.offline:
         _startOfflineRetry();
         setState(() {
           _offline = true;
-          _message = 'Sin conexión. Reintentando.';
+          _message = l10n.requestOfflineRetrying;
           _messageIsError = true;
         });
       case SubmitOutcome.failed:
         setState(() {
-          _message =
-              result.message ??
-              'No se pudo enviar la respuesta. Inténtalo de nuevo.';
+          _message = result.message ?? l10n.requestSendFailed;
           _messageIsError = true;
         });
     }
@@ -726,65 +748,99 @@ class _RequestScreenState extends State<RequestScreen>
 
   bool get _hostMismatch => payload.host != request.pairing.pcName;
 
-  List<String> _nonLatinFields() {
-    final fields = <String>[];
+  List<_NonLatinField> _nonLatinFields() {
+    final fields = <_NonLatinField>[];
     if (payload.command.any(hasNonLatinLetters)) {
-      fields.add('el comando');
+      fields.add(_NonLatinField.command);
     }
     if (hasNonLatinLetters(payload.cwd)) {
-      fields.add('la carpeta');
+      fields.add(_NonLatinField.folder);
     }
     if (hasNonLatinLetters(payload.requester)) {
-      fields.add('el solicitante');
+      fields.add(_NonLatinField.requester);
     }
     return fields;
   }
 
-  String _nonLatinMessage(List<String> fields) {
+  String _nonLatinMessage(AppLocalizations l10n, List<_NonLatinField> fields) {
     if (fields.length == 1) {
-      return 'Hay letras poco comunes en ${fields.single}.';
+      return switch (fields.single) {
+        _NonLatinField.command => l10n.requestNonLatinCommand,
+        _NonLatinField.folder => l10n.requestNonLatinFolder,
+        _NonLatinField.requester => l10n.requestNonLatinRequester,
+      };
     }
-    return 'Hay letras poco comunes en ${fields.join(', ')}.';
+    final hasCommand = fields.contains(_NonLatinField.command);
+    final hasFolder = fields.contains(_NonLatinField.folder);
+    final hasRequester = fields.contains(_NonLatinField.requester);
+    if (hasCommand && hasFolder) {
+      return hasRequester
+          ? l10n.requestNonLatinCommandFolderRequester
+          : l10n.requestNonLatinCommandFolder;
+    }
+    if (hasCommand && hasRequester) {
+      return l10n.requestNonLatinCommandRequester;
+    }
+    return l10n.requestNonLatinFolderRequester;
   }
 
-  List<String> _invisibleArgumentLabels() {
-    final labels = <String>[];
+  List<int> _invisibleArgumentParts() {
+    final parts = <int>[];
     final command = payload.command;
     if (command.isEmpty) {
-      return labels;
+      return parts;
     }
     if (command.first.runes.any(needsVisibleEscape)) {
-      labels.add('el ejecutable');
+      parts.add(0);
     }
     for (var i = 1; i < command.length; i++) {
       if (command[i].runes.any(needsVisibleEscape)) {
-        labels.add('el argumento $i');
+        parts.add(i);
       }
     }
-    return labels;
+    return parts;
   }
 
-  String _invisibleMessage(List<String> labels) {
-    if (labels.isEmpty) {
+  String _invisibleSingularLabel(AppLocalizations l10n, int part) {
+    return part == 0
+        ? l10n.requestInvisibleExecutable
+        : l10n.requestInvisibleArgument(part);
+  }
+
+  String _invisibleItemLabel(AppLocalizations l10n, int part) {
+    return part == 0
+        ? l10n.requestInvisibleExecutableItem
+        : l10n.requestInvisibleArgumentItem(part);
+  }
+
+  String _invisibleMessage(AppLocalizations l10n, List<int> parts) {
+    if (parts.isEmpty) {
       return '';
     }
-    final plural = labels.length > 1;
-    if (plural) {
-      final last = labels.removeLast();
-      return 'Están marcados en ${labels.join(', ')} y $last.';
+    if (parts.length > 1) {
+      final last = parts.removeLast();
+      final items = parts
+          .map((part) => _invisibleItemLabel(l10n, part))
+          .join(', ');
+      return l10n.requestInvisibleMarkedMany(
+        items,
+        _invisibleItemLabel(l10n, last),
+      );
     }
-    return 'Está marcado en ${labels.single}.';
+    return l10n.requestInvisibleMarkedOne(
+      _invisibleSingularLabel(l10n, parts.single),
+    );
   }
 
-  String _inputModeLabel(PendingRequest request) {
+  String _inputModeLabel(AppLocalizations l10n, PendingRequest request) {
     final count = payload.inputs.length;
     if (count == 0) {
-      return payload.command.isEmpty ? 'pide permiso' : 'pide permiso';
+      return l10n.requestAsksPermission;
     }
     if (count == 1) {
-      return 'pide un dato';
+      return l10n.requestAsksOneField;
     }
-    return 'pide $count datos';
+    return l10n.requestAsksFields(count);
   }
 
   @override
@@ -792,10 +848,11 @@ class _RequestScreenState extends State<RequestScreen>
     return ListenableBuilder(
       listenable: controller,
       builder: (context, _) {
+        final l10n = context.l10n;
         final colors = CsColors.of(context);
         if (controller.requiresRepair) {
           return Scaffold(
-            appBar: AppBar(title: const Text('Solicitud')),
+            appBar: AppBar(title: Text(l10n.requestTitle)),
             body: RepairView(controller: controller),
           );
         }
@@ -833,17 +890,18 @@ class _RequestScreenState extends State<RequestScreen>
         final canApprove =
             canDeny && !unavailable && commandReady && fieldsReady;
         final hint = _actionHint(
+          l10n,
           offline: offline,
           commandReady: commandReady,
           responsePending: responsePending,
         );
-        final invisibleLabels = _invisibleArgumentLabels();
+        final invisibleParts = _invisibleArgumentParts();
         final nonLatin = _nonLatinFields();
         final largeText = MediaQuery.textScalerOf(context).scale(14) > 18;
         final countdown = Semantics(
-          label: 'Tiempo restante: ${spokenRemaining(remaining)}',
+          label: l10n.requestTimeRemaining(spokenRemaining(remaining, l10n)),
           child: Text(
-            'Vence en ${formatRemaining(remaining)}',
+            l10n.requestExpiresIn(formatRemaining(remaining)),
             key: const ValueKey('request-countdown'),
             style: CsType.secondary.copyWith(
               color: colors.secondary,
@@ -859,11 +917,11 @@ class _RequestScreenState extends State<RequestScreen>
           appBar: AppBar(
             leading: CsIconButton(
               icon: Icons.arrow_back,
-              label: 'Volver',
+              label: l10n.requestBack,
               onPressed: () => Navigator.of(context).maybePop(),
             ),
             automaticallyImplyLeading: false,
-            title: const Text('Solicitud'),
+            title: Text(l10n.requestTitle),
             actions: [
               if (!largeText)
                 Padding(
@@ -879,7 +937,7 @@ class _RequestScreenState extends State<RequestScreen>
                   padding: const EdgeInsets.only(bottom: CsSpace.s4),
                   child: WarningNotice(
                     icon: Icons.cloud_off,
-                    message: 'Sin conexión. Reintentando.',
+                    message: l10n.requestOfflineRetrying,
                     rounded: false,
                     liveRegion: true,
                   ),
@@ -892,12 +950,10 @@ class _RequestScreenState extends State<RequestScreen>
                     CsSpace.screenPadding,
                     CsSpace.s8,
                   ),
-                  child: const WarningNotice(
+                  child: WarningNotice(
                     icon: Icons.fingerprint,
-                    title: 'Huella no disponible',
-                    message:
-                        'Puedes rechazar la solicitud, pero para aprobar '
-                        'necesitas configurar una huella en el teléfono.',
+                    title: l10n.requestFingerprintUnavailableTitle,
+                    message: l10n.requestFingerprintUnavailableBody,
                     liveRegion: true,
                   ),
                 ),
@@ -926,12 +982,11 @@ class _RequestScreenState extends State<RequestScreen>
                         WarningNotice(
                           key: const ValueKey('host-mismatch-warning'),
                           icon: Icons.warning_amber_rounded,
-                          title: 'El equipo no coincide',
-                          message:
-                              'La solicitud dice venir de '
-                              '${escapeUntrusted(payload.host)}, pero llegó del '
-                              'PC emparejado '
-                              '${escapeUntrusted(request.pairing.pcName)}.',
+                          title: l10n.requestHostMismatchTitle,
+                          message: l10n.requestHostMismatchBody(
+                            escapeUntrusted(payload.host),
+                            escapeUntrusted(request.pairing.pcName),
+                          ),
                         ),
                         const SizedBox(height: CsSpace.s12),
                       ],
@@ -939,15 +994,16 @@ class _RequestScreenState extends State<RequestScreen>
                       if (payload.command.isEmpty)
                         _buildNoCommand(context)
                       else ...[
-                        if (invisibleLabels.isNotEmpty) ...[
+                        if (invisibleParts.isNotEmpty) ...[
                           WarningNotice(
                             key: const ValueKey('invisible-warning'),
                             icon: Icons.warning_amber_rounded,
-                            title: invisibleLabels.length == 1
-                                ? 'Hay un carácter invisible'
-                                : 'Hay caracteres invisibles',
+                            title: invisibleParts.length == 1
+                                ? l10n.requestInvisibleCharTitle
+                                : l10n.requestInvisibleCharsTitle,
                             message: _invisibleMessage(
-                              List<String>.of(invisibleLabels),
+                              l10n,
+                              List<int>.of(invisibleParts),
                             ),
                           ),
                           const SizedBox(height: CsSpace.s12),
@@ -956,12 +1012,12 @@ class _RequestScreenState extends State<RequestScreen>
                           WarningNotice(
                             key: const ValueKey('non-latin-warning'),
                             icon: Icons.warning_amber_rounded,
-                            title: 'Hay letras poco comunes',
-                            message: _nonLatinMessage(nonLatin),
+                            title: l10n.requestNonLatinTitle,
+                            message: _nonLatinMessage(l10n, nonLatin),
                           ),
                           const SizedBox(height: CsSpace.s12),
                         ],
-                        const CsSectionLabel('Si apruebas, se ejecuta'),
+                        CsSectionLabel(l10n.requestRunsIfApproved),
                         _buildCommand(context),
                         const SizedBox(height: CsSpace.s20),
                       ],
@@ -1009,6 +1065,7 @@ class _RequestScreenState extends State<RequestScreen>
   }
 
   Widget _buildTerminal(BuildContext context) {
+    final l10n = context.l10n;
     final colors = CsColors.of(context);
     final requester = escapeUntrusted(payload.requester);
     final pcName = escapeUntrusted(request.pairing.pcName);
@@ -1017,50 +1074,51 @@ class _RequestScreenState extends State<RequestScreen>
       case _RequestState.approved:
         body = TerminalStateView(
           icon: Icons.check,
-          title: 'Aprobaste la solicitud',
-          paragraphs: [
-            'Tu respuesta se envió a $pcName. La app no sabe si el comando '
-                'funcionó: eso se ve en el PC.',
-          ],
+          title: l10n.requestApprovedTitle,
+          paragraphs: [l10n.requestApprovedBody(pcName)],
           onBack: () => Navigator.of(context).maybePop(),
         );
       case _RequestState.rejected:
         body = TerminalStateView(
           icon: Icons.close,
-          title: 'Rechazaste la solicitud',
-          paragraphs: [
-            'Tu respuesta se envió a $pcName. No se ejecutó el comando.',
-          ],
+          title: l10n.requestRejectedTitle,
+          paragraphs: [l10n.requestRejectedBody(pcName)],
           onBack: () => Navigator.of(context).maybePop(),
         );
       case _RequestState.expired:
         body = TerminalStateView(
           icon: Icons.access_time,
-          title: 'La solicitud venció',
+          title: l10n.requestExpiredTitle,
           paragraphs: [
-            'No se envió nada y el comando no se ejecutó. Lo que escribiste se borró.',
-            'Para seguir, pídele a quien dice ser $requester en $pcName que la envíe de nuevo.',
+            l10n.requestExpiredBody,
+            l10n.requestExpiredAskResend(requester, pcName),
           ],
           onBack: () => Navigator.of(context).maybePop(),
         );
       case _RequestState.alreadyAnswered:
         body = TerminalStateView(
           icon: Icons.info_outline,
-          title: 'Esta solicitud ya fue respondida',
+          title: l10n.requestAlreadyAnsweredTitle,
           paragraphs: [
-            _doneLabel == null
-                ? 'Ya respondiste esta solicitud de $pcName; no se envió nada más.'
-                : 'Ya respondiste esta solicitud de $pcName: $_doneLabel.',
+            switch (_doneLabel) {
+              null => l10n.requestAlreadyAnsweredBody(pcName),
+              _DoneLabel.approved => l10n.requestAlreadyAnsweredApproved(
+                pcName,
+              ),
+              _DoneLabel.rejected => l10n.requestAlreadyAnsweredRejected(
+                pcName,
+              ),
+            },
           ],
           onBack: () => Navigator.of(context).maybePop(),
         );
       case _RequestState.cancelledByPc:
         body = TerminalStateView(
           icon: Icons.cancel_outlined,
-          title: 'El PC canceló la solicitud',
+          title: l10n.requestCancelledByPcTitle,
           paragraphs: [
-            'La solicitud ya no existe en el PC. No se envió nada.',
-            'El PC emparejado es $pcName.',
+            l10n.requestCancelledByPcBody,
+            l10n.requestPairedPcIs(pcName),
           ],
           onBack: () => Navigator.of(context).maybePop(),
         );
@@ -1068,29 +1126,18 @@ class _RequestScreenState extends State<RequestScreen>
         final approved = _unconfirmedApproving;
         final String message;
         if (!approved) {
-          message =
-              'Se perdió la conexión al enviarla. Si no llegó, la solicitud '
-              'vence sola y el comando no se ejecuta.';
+          message = l10n.requestUnconfirmedNotApproved;
         } else if (payload.inputs.isNotEmpty) {
-          message =
-              'Se perdió la conexión al enviarla. El PC pudo recibir tu '
-              'aprobación y los datos. Revísalo en el PC.';
+          message = l10n.requestUnconfirmedWithData;
         } else if (payload.command.isNotEmpty) {
-          message =
-              'Se perdió la conexión al enviarla. El PC pudo recibir tu '
-              'aprobación y ejecutar el comando. Revísalo en el PC.';
+          message = l10n.requestUnconfirmedWithCommand;
         } else {
-          message =
-              'Se perdió la conexión al enviarla. El PC pudo recibir tu '
-              'aprobación. Revísalo en el PC.';
+          message = l10n.requestUnconfirmedApprovalOnly;
         }
         body = TerminalStateView(
           icon: Icons.help_outline,
-          title: 'No sabemos si llegó tu respuesta',
-          paragraphs: [
-            message,
-            'El PC emparejado es $pcName. Revisa directamente en ese PC.',
-          ],
+          title: l10n.requestUnconfirmedTitle,
+          paragraphs: [message, l10n.requestUnconfirmedPairedPc(pcName)],
           onBack: () => Navigator.of(context).maybePop(),
         );
       case _RequestState.active:
@@ -1100,11 +1147,11 @@ class _RequestScreenState extends State<RequestScreen>
       appBar: AppBar(
         leading: CsIconButton(
           icon: Icons.arrow_back,
-          label: 'Volver',
+          label: l10n.requestBack,
           onPressed: () => Navigator.of(context).maybePop(),
         ),
         automaticallyImplyLeading: false,
-        title: const Text('Solicitud'),
+        title: Text(l10n.requestTitle),
       ),
       body: DefaultTextStyle(
         style: TextStyle(color: colors.text),
@@ -1114,6 +1161,7 @@ class _RequestScreenState extends State<RequestScreen>
   }
 
   Widget _buildWhoAndReason(BuildContext context) {
+    final l10n = context.l10n;
     final colors = CsColors.of(context);
     final requester = payload.requester;
     final pcName = request.pairing.pcName;
@@ -1131,7 +1179,7 @@ class _RequestScreenState extends State<RequestScreen>
                 ),
               ),
               TextSpan(
-                text: ' · dice ser ',
+                text: ' · ${l10n.requestClaimsToBe} ',
                 style: CsType.secondary.copyWith(color: colors.secondary),
               ),
               TextSpan(
@@ -1142,7 +1190,7 @@ class _RequestScreenState extends State<RequestScreen>
                 ),
               ),
               TextSpan(
-                text: ' · ${_inputModeLabel(request)}',
+                text: ' · ${_inputModeLabel(l10n, request)}',
                 style: CsType.secondary.copyWith(color: colors.secondary),
               ),
             ],
@@ -1151,14 +1199,14 @@ class _RequestScreenState extends State<RequestScreen>
         const SizedBox(height: CsSpace.s4),
         Text(
           payload.reason.isEmpty
-              ? '(sin motivo)'
+              ? l10n.requestNoReason
               : escapeUntrustedReason(payload.reason),
           textDirection: TextDirection.ltr,
           style: CsType.reason.copyWith(color: colors.text),
         ),
         const SizedBox(height: CsSpace.s4),
         Text(
-          'Motivo escrito por ${escapeUntrusted(requester)}, sin verificar',
+          l10n.requestReasonWrittenBy(escapeUntrusted(requester)),
           style: CsType.secondary.copyWith(color: colors.secondary),
         ),
         const SizedBox(height: CsSpace.s20),
@@ -1167,6 +1215,7 @@ class _RequestScreenState extends State<RequestScreen>
   }
 
   Widget _buildNoCommand(BuildContext context) {
+    final l10n = context.l10n;
     final colors = CsColors.of(context);
     final requester = escapeUntrusted(payload.requester);
     return Padding(
@@ -1174,8 +1223,7 @@ class _RequestScreenState extends State<RequestScreen>
       child: CsCard(
         key: const ValueKey('no-command-note'),
         child: Text(
-          'Esta solicitud no incluye un comando. Apruebas solo la pregunta: '
-          'la app no puede comprobar qué hará quien dice ser $requester después.',
+          l10n.requestNoCommandNote(requester),
           style: CsType.body.copyWith(color: colors.text),
         ),
       ),
@@ -1183,6 +1231,7 @@ class _RequestScreenState extends State<RequestScreen>
   }
 
   Widget _buildCommand(BuildContext context) {
+    final l10n = context.l10n;
     final colors = CsColors.of(context);
     final command = payload.command;
     final executable = command.isEmpty ? '' : command.first;
@@ -1201,12 +1250,14 @@ class _RequestScreenState extends State<RequestScreen>
               CsSpace.s12,
             ),
             child: Semantics(
-              label:
-                  'Ejecutable: '
-                  '${executable.isEmpty ? '(vacío)' : escapeUntrusted(executable)}',
+              label: l10n.requestExecutableLabel(
+                executable.isEmpty
+                    ? l10n.requestEmpty
+                    : escapeUntrusted(executable),
+              ),
               child: ExcludeSemantics(
                 child: UntrustedText(
-                  executable.isEmpty ? '(vacío)' : executable,
+                  executable.isEmpty ? l10n.requestEmpty : executable,
                   key: const ValueKey('command-executable'),
                   style: CsType.monoBold.copyWith(color: colors.text),
                 ),
@@ -1239,12 +1290,15 @@ class _RequestScreenState extends State<RequestScreen>
                           ),
                         ),
                         child: Semantics(
-                          label:
-                              'Argumento ${i + 1}: '
-                              '${args[i].isEmpty ? '(vacío)' : escapeUntrusted(args[i])}',
+                          label: l10n.requestArgumentLabel(
+                            i + 1,
+                            args[i].isEmpty
+                                ? l10n.requestEmpty
+                                : escapeUntrusted(args[i]),
+                          ),
                           child: ExcludeSemantics(
                             child: UntrustedText(
-                              args[i].isEmpty ? '(vacío)' : args[i],
+                              args[i].isEmpty ? l10n.requestEmpty : args[i],
                               style: CsType.monoBody.copyWith(
                                 color: colors.text,
                               ),
@@ -1267,7 +1321,9 @@ class _RequestScreenState extends State<RequestScreen>
               border: Border(top: BorderSide(color: colors.line)),
             ),
             child: UntrustedText(
-              'en ${payload.cwd.isEmpty ? '(sin carpeta)' : payload.cwd}',
+              l10n.requestInFolder(
+                payload.cwd.isEmpty ? l10n.requestNoFolder : payload.cwd,
+              ),
               style: CsType.monoFooter.copyWith(color: colors.secondary),
             ),
           ),
@@ -1277,13 +1333,14 @@ class _RequestScreenState extends State<RequestScreen>
   }
 
   Widget _buildRememberSection(BuildContext context, {required bool locked}) {
+    final l10n = context.l10n;
     final colors = CsColors.of(context);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         _SaveToggle(
           key: const ValueKey('remember-in-pc-toggle'),
-          label: 'Recordar en este PC',
+          label: l10n.requestRememberInPc,
           value: _rememberInPc,
           enabled: !locked,
           onChanged: (value) {
@@ -1300,7 +1357,7 @@ class _RequestScreenState extends State<RequestScreen>
           key: const ValueKey('remember-option-1h'),
           selected: _rememberInPc && _rememberSeconds == 3600,
           enabled: _rememberInPc && !locked,
-          label: '1 h',
+          label: l10n.requestOneHour,
           onTap: () {
             if (!_rememberInPc || locked) {
               return;
@@ -1314,7 +1371,7 @@ class _RequestScreenState extends State<RequestScreen>
           key: const ValueKey('remember-option-8h'),
           selected: _rememberInPc && _rememberSeconds == 28800,
           enabled: _rememberInPc && !locked,
-          label: '8 h',
+          label: l10n.requestEightHours,
           onTap: () {
             if (!_rememberInPc || locked) {
               return;
@@ -1326,8 +1383,7 @@ class _RequestScreenState extends State<RequestScreen>
         ),
         const SizedBox(height: CsSpace.s4),
         Text(
-          'El PC no volverá a preguntar por estas credenciales mientras '
-          'dure. Se borran al bloquear el PC.',
+          l10n.requestRememberHelp,
           key: const ValueKey('remember-in-pc-help'),
           style: CsType.secondary.copyWith(color: colors.secondary),
         ),
@@ -1336,6 +1392,7 @@ class _RequestScreenState extends State<RequestScreen>
   }
 
   Widget _buildInputSection(BuildContext context, _InputEntry entry) {
+    final l10n = context.l10n;
     final colors = CsColors.of(context);
     final input = entry.input;
     final credentials = controller.credentialsFor(request.mailbox);
@@ -1379,13 +1436,13 @@ class _RequestScreenState extends State<RequestScreen>
         )
         .toList(growable: false);
     final showOptions = requested != null || others.isNotEmpty;
-    final programName = programDisplayName(program);
+    final programName = programDisplayName(program, l10n);
     final existingNamed =
         input.saved.isNotEmpty &&
         credentials.any((credential) => credential.name == input.saved);
     final saveLabel = existingNamed
-        ? 'Reemplazar ${escapeUntrusted(input.saved)} guardada'
-        : 'Guardar como ${escapeUntrusted(input.saved)}';
+        ? l10n.requestReplaceSaved(escapeUntrusted(input.saved))
+        : l10n.requestSaveAs(escapeUntrusted(input.saved));
     final locked = _busy || _responsePending || _offline || controller.offline;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1412,8 +1469,7 @@ class _RequestScreenState extends State<RequestScreen>
         const SizedBox(height: CsSpace.s6),
         if (hiddenForType) ...[
           Text(
-            '${escapeUntrusted(input.saved)} es una credencial secreta y no se '
-            'ofrece en un campo visible.',
+            l10n.requestSecretNotOffered(escapeUntrusted(input.saved)),
             key: ValueKey('credential-type-note-${input.name}'),
             style: CsType.secondary.copyWith(color: colors.secondary),
           ),
@@ -1423,14 +1479,15 @@ class _RequestScreenState extends State<RequestScreen>
           WarningNotice(
             key: ValueKey('new-pair-warning-${input.name}'),
             icon: Icons.warning_amber_rounded,
-            title: 'Primera vez con este programa',
+            title: l10n.requestFirstTimeProgramTitle,
             message: program.isEmpty
-                ? '${escapeUntrusted(warningCredential.name)} nunca se ha usado '
-                      'en una solicitud sin comando. Quien lo pide recibirá el '
-                      'valor completo.'
-                : '${escapeUntrusted(warningCredential.name)} nunca se ha usado '
-                      'con ${escapeUntrusted(program)}. Ese programa recibirá el '
-                      'valor completo.',
+                ? l10n.requestFirstTimeNoCommand(
+                    escapeUntrusted(warningCredential.name),
+                  )
+                : l10n.requestFirstTimeWithProgram(
+                    escapeUntrusted(warningCredential.name),
+                    escapeUntrusted(program),
+                  ),
           ),
           const SizedBox(height: CsSpace.s10),
         ],
@@ -1442,14 +1499,19 @@ class _RequestScreenState extends State<RequestScreen>
                   entry.mode == _InputMode.saved &&
                   entry.selectedCredential == requested.name,
               label: requested.hasPair(program, input.name)
-                  ? 'Usar ${requested.name}'
-                  : 'Usar ${requested.name} con $programName',
+                  ? l10n.requestUseCredential(requested.name)
+                  : l10n.requestUseCredentialWithProgram(
+                      requested.name,
+                      programName,
+                    ),
               subtitle: requested.hasPair(program, input.name)
-                  ? 'Guardada en este celular'
+                  ? l10n.requestSavedOnPhone
                   : (requested.lastUsedProgram != null &&
                             requested.lastUsedProgram!.isNotEmpty
-                        ? 'Antes: ${escapeUntrusted(requested.lastUsedProgram!)}'
-                        : 'Guardada en este celular'),
+                        ? l10n.requestBeforeProgram(
+                            escapeUntrusted(requested.lastUsedProgram!),
+                          )
+                        : l10n.requestSavedOnPhone),
               onTap: () => _selectOption(entry, requested.name),
             ),
           for (final credential in others)
@@ -1459,17 +1521,20 @@ class _RequestScreenState extends State<RequestScreen>
                   entry.mode == _InputMode.saved &&
                   entry.selectedCredential == credential.name,
               label: credential.hasPair(program, input.name)
-                  ? 'Usar ${credential.name}'
-                  : 'Usar ${credential.name} con $programName',
-              subtitle: 'Guardada en este celular',
+                  ? l10n.requestUseCredential(credential.name)
+                  : l10n.requestUseCredentialWithProgram(
+                      credential.name,
+                      programName,
+                    ),
+              subtitle: l10n.requestSavedOnPhone,
               onTap: () => _selectOption(entry, credential.name),
             ),
           _OptionRow(
             key: ValueKey('opt-write-${input.name}'),
             selected: entry.mode == _InputMode.typed,
             label: requested != null || others.isNotEmpty
-                ? 'Escribir otro valor'
-                : 'Escribir un valor',
+                ? l10n.requestWriteAnotherValue
+                : l10n.requestWriteValue,
             onTap: () => _selectOption(entry, null),
           ),
           const SizedBox(height: CsSpace.s10),
@@ -1493,8 +1558,8 @@ class _RequestScreenState extends State<RequestScreen>
             onSubmitted: (_) => unawaited(_approve()),
             decoration: InputDecoration(
               hintText: input.type == inputTypeSecret
-                  ? 'Escribe o pega el secreto'
-                  : 'Escribe o pega el valor',
+                  ? l10n.requestTypeOrPasteSecret
+                  : l10n.requestTypeOrPasteValue,
               suffixIconConstraints: const BoxConstraints(
                 minWidth: CsSpace.iconTarget,
                 minHeight: CsSpace.iconTarget,
@@ -1502,7 +1567,7 @@ class _RequestScreenState extends State<RequestScreen>
               suffixIcon: input.type == inputTypeSecret
                   ? Semantics(
                       button: true,
-                      label: 'Mantén pulsado para mostrar el valor',
+                      label: l10n.requestHoldToReveal,
                       child: Listener(
                         key: ValueKey('reveal-${input.name}'),
                         onPointerDown: (_) {
@@ -1558,9 +1623,7 @@ class _RequestScreenState extends State<RequestScreen>
             if (_isDuplicateSave(entry)) ...[
               const SizedBox(height: CsSpace.s4),
               Text(
-                'Otro campo también guarda como '
-                '${escapeUntrusted(input.saved)}. Cambia el nombre o apaga '
-                '«Guardar».',
+                l10n.requestDuplicateSave(escapeUntrusted(input.saved)),
                 key: ValueKey('duplicate-save-${input.name}'),
                 style: CsType.secondary.copyWith(color: colors.bad),
               ),
@@ -1576,6 +1639,7 @@ class _RequestScreenState extends State<RequestScreen>
     required bool canApprove,
     required bool canDeny,
   }) {
+    final l10n = context.l10n;
     final colors = CsColors.of(context);
     return Container(
       decoration: BoxDecoration(
@@ -1621,8 +1685,8 @@ class _RequestScreenState extends State<RequestScreen>
                       ),
                     ),
                     onPressed: canDeny ? () => unawaited(_deny()) : null,
-                    child: const Text(
-                      'Rechazar',
+                    child: Text(
+                      l10n.requestDeny,
                       textAlign: TextAlign.center,
                       softWrap: true,
                     ),
@@ -1653,7 +1717,7 @@ class _RequestScreenState extends State<RequestScreen>
                         const SizedBox(width: CsSpace.s6),
                         Flexible(
                           child: Text(
-                            'Aprobar',
+                            l10n.requestApprove,
                             textAlign: TextAlign.center,
                             softWrap: true,
                           ),

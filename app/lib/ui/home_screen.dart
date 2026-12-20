@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../l10n/l10n.dart';
 import '../protocol/protocol.dart' show inputTypeSecret;
 import '../services/connectivity_service.dart';
 import '../state/app_controller.dart';
@@ -371,7 +372,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                                     'para reintentar.',
                                 footer:
                                     'Última conexión: '
-                                    '${formatLastConnection(controller.lastConnectedAt, now)}',
+                                    '${formatLastConnection(controller.lastConnectedAt, now, context.l10n)}',
                               )
                             else if (visiblePending.isEmpty)
                               _EmptyHome(
@@ -383,7 +384,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                                     'necesite un dato o un permiso, aparecerá aquí.',
                                 footer:
                                     'Última conexión: '
-                                    '${formatLastConnection(controller.lastConnectedAt, now)}',
+                                    '${formatLastConnection(controller.lastConnectedAt, now, context.l10n)}',
                               )
                             else
                               for (final pending in visiblePending) ...[
@@ -549,7 +550,8 @@ class _PendingCard extends StatelessWidget {
                 )
               else
                 Semantics(
-                  label: 'Tiempo restante: ${spokenRemaining(remaining)}',
+                  label:
+                      'Tiempo restante: ${spokenRemaining(remaining, context.l10n)}',
                   child: Text(
                     'Vence en ${formatRemaining(remaining)}',
                     key: ValueKey('countdown-${pending.id}'),

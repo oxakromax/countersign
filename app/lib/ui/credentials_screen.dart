@@ -47,7 +47,7 @@ class _CredentialsScreenState extends State<CredentialsScreen> {
     final program = credential.lastUsedProgram ?? '';
     final suffix = program.isEmpty
         ? ''
-        : ' con ${escapeUntrusted(programDisplayName(program))}';
+        : ' con ${escapeUntrusted(programDisplayName(program, context.l10n))}';
     final now = DateTime.fromMillisecondsSinceEpoch(nowSeconds * 1000)
         .toLocal();
     final then = DateTime.fromMillisecondsSinceEpoch(last * 1000).toLocal();
@@ -56,7 +56,7 @@ class _CredentialsScreenState extends State<CredentialsScreen> {
     if (sameDay) {
       return 'Usada hoy$suffix';
     }
-    return 'Usada el ${formatShortDate(last)}$suffix';
+    return 'Usada el ${formatShortDate(last, context.l10n)}$suffix';
   }
 
   Future<void> _openAdd() async {
@@ -378,7 +378,7 @@ class _CredentialRow extends StatelessWidget {
                       ),
                       const SizedBox(height: CsSpace.s2),
                       Text(
-                        'Guardada el ${formatShortDate(credential.savedAt)}',
+                        'Guardada el ${formatShortDate(credential.savedAt, context.l10n)}',
                         style: CsType.secondary.copyWith(
                           color: colors.secondary,
                         ),
