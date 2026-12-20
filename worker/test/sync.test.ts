@@ -206,12 +206,18 @@ describe("aviso de sincronización", () => {
       mailbox: mailbox.mailbox,
       sync: JSON.stringify(small),
     });
-    await send(mailbox.pcToken, message(2, 4000));
+    // Con otro esperando, el aviso va vacío: si el primero se perdió, el
+    // celular tiene que pedir los dos y no dar el primero por recibido.
+    await send(mailbox.pcToken, message(2));
+    expect(sent.mock.lastCall?.[0]).toMatchObject({ sync: "" });
+
+    await sync(mailbox, "phone", null, 2);
+    await send(mailbox.pcToken, message(3, 4000));
     expect(sent.mock.lastCall?.[0]).toMatchObject({ sync: "" });
 
     await send(mailbox.pcToken, null);
     expect((await send(mailbox.phoneToken, message(1))).pushed).toBe(false);
-    expect(sent).toHaveBeenCalledTimes(2);
+    expect(sent).toHaveBeenCalledTimes(3);
   });
 
   it("cabe en el límite de FCM y no lleva un id de solicitud", async () => {

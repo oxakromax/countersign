@@ -705,12 +705,14 @@ class FakeWorkerClient implements WorkerClient {
   }
 
   @override
-  Future<List<RequestEnvelope>> getRequests({
+  Future<RequestsPage> getRequests({
     required Uri baseUrl,
     required String mailbox,
     required String token,
+    int? syncAck,
   }) async {
     getRequestsCalls++;
+    syncAcks.add(syncAck);
     final delay = getRequestsDelay;
     if (delay != null) {
       await Future<void>.delayed(delay);
@@ -724,11 +726,50 @@ class FakeWorkerClient implements WorkerClient {
     }
     final handler = onGetRequests;
     if (handler != null) {
-      return handler(mailbox);
+      return RequestsPage(await handler(mailbox));
     }
-    return List<RequestEnvelope>.of(
-      envelopesByMailbox[mailbox] ?? fallbackEnvelopes,
+    return RequestsPage(
+      List<RequestEnvelope>.of(
+        envelopesByMailbox[mailbox] ?? fallbackEnvelopes,
+      ),
+      syncAck == null ? const <SyncMessage>[] : _vaultPage(mailbox, syncAck),
     );
+  }
+
+  /// Lo que guarda el Worker de la bóveda de cada PC, y lo que recibió.
+  final Map<String, List<SyncMessage>> vaultChanges =
+      <String, List<SyncMessage>>{};
+  final List<SyncMessage> syncSent = <SyncMessage>[];
+  final List<int?> syncAcks = <int?>[];
+  int syncCalls = 0;
+  WorkerException? syncError;
+
+  List<SyncMessage> _vaultPage(String mailbox, int ack) {
+    final waiting = vaultChanges[mailbox] ?? <SyncMessage>[];
+    waiting.removeWhere((message) => message.seq <= ack);
+    return List<SyncMessage>.of(waiting);
+  }
+
+  @override
+  Future<List<SyncMessage>> sync({
+    required Uri baseUrl,
+    required String mailbox,
+    required String token,
+    required int ack,
+    SyncMessage? message,
+  }) async {
+    syncCalls++;
+    if (offline) {
+      throw const WorkerException(WorkerErrorKind.offline);
+    }
+    final error = syncError;
+    if (error != null) {
+      throw error;
+    }
+    if (message != null) {
+      syncSent.add(message);
+    }
+    return _vaultPage(mailbox, ack);
   }
 
   @override
@@ -837,6 +878,23 @@ class FakePushService implements PushService {
   @override
   Stream<String> get onTokenRefresh => tokenController.stream;
 
+  final StreamController<SyncPush> syncController =
+      StreamController<SyncPush>.broadcast();
+  final StreamController<String> syncOpenedController =
+      StreamController<String>.broadcast();
+  int clearedSyncNotices = 0;
+
+  @override
+  Stream<SyncPush> get onSync => syncController.stream;
+
+  @override
+  Stream<String> get onSyncOpened => syncOpenedController.stream;
+
+  @override
+  Future<void> clearSyncNotices() async {
+    clearedSyncNotices++;
+  }
+
   final List<Set<String>> syncedNotifications = <Set<String>>[];
 
   @override
@@ -888,6 +946,8 @@ class FakePushService implements PushService {
     await openedController.close();
     await messageController.close();
     await tokenController.close();
+    await syncController.close();
+    await syncOpenedController.close();
   }
 }
 

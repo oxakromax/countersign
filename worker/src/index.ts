@@ -422,13 +422,14 @@ async function handleRoute(request: Request, env: Env, route: Route): Promise<Re
       let pushed = false;
       if (input.message !== null) {
         // El cambio ya cifrado viaja en el propio aviso: el celular no necesita
-        // volver a llamar al Worker para recibirlo.
+        // volver a llamar al Worker para recibirlo. Si ya esperaba otro, el aviso
+        // va vacío para que los pida todos: FCM no garantiza que llegaran antes.
         const content = JSON.stringify(input.message);
         pushed = await sendPush(
           env,
           stub,
           route.mailbox,
-          { sync: content.length <= MAX_SYNC_PUSH_CHARS ? content : "" },
+          { sync: result.data.onlyPending && content.length <= MAX_SYNC_PUSH_CHARS ? content : "" },
           Math.floor(Date.now() / 1000) + SYNC_PUSH_TTL_SECONDS,
           result.data.pushToken,
         );

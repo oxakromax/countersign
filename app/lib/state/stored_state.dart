@@ -2,6 +2,9 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import '../protocol/protocol.dart';
+import 'vault_sync_state.dart';
+
+export 'vault_sync_state.dart';
 
 class CredentialPair {
   const CredentialPair({required this.program, required this.field});
@@ -64,6 +67,7 @@ class StoredCredential {
     this.lastUsedProgram,
     this.pairs = const <CredentialPair>[],
     this.autoRule,
+    this.share = CredentialShare.none,
   });
 
   final String name;
@@ -74,6 +78,10 @@ class StoredCredential {
   final String? lastUsedProgram;
   final List<CredentialPair> pairs;
   final AutoRule? autoRule;
+  final CredentialShare share;
+
+  /// La bóveda del PC también la tiene: los borrados se propagan.
+  bool get isShared => share != CredentialShare.none;
 
   bool hasPair(String program, String field) {
     return pairs.any((pair) => pair.program == program && pair.field == field);
@@ -90,6 +98,7 @@ class StoredCredential {
     List<CredentialPair>? pairs,
     AutoRule? autoRule,
     bool clearAutoRule = false,
+    CredentialShare? share,
   }) {
     return StoredCredential(
       name: name ?? this.name,
@@ -102,6 +111,7 @@ class StoredCredential {
           : (lastUsedProgram ?? this.lastUsedProgram),
       pairs: pairs ?? this.pairs,
       autoRule: clearAutoRule ? null : (autoRule ?? this.autoRule),
+      share: share ?? this.share,
     );
   }
 
@@ -114,6 +124,7 @@ class StoredCredential {
     'lastUsedProgram': lastUsedProgram,
     'pairs': pairs.map((pair) => pair.toJson()).toList(),
     if (autoRule != null) 'autoRule': autoRule!.toJson(),
+    if (isShared) 'share': share.name,
   };
 
   static StoredCredential fromJson(Map<String, dynamic> map) {
@@ -178,6 +189,7 @@ class StoredCredential {
       lastUsedProgram: lastUsedProgram as String?,
       pairs: List<CredentialPair>.unmodifiable(pairs),
       autoRule: autoRule,
+      share: CredentialShare.fromJson(map['share']),
     );
   }
 }
@@ -191,6 +203,8 @@ class StoredPairing {
     required this.root,
     this.credentials = const <StoredCredential>[],
     this.deliveredAutoKey,
+    this.sync = const PairingSync(),
+    this.deleted = const <DeletedCredential>[],
   });
 
   final String mailbox;
@@ -202,6 +216,12 @@ class StoredPairing {
 
   /// SPKI b64 de `phAuto` que el Worker confirmó con 204. `null` si no hay.
   final String? deliveredAutoKey;
+
+  /// Sincronización con la bóveda de este PC.
+  final PairingSync sync;
+
+  /// Credenciales borradas desde el PC que todavía se pueden recuperar.
+  final List<DeletedCredential> deleted;
 
   String? get activeDeliveredAutoKey {
     final value = deliveredAutoKey;
@@ -229,6 +249,8 @@ class StoredPairing {
     List<StoredCredential>? credentials,
     String? deliveredAutoKey,
     bool clearDeliveredAutoKey = false,
+    PairingSync? sync,
+    List<DeletedCredential>? deleted,
   }) {
     return StoredPairing(
       mailbox: mailbox,
@@ -240,6 +262,8 @@ class StoredPairing {
       deliveredAutoKey: clearDeliveredAutoKey
           ? null
           : (deliveredAutoKey ?? this.deliveredAutoKey),
+      sync: sync ?? this.sync,
+      deleted: deleted ?? this.deleted,
     );
   }
 
@@ -254,6 +278,9 @@ class StoredPairing {
         .toList(),
     if (activeDeliveredAutoKey != null)
       'deliveredAutoKey': activeDeliveredAutoKey,
+    'sync': sync.toJson(),
+    if (deleted.isNotEmpty)
+      'deleted': deleted.map((item) => item.toJson()).toList(),
   };
 
   static StoredPairing fromJson(Map<String, dynamic> map) {
@@ -317,6 +344,8 @@ class StoredPairing {
       root: root,
       credentials: List<StoredCredential>.unmodifiable(credentials),
       deliveredAutoKey: deliveredAutoKey,
+      sync: PairingSync.fromJson(map['sync']),
+      deleted: deletedCredentialsFromJson(map['deleted']),
     );
   }
 }

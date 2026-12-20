@@ -768,7 +768,7 @@ export class Mailbox extends DurableObject<Env> {
     tokenHash: string;
     ack: number;
     message: SyncMessage | null;
-  }): Promise<DoResult<{ messages: SyncMessage[]; pushToken: string }>> {
+  }): Promise<DoResult<{ messages: SyncMessage[]; pushToken: string; onlyPending: boolean }>> {
     const pc = this.authenticate(input.tokenHash, "pc");
     const auth = pc ?? this.authenticate(input.tokenHash, "phone");
     if (auth === null) return doFail(401, "unauthorized");
@@ -785,6 +785,7 @@ export class Mailbox extends DurableObject<Env> {
     if (auth.meta.confirmed !== 1) return doFail(409, "conflict");
 
     this.ackSync(peer, input.ack);
+    let onlyPending = false;
     if (input.message !== null) {
       // Los buzones creados antes de la sincronización no tienen esta tabla.
       this.sql.exec(
@@ -805,10 +806,12 @@ export class Mailbox extends DurableObject<Env> {
         input.message.nonce,
         input.message.box,
       );
+      onlyPending = count === 0;
     }
     return doOk(200, {
       messages: this.syncPage(peer),
       pushToken: side === "pc" ? auth.meta.push_token : "",
+      onlyPending,
     });
   }
 

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../l10n/l10n.dart';
@@ -6,16 +8,11 @@ import '../protocol/protocol.dart'
 import '../state/app_controller.dart';
 import '../state/stored_state.dart';
 import 'common.dart';
+import 'credential_actions.dart';
 import 'credential_detail_screen.dart';
 import 'state_views.dart';
 import 'theme.dart';
-
-class _CredentialEntry {
-  const _CredentialEntry({required this.pairing, required this.credential});
-
-  final StoredPairing pairing;
-  final StoredCredential credential;
-}
+import 'vault_screen.dart';
 
 class CredentialsScreen extends StatefulWidget {
   const CredentialsScreen({super.key, required this.controller});
@@ -29,11 +26,33 @@ class CredentialsScreen extends StatefulWidget {
 class _CredentialsScreenState extends State<CredentialsScreen> {
   AppController get controller => widget.controller;
 
-  List<_CredentialEntry> _entries() {
-    final out = <_CredentialEntry>[];
+  /// Credenciales elegidas para borrar juntas, o null fuera de la selección.
+  Set<String>? _selection;
+
+  void _toggle(CredentialEntry entry) {
+    setState(() {
+      final selection = _selection ??= <String>{};
+      if (!selection.remove(entry.key)) {
+        selection.add(entry.key);
+      }
+      if (selection.isEmpty) {
+        _selection = null;
+      }
+    });
+  }
+
+  Future<void> _deleteSelected(List<CredentialEntry> chosen) async {
+    if (await confirmDeleteCredentials(context, controller, chosen) &&
+        mounted) {
+      setState(() => _selection = null);
+    }
+  }
+
+  List<CredentialEntry> _entries() {
+    final out = <CredentialEntry>[];
     for (final pairing in controller.pairings) {
       for (final credential in pairing.credentials) {
-        out.add(_CredentialEntry(pairing: pairing, credential: credential));
+        out.add(CredentialEntry(pairing: pairing, credential: credential));
       }
     }
     return out;
@@ -79,7 +98,7 @@ class _CredentialsScreenState extends State<CredentialsScreen> {
     );
   }
 
-  Future<void> _openReplace(_CredentialEntry entry) async {
+  Future<void> _openReplace(CredentialEntry entry) async {
     await showDialog<void>(
       context: context,
       builder: (context) => _CredentialValueDialog(
@@ -90,7 +109,7 @@ class _CredentialsScreenState extends State<CredentialsScreen> {
     );
   }
 
-  Future<void> _openRename(_CredentialEntry entry) async {
+  Future<void> _openRename(CredentialEntry entry) async {
     await showDialog<void>(
       context: context,
       builder: (context) => _RenameCredentialDialog(
@@ -101,7 +120,7 @@ class _CredentialsScreenState extends State<CredentialsScreen> {
     );
   }
 
-  Future<void> _openDetail(_CredentialEntry entry) async {
+  Future<void> _openDetail(CredentialEntry entry) async {
     await Navigator.of(context).push<void>(
       MaterialPageRoute<void>(
         builder: (_) => CredentialDetailScreen(
@@ -113,45 +132,7 @@ class _CredentialsScreenState extends State<CredentialsScreen> {
     );
   }
 
-  Future<void> _openDelete(_CredentialEntry entry) async {
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        scrollable: true,
-        title: Text(
-          dialogContext.l10n.credentialsDeleteTitle(
-            escapeUntrusted(entry.credential.name),
-          ),
-        ),
-        content: Text(dialogContext.l10n.credentialsDeleteMessage),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(false),
-            child: Text(dialogContext.l10n.credentialsCancel),
-          ),
-          FilledButton(
-            key: const ValueKey('confirm-delete-credential-button'),
-            onPressed: () => Navigator.of(dialogContext).pop(true),
-            child: Text(dialogContext.l10n.credentialsDelete),
-          ),
-        ],
-      ),
-    );
-    if (confirmed != true || !mounted) {
-      return;
-    }
-    await controller.deleteCredential(
-      mailbox: entry.pairing.mailbox,
-      name: entry.credential.name,
-    );
-    if (!mounted) {
-      return;
-    }
-    ScaffoldMessenger.of(context)
-        .showSnackBar(SnackBar(content: Text(context.l10n.credentialsDeleted)));
-  }
-
-  Future<void> _openMenu(_CredentialEntry entry) async {
+  Future<void> _openMenu(CredentialEntry entry) async {
     await showDialog<void>(
       context: context,
       builder: (dialogContext) => SimpleDialog(
@@ -203,10 +184,24 @@ class _CredentialsScreenState extends State<CredentialsScreen> {
             ),
           ),
           SimpleDialogOption(
+            key: const ValueKey('credential-select-option'),
+            onPressed: () {
+              Navigator.of(dialogContext).pop();
+              _toggle(entry);
+            },
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: CsSpace.iconTarget),
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: Text(dialogContext.l10n.credentialsSelect),
+              ),
+            ),
+          ),
+          SimpleDialogOption(
             key: const ValueKey('credential-delete-option'),
             onPressed: () {
               Navigator.of(dialogContext).pop();
-              _openDelete(entry);
+              unawaited(confirmDeleteCredentials(context, controller, [entry]));
             },
             child: ConstrainedBox(
               constraints: const BoxConstraints(minHeight: CsSpace.iconTarget),
@@ -230,8 +225,32 @@ class _CredentialsScreenState extends State<CredentialsScreen> {
         final l10n = context.l10n;
         final entries = _entries();
         final now = controller.nowSeconds();
-        return Scaffold(
-          appBar: AppBar(title: Text(l10n.credentialsTitle)),
+        final selection = _selection;
+        final chosen = entries
+            .where((entry) => selection?.contains(entry.key) ?? false)
+            .toList(growable: false);
+        final screen = Scaffold(
+          appBar: selection == null
+              ? AppBar(title: Text(l10n.credentialsTitle))
+              : AppBar(
+                  leading: CsIconButton(
+                    key: const ValueKey('selection-close'),
+                    icon: Icons.close,
+                    label: l10n.credentialsSelectionClose,
+                    onPressed: () => setState(() => _selection = null),
+                  ),
+                  title: Text(l10n.credentialsSelected(chosen.length)),
+                  actions: [
+                    CsIconButton(
+                      key: const ValueKey('selection-delete'),
+                      icon: Icons.delete,
+                      label: l10n.credentialsDelete,
+                      onPressed: chosen.isEmpty
+                          ? null
+                          : () => _deleteSelected(chosen),
+                    ),
+                  ],
+                ),
           body: controller.requiresRepair
               ? RepairView(controller: controller)
               : ListView(
@@ -255,6 +274,8 @@ class _CredentialsScreenState extends State<CredentialsScreen> {
                       ),
                     ],
                     const SizedBox(height: CsSpace.s12),
+                    for (final pairing in controller.pairings)
+                      VaultCard(controller: controller, pairing: pairing),
                     if (entries.isEmpty)
                       Padding(
                         padding: const EdgeInsets.symmetric(
@@ -295,7 +316,11 @@ class _CredentialsScreenState extends State<CredentialsScreen> {
                         _CredentialRow(
                           entry: entry,
                           lastUse: _lastUseText(entry.credential, now),
-                          onTap: () => _openDetail(entry),
+                          selected: selection?.contains(entry.key),
+                          onTap: () => selection == null
+                              ? _openDetail(entry)
+                              : _toggle(entry),
+                          onLongPress: () => _toggle(entry),
                           onMenu: () => _openMenu(entry),
                         ),
                     if (controller.pairings.isNotEmpty) ...[
@@ -313,6 +338,15 @@ class _CredentialsScreenState extends State<CredentialsScreen> {
                   ],
                 ),
         );
+        return PopScope(
+          canPop: selection == null,
+          onPopInvokedWithResult: (didPop, _) {
+            if (!didPop) {
+              setState(() => _selection = null);
+            }
+          },
+          child: screen,
+        );
       },
     );
   }
@@ -322,13 +356,19 @@ class _CredentialRow extends StatelessWidget {
   const _CredentialRow({
     required this.entry,
     required this.lastUse,
+    required this.selected,
     required this.onTap,
+    required this.onLongPress,
     required this.onMenu,
   });
 
-  final _CredentialEntry entry;
+  final CredentialEntry entry;
   final String lastUse;
+
+  /// null fuera del modo de selección.
+  final bool? selected;
   final VoidCallback onTap;
+  final VoidCallback onLongPress;
   final VoidCallback onMenu;
 
   @override
@@ -342,8 +382,9 @@ class _CredentialRow extends StatelessWidget {
         border: Border(bottom: BorderSide(color: colors.line)),
       ),
       child: Material(
-        color: Colors.transparent,
+        color: selected ?? false ? colors.selection : Colors.transparent,
         child: InkWell(
+          onLongPress: onLongPress,
           key: ValueKey(
             'credential-row-${entry.pairing.mailbox}-${credential.name}',
           ),
@@ -353,6 +394,8 @@ class _CredentialRow extends StatelessWidget {
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.center,
               children: [
+                if (selected != null)
+                  Checkbox(value: selected, onChanged: (_) => onTap()),
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -392,6 +435,24 @@ class _CredentialRow extends StatelessWidget {
                           color: colors.secondary,
                         ),
                       ),
+                      if (credential.isShared) ...[
+                        const SizedBox(height: CsSpace.s2),
+                        Text(
+                          credential.share == CredentialShare.outdated
+                              ? l10n.credentialsOutdated(
+                                  escapeUntrusted(entry.pairing.pcName),
+                                )
+                              : l10n.credentialsShared(
+                                  escapeUntrusted(entry.pairing.pcName),
+                                ),
+                          key: ValueKey(
+                            'credential-share-${entry.pairing.mailbox}-${credential.name}',
+                          ),
+                          style: CsType.secondary.copyWith(
+                            color: colors.secondary,
+                          ),
+                        ),
+                      ],
                       if (_autoRuleLabel(context, credential)
                           case final label?) ...[
                         const SizedBox(height: CsSpace.s4),
@@ -417,16 +478,17 @@ class _CredentialRow extends StatelessWidget {
                     ],
                   ),
                 ),
-                CsIconButton(
-                  key: ValueKey(
-                    'credential-menu-${entry.pairing.mailbox}-${credential.name}',
+                if (selected == null)
+                  CsIconButton(
+                    key: ValueKey(
+                      'credential-menu-${entry.pairing.mailbox}-${credential.name}',
+                    ),
+                    icon: Icons.more_vert,
+                    label: l10n.credentialsOptionsFor(
+                      escapeUntrusted(credential.name),
+                    ),
+                    onPressed: onMenu,
                   ),
-                  icon: Icons.more_vert,
-                  label: l10n.credentialsOptionsFor(
-                    escapeUntrusted(credential.name),
-                  ),
-                  onPressed: onMenu,
-                ),
               ],
             ),
           ),
@@ -434,29 +496,6 @@ class _CredentialRow extends StatelessWidget {
       ),
     );
   }
-}
-
-String _credentialErrorMessage(AppLocalizations l10n, String code) {
-  return switch (code) {
-    'invalidName' => l10n.credentialsErrorInvalidName,
-    'duplicateName' => l10n.credentialsErrorDuplicateName,
-    'empty' => l10n.credentialsErrorEmpty,
-    'tooLong' => l10n.credentialsErrorTooLong,
-    'cancelled' => l10n.credentialsErrorCancelled,
-    'unavailable' => l10n.credentialsErrorUnavailable,
-    'changed' => l10n.credentialsErrorChanged,
-    'locked' => l10n.credentialsErrorLocked,
-    'missing' => l10n.credentialsErrorMissing,
-    'missingPairing' => l10n.credentialsErrorMissingPairing,
-    'secureStore' => l10n.credentialsErrorSecureStore,
-    'stateUnavailable' => l10n.credentialsErrorStateUnavailable,
-    'invalidType' => l10n.credentialsErrorInvalidType,
-    'newValueRequired' => l10n.credentialsErrorNewValueRequired,
-    'noHardware' => l10n.credentialsErrorNoHardware,
-    'invalidDuration' => l10n.credentialsErrorInvalidDuration,
-    'keyDeleteFailed' => l10n.credentialsErrorKeyDeleteFailed,
-    _ => l10n.credentialsErrorGeneric,
-  };
 }
 
 class _CredentialValueDialog extends StatefulWidget {
@@ -512,7 +551,7 @@ class _CredentialValueDialogState extends State<_CredentialValueDialog> {
     final newType = _visible ? inputTypeText : inputTypeSecret;
     if (!_replace && !isValidCredentialName(name)) {
       setState(() {
-        _error = _credentialErrorMessage(context.l10n, 'invalidName');
+        _error = credentialErrorMessage(context.l10n, 'invalidName');
       });
       return;
     }
@@ -521,20 +560,20 @@ class _CredentialValueDialogState extends State<_CredentialValueDialog> {
     if (_replace && !willReplaceValue) {
       if (existing!.type != inputTypeText && newType == inputTypeText) {
         setState(() {
-          _error = _credentialErrorMessage(context.l10n, 'newValueRequired');
+          _error = credentialErrorMessage(context.l10n, 'newValueRequired');
         });
         return;
       }
       if (existing.type == inputTypeText && newType == inputTypeText) {
         setState(() {
-          _error = _credentialErrorMessage(context.l10n, 'empty');
+          _error = credentialErrorMessage(context.l10n, 'empty');
         });
         return;
       }
     }
     if (!_replace && !willReplaceValue) {
       setState(() {
-        _error = _credentialErrorMessage(context.l10n, 'empty');
+        _error = credentialErrorMessage(context.l10n, 'empty');
       });
       return;
     }
@@ -577,7 +616,7 @@ class _CredentialValueDialogState extends State<_CredentialValueDialog> {
         return;
       }
       setState(() {
-        _error = _credentialErrorMessage(context.l10n, error.code);
+        _error = credentialErrorMessage(context.l10n, error.code);
       });
     } finally {
       if (mounted) {
@@ -789,7 +828,7 @@ class _RenameCredentialDialogState extends State<_RenameCredentialDialog> {
     final newName = _nameController.text.trim();
     if (!isValidCredentialName(newName)) {
       setState(() {
-        _error = _credentialErrorMessage(context.l10n, 'invalidName');
+        _error = credentialErrorMessage(context.l10n, 'invalidName');
       });
       return;
     }
@@ -812,7 +851,7 @@ class _RenameCredentialDialogState extends State<_RenameCredentialDialog> {
         return;
       }
       setState(() {
-        _error = _credentialErrorMessage(context.l10n, error.code);
+        _error = credentialErrorMessage(context.l10n, error.code);
       });
     } finally {
       if (mounted) {

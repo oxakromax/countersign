@@ -228,11 +228,11 @@ void main() {
           'Bearer ${pairKeys.pairToken}',
         );
 
-        final requests = await client.getRequests(
+        final requests = (await client.getRequests(
           baseUrl: base,
           mailbox: testMailbox,
           token: keys.phoneToken,
-        );
+        )).requests;
         expect(requests, hasLength(1));
         expect(requests.single.expiresAt, 1800000300);
 

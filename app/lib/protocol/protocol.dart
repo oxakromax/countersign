@@ -14,6 +14,8 @@ import 'url.dart';
 export 'encoding.dart';
 export 'url.dart' show validateWorkerUrl;
 
+part 'sync.dart';
+
 final Sha256 _sha256 = Sha256();
 final Hmac _hmac = Hmac.sha256();
 final AesGcm _aesGcm = AesGcm.with256bits();
@@ -26,11 +28,13 @@ class Keys {
   const Keys({
     required this.kMeta,
     required this.kMac,
+    required this.kSync,
     required this.phoneToken,
   });
 
   final Uint8List kMeta;
   final Uint8List kMac;
+  final Uint8List kSync;
   final String phoneToken;
 }
 
@@ -101,9 +105,15 @@ Future<Keys> deriveKeys(Uint8List root, String mailbox) async {
   );
   final meta = await derive('meta');
   final mac = await derive('mac');
+  final sync = await derive('sync');
   final token = await derive('phone-token');
   try {
-    return Keys(kMeta: meta, kMac: mac, phoneToken: b64Encode(token));
+    return Keys(
+      kMeta: meta,
+      kMac: mac,
+      kSync: sync,
+      phoneToken: b64Encode(token),
+    );
   } finally {
     zeroBytes(token);
   }

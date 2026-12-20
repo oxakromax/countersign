@@ -49,3 +49,4 @@ app.*.map.json
 
 # Lo genera `flutter pub get` desde los .arb
 /lib/l10n/app_localizations*.dart
+test/failures/

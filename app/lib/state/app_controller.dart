@@ -11,6 +11,8 @@ import '../services/worker_client.dart';
 import '../text/untrusted.dart';
 import 'stored_state.dart';
 
+part 'vault_sync.dart';
+
 class PendingRequest {
   const PendingRequest({required this.pairing, required this.request});
 
@@ -233,6 +235,7 @@ class AppController extends ChangeNotifier {
     this.pairingPollInterval = const Duration(seconds: 2),
     this.pairingTimeout = const Duration(minutes: 5),
     this.pairingRandom,
+    this.syncVaults = true,
   }) : _clock = clock ?? DateTime.now,
        _fcmConfigured = fcmConfigured ?? FcmConfig.isConfigured,
        _allowLocalHttp = allowLocalHttp ?? kDebugMode;
@@ -258,6 +261,15 @@ class AppController extends ChangeNotifier {
 
   /// Fuente del efímero de emparejamiento; solo se inyecta en pruebas golden.
   final Uint8List Function(int length)? pairingRandom;
+
+  /// El proceso de fondo de los avisos lo apaga: si guardara cambios de la
+  /// bóveda mientras la app sigue viva, esta los pisaría con su copia vieja.
+  final bool syncVaults;
+
+  final StreamController<String> _openVaultController =
+      StreamController<String>.broadcast();
+  final Map<String, Future<void>> _syncRuns = <String, Future<void>>{};
+  final Set<String> _syncPulls = <String>{};
 
   final StreamController<PushTarget> _openTargetController =
       StreamController<PushTarget>.broadcast();
@@ -400,6 +412,7 @@ class AppController extends ChangeNotifier {
   void resyncNotifications() {
     _syncedNotificationKeys = null;
     _syncNotifications();
+    unawaited(push.clearSyncNotices().catchError((Object _) {}));
   }
 
   /// Llega un aviso con la app a la vista: se consulta el buzón y, si la
@@ -584,6 +597,18 @@ class AppController extends ChangeNotifier {
       }),
     );
     _subscriptions.add(
+      push.onSync.listen((sync) {
+        unawaited(_handleSyncPush(sync));
+      }),
+    );
+    _subscriptions.add(
+      push.onSyncOpened.listen((mailbox) {
+        if (!_disposed && !_openVaultController.isClosed) {
+          _openVaultController.add(mailbox);
+        }
+      }),
+    );
+    _subscriptions.add(
       push.onTokenRefresh.listen((token) {
         _setHasPushToken(token.isNotEmpty);
         unawaited(updatePushTokens(token));
@@ -591,6 +616,9 @@ class AppController extends ChangeNotifier {
     );
     try {
       await push.initialize();
+      if (syncVaults) {
+        await push.clearSyncNotices();
+      }
     } catch (_) {
       // El push es opcional; la app sigue funcionando.
     }
@@ -787,6 +815,9 @@ class AppController extends ChangeNotifier {
         return;
       }
       await pruneExpiredAutoRules();
+      if (syncVaults) {
+        await _pruneDeleted();
+      }
       final now = nowSeconds();
       _answered.prune(now);
       _pruneSignals(now);
@@ -804,16 +835,23 @@ class AppController extends ChangeNotifier {
           if (!_isPairingActive(pairing.mailbox)) {
             continue;
           }
-          final envelopes = await worker.getRequests(
+          final page = await worker.getRequests(
             baseUrl: pairing.baseUrl,
             mailbox: pairing.mailbox,
             token: keys.phoneToken,
+            syncAck: syncVaults
+                ? pairingForMailbox(pairing.mailbox)?.sync.ack
+                : null,
           );
           if (!_isPairingActive(pairing.mailbox)) {
             continue;
           }
           fetchedMailboxes.add(pairing.mailbox);
-          for (final envelope in envelopes) {
+          if (syncVaults) {
+            // Antes que las solicitudes: un borrado también quita su regla.
+            await _syncAfterRequests(pairing.mailbox, keys, page.sync);
+          }
+          for (final envelope in page.requests) {
             if (!_isPairingActive(pairing.mailbox)) {
               break;
             }
@@ -2008,8 +2046,12 @@ class AppController extends ChangeNotifier {
 
   /// La llave de credenciales solo se crea si todavía no hay ninguna guardada:
   /// crearla con credenciales existentes las dejaría ilegibles para siempre.
-  bool get _canCreateCredentialKey =>
-      _pairings.every((pairing) => pairing.credentials.isEmpty);
+  bool get _canCreateCredentialKey => _pairings.every(
+    (pairing) =>
+        pairing.credentials.isEmpty &&
+        pairing.deleted.isEmpty &&
+        !pairing.sync.active,
+  );
 
   StoredPairing? pairingForMailbox(String mailbox) {
     for (final pairing in _pairings) {
@@ -2176,39 +2218,52 @@ class AppController extends ChangeNotifier {
               credential.name != name && _isRuleActive(credential, now),
         );
     final bytes = _validateCredentialValue(value);
+    Future<String> encrypt() => security.encryptCredential(
+      value: bytes,
+      aad: credentialAad(mailbox, name),
+      prompt: deviceL10n.promptReplaceCredential,
+      createIfMissing: _canCreateCredentialKey,
+    );
+    List<StoredCredential> replaced(StoredPairing pairing, String cipher) =>
+        _mapCredentials(
+          pairing,
+          {name},
+          (credential) => credential.copyWith(
+            cipher: cipher,
+            savedAt: nowSeconds(),
+            type: newType,
+            clearLastUsed: true,
+            pairs: const <CredentialPair>[],
+            clearAutoRule: true,
+            share: existing.isShared ? CredentialShare.shared : null,
+          ),
+        );
     try {
-      final cipher = await security.encryptCredential(
-        value: bytes,
-        aad: credentialAad(mailbox, name),
-        prompt: deviceL10n.promptReplaceCredential,
-        createIfMissing: _canCreateCredentialKey,
-      );
+      if (existing.isShared) {
+        var cipher = '';
+        await _signedSync(
+          mailbox: mailbox,
+          title: deviceL10n.promptReplaceCredential,
+          prepare: (pairing) async {
+            final change = _setChange(name, newType, value);
+            cipher = await encrypt();
+            return _draft(pairing, [change]);
+          },
+          apply: (pairing) => pairing.copyWith(
+            credentials: replaced(pairing, cipher),
+            sync: pairing.sync.withoutIncoming({name}),
+          ),
+        );
+        return;
+      }
+      final cipher = await encrypt();
       await _updatePairing(
         mailbox,
         deleteAutoKey: deleteAutoKey,
-        update: (pairing) {
-          final credentials = <StoredCredential>[];
-          for (final credential in pairing.credentials) {
-            if (credential.name == name) {
-              credentials.add(
-                credential.copyWith(
-                  cipher: cipher,
-                  savedAt: nowSeconds(),
-                  type: newType,
-                  clearLastUsed: true,
-                  pairs: const <CredentialPair>[],
-                  clearAutoRule: true,
-                ),
-              );
-            } else {
-              credentials.add(credential);
-            }
-          }
-          return pairing.copyWith(
-            credentials: List<StoredCredential>.unmodifiable(credentials),
-            clearDeliveredAutoKey: deleteAutoKey,
-          );
-        },
+        update: (pairing) => pairing.copyWith(
+          credentials: replaced(pairing, cipher),
+          clearDeliveredAutoKey: deleteAutoKey,
+        ),
       );
     } on SecurityException catch (error) {
       if (error.code == 'changed') {
@@ -2242,25 +2297,30 @@ class AppController extends ChangeNotifier {
     if (type == inputTypeText) {
       throw const CredentialException('newValueRequired');
     }
-    try {
-      await _storeCredentialUpdate(mailbox, (current) {
-        final credentials = <StoredCredential>[];
-        for (final item in current.credentials) {
-          if (item.name == name) {
-            credentials.add(item.copyWith(type: type));
-          } else {
-            credentials.add(item);
-          }
-        }
-        return current.copyWith(
-          credentials: List<StoredCredential>.unmodifiable(credentials),
+    StoredPairing retyped(StoredPairing current, CredentialShare share) =>
+        current.copyWith(
+          credentials: _mapCredentials(current, {
+            name,
+          }, (item) => item.copyWith(type: type, share: share)),
         );
-      });
-    } on CredentialException {
-      rethrow;
-    } catch (_) {
-      throw const CredentialException('secureStore');
+    if (credential.isShared) {
+      await _signedSync(
+        mailbox: mailbox,
+        title: deviceL10n.promptSyncSend,
+        prepare: (pairing) async => _draft(pairing, [
+          await _changeFor(mailbox, credential.copyWith(type: type)),
+        ]),
+        apply: (current) => retyped(
+          current,
+          CredentialShare.shared,
+        ).copyWith(sync: current.sync.withoutIncoming({name})),
+      );
+      return;
     }
+    await _storeCredentialUpdate(
+      mailbox,
+      (current) => retyped(current, CredentialShare.none),
+    );
   }
 
   Future<void> renameCredential({
@@ -2286,45 +2346,71 @@ class AppController extends ChangeNotifier {
     if (pairing == null || credential == null) {
       throw const CredentialException('missing');
     }
-    try {
+    Future<(String, AutoRule?)> reencrypt() async {
       final cipher = await security.reencryptCredential(
         ciphertext: credential.cipher,
         oldAad: credentialAad(mailbox, oldName),
         newAad: credentialAad(mailbox, newName),
         prompt: deviceL10n.promptRenameCredential,
       );
-      AutoRule? renamedRule;
-      final existingRule = credential.autoRule;
-      if (existingRule != null) {
-        final ruleCipher = await security.reencryptAutoRule(
-          ciphertext: existingRule.cipher,
-          oldAad: autoRuleAad(mailbox, oldName),
-          newAad: autoRuleAad(mailbox, newName),
-        );
-        renamedRule = AutoRule(
-          expiresAt: existingRule.expiresAt,
-          cipher: ruleCipher,
-        );
+      final rule = credential.autoRule;
+      if (rule == null) {
+        return (cipher, null);
       }
-      await _storeCredentialUpdate(mailbox, (current) {
-        final credentials = <StoredCredential>[];
-        for (final item in current.credentials) {
-          if (item.name == oldName) {
-            credentials.add(
-              item.copyWith(
-                name: newName,
-                cipher: cipher,
-                autoRule: renamedRule,
+      final ruleCipher = await security.reencryptAutoRule(
+        ciphertext: rule.cipher,
+        oldAad: autoRuleAad(mailbox, oldName),
+        newAad: autoRuleAad(mailbox, newName),
+      );
+      return (cipher, AutoRule(expiresAt: rule.expiresAt, cipher: ruleCipher));
+    }
+
+    StoredPairing renamed(
+      StoredPairing current,
+      (String, AutoRule?) result,
+      CredentialShare share,
+    ) => current.copyWith(
+      credentials: _mapCredentials(
+        current,
+        {oldName},
+        (item) => item.copyWith(
+          name: newName,
+          cipher: result.$1,
+          autoRule: result.$2,
+          share: share,
+        ),
+      ),
+    );
+    try {
+      if (credential.isShared) {
+        late (String, AutoRule?) result;
+        await _signedSync(
+          mailbox: mailbox,
+          title: deviceL10n.promptRenameCredential,
+          prepare: (pairing) async {
+            _rejectIncomingConflict(pairing, {newName});
+            result = await reencrypt();
+            return _draft(pairing, [
+              SyncChange.delete(oldName),
+              await _changeFor(
+                mailbox,
+                credential.copyWith(name: newName, cipher: result.$1),
               ),
-            );
-          } else {
-            credentials.add(item);
-          }
-        }
-        return current.copyWith(
-          credentials: List<StoredCredential>.unmodifiable(credentials),
+            ]);
+          },
+          apply: (current) => renamed(
+            current,
+            result,
+            CredentialShare.shared,
+          ).copyWith(sync: current.sync.withoutIncoming({oldName})),
         );
-      });
+        return;
+      }
+      final result = await reencrypt();
+      await _storeCredentialUpdate(
+        mailbox,
+        (current) => renamed(current, result, CredentialShare.none),
+      );
     } on SecurityException catch (error) {
       if (error.code == 'changed') {
         _flagRepair();
@@ -2336,36 +2422,7 @@ class AppController extends ChangeNotifier {
   Future<void> deleteCredential({
     required String mailbox,
     required String name,
-  }) async {
-    if (storageBlocked) {
-      throw const CredentialException('stateUnavailable');
-    }
-    await pruneExpiredAutoRules();
-    final pairing = pairingForMailbox(mailbox);
-    final existing = pairing?.credentialByName(name);
-    if (pairing == null || existing == null) {
-      return;
-    }
-    final now = nowSeconds();
-    final deleteAutoKey =
-        existing.autoRule != null &&
-        !pairing.credentials.any(
-          (credential) =>
-              credential.name != name && _isRuleActive(credential, now),
-        );
-    await _updatePairing(
-      mailbox,
-      deleteAutoKey: deleteAutoKey,
-      update: (current) {
-        return current.copyWith(
-          credentials: List<StoredCredential>.unmodifiable(
-            current.credentials.where((credential) => credential.name != name),
-          ),
-          clearDeliveredAutoKey: deleteAutoKey,
-        );
-      },
-    );
-  }
+  }) => deleteCredentials(mailbox: mailbox, names: {name});
 
   bool _isRuleActive(StoredCredential credential, int nowSeconds) {
     final rule = credential.autoRule;
@@ -3024,7 +3081,13 @@ class AppController extends ChangeNotifier {
           (item) => item.name == name,
         );
         if (existingIndex >= 0) {
-          credentials[existingIndex] = record;
+          // La única firma de esta huella es la de la respuesta: el valor nuevo
+          // no se puede mandar a la bóveda del PC hasta la próxima.
+          credentials[existingIndex] = record.copyWith(
+            share: credentials[existingIndex].isShared
+                ? CredentialShare.outdated
+                : CredentialShare.none,
+          );
         } else {
           credentials.add(record);
         }
@@ -3534,6 +3597,7 @@ class AppController extends ChangeNotifier {
     _subscriptions.clear();
     unawaited(push.dispose());
     unawaited(_openTargetController.close());
+    unawaited(_openVaultController.close());
     super.dispose();
   }
 }

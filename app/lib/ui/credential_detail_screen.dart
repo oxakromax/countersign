@@ -5,6 +5,7 @@ import '../protocol/protocol.dart' show inputTypeText;
 import '../state/app_controller.dart';
 import '../state/stored_state.dart';
 import 'common.dart';
+import 'credential_actions.dart';
 import 'state_views.dart';
 import 'theme.dart';
 
@@ -29,23 +30,6 @@ String _ruleDurationLabel(AppLocalizations l10n, _RuleDuration duration) {
     86400 => l10n.credentialDetailDuration24h,
     604800 => l10n.credentialDetailDuration7Days,
     _ => l10n.credentialDetailDurationForever,
-  };
-}
-
-String _autoRuleErrorMessage(AppLocalizations l10n, String code) {
-  return switch (code) {
-    'invalidDuration' => l10n.credentialsErrorInvalidDuration,
-    'missing' => l10n.credentialsErrorMissing,
-    'missingPairing' => l10n.credentialsErrorMissingPairing,
-    'cancelled' => l10n.credentialsErrorCancelled,
-    'unavailable' => l10n.credentialsErrorUnavailable,
-    'changed' => l10n.credentialsErrorChanged,
-    'locked' => l10n.credentialsErrorLocked,
-    'keyDeleteFailed' => l10n.credentialsErrorKeyDeleteFailed,
-    'noHardware' => l10n.credentialsErrorNoHardware,
-    'secureStore' => l10n.credentialsErrorSecureStore,
-    'stateUnavailable' => l10n.credentialsErrorStateUnavailable,
-    _ => l10n.credentialsErrorGeneric,
   };
 }
 
@@ -146,12 +130,12 @@ class _CredentialDetailScreenState extends State<CredentialDetailScreen> {
         return;
       }
       setState(() {
-        _error = _autoRuleErrorMessage(context.l10n, error.code);
+        _error = credentialErrorMessage(context.l10n, error.code);
       });
     } catch (_) {
       if (mounted) {
         setState(() {
-          _error = _autoRuleErrorMessage(context.l10n, 'error');
+          _error = credentialErrorMessage(context.l10n, 'error');
         });
       }
     } finally {
@@ -194,12 +178,12 @@ class _CredentialDetailScreenState extends State<CredentialDetailScreen> {
         return;
       }
       setState(() {
-        _error = _autoRuleErrorMessage(context.l10n, error.code);
+        _error = credentialErrorMessage(context.l10n, error.code);
       });
     } catch (_) {
       if (mounted) {
         setState(() {
-          _error = _autoRuleErrorMessage(context.l10n, 'error');
+          _error = credentialErrorMessage(context.l10n, 'error');
         });
       }
     } finally {
@@ -209,6 +193,120 @@ class _CredentialDetailScreenState extends State<CredentialDetailScreen> {
         });
       }
     }
+  }
+
+  Future<void> _share() async {
+    final pairing = controller.pairingForMailbox(widget.mailbox);
+    if (_busy || pairing == null) {
+      return;
+    }
+    setState(() => _busy = true);
+    final done = await runCredentialAction(
+      context,
+      () => controller.shareCredentials(
+        mailbox: widget.mailbox,
+        names: {widget.credentialName},
+      ),
+    );
+    if (!mounted) {
+      return;
+    }
+    setState(() => _busy = false);
+    if (done) {
+      showMessage(
+        context,
+        context.l10n.credentialDetailShared(
+          escapeUntrusted(widget.credentialName),
+          escapeUntrusted(pairing.pcName),
+        ),
+      );
+    }
+  }
+
+  Future<void> _unshare(StoredPairing pairing) async {
+    final l10n = context.l10n;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        scrollable: true,
+        title: Text(
+          l10n.credentialDetailUnshareTitle(escapeUntrusted(pairing.pcName)),
+        ),
+        content: Text(l10n.credentialDetailUnshareMessage),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: Text(l10n.credentialsCancel),
+          ),
+          FilledButton(
+            key: const ValueKey('confirm-unshare'),
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: Text(l10n.credentialDetailUnshare),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted || _busy) {
+      return;
+    }
+    setState(() => _busy = true);
+    await runCredentialAction(
+      context,
+      () => controller.unshareCredential(
+        mailbox: widget.mailbox,
+        name: widget.credentialName,
+      ),
+    );
+    if (mounted) {
+      setState(() => _busy = false);
+    }
+  }
+
+  List<Widget> _shareSection(
+    BuildContext context,
+    StoredPairing pairing,
+    StoredCredential credential,
+  ) {
+    final l10n = context.l10n;
+    final colors = CsColors.of(context);
+    final pc = escapeUntrusted(pairing.pcName);
+    final active = pairing.sync.active;
+    return [
+      SwitchListTile(
+        key: const ValueKey('share-switch'),
+        contentPadding: EdgeInsets.zero,
+        value: credential.isShared,
+        onChanged: _busy || !active
+            ? null
+            : (value) => value ? _share() : _unshare(pairing),
+        title: Text(
+          l10n.credentialDetailShare,
+          style: CsType.title.copyWith(
+            color: colors.text,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+        subtitle: Text(
+          active
+              ? l10n.credentialDetailShareHint(pc)
+              : l10n.credentialDetailShareInactive(pc),
+          style: CsType.secondary.copyWith(color: colors.secondary),
+        ),
+      ),
+      if (credential.share == CredentialShare.outdated) ...[
+        const SizedBox(height: CsSpace.s8),
+        WarningNotice(
+          icon: Icons.sync_problem,
+          message: l10n.credentialDetailShareOutdated(pc),
+          action: FilledButton.icon(
+            key: const ValueKey('share-update'),
+            onPressed: _busy ? null : _share,
+            icon: const Icon(Icons.fingerprint),
+            label: Text(l10n.credentialDetailShareUpdate),
+          ),
+        ),
+      ],
+    ];
   }
 
   String _expiryText(AutoRule rule, int now) {
@@ -291,6 +389,8 @@ class _CredentialDetailScreenState extends State<CredentialDetailScreen> {
                 ),
                 style: CsType.secondary.copyWith(color: colors.secondary),
               ),
+              const SizedBox(height: CsSpace.s12),
+              ..._shareSection(context, pairing, credential),
               const SizedBox(height: CsSpace.s20),
               Text(
                 l10n.credentialsAutoDeliver,

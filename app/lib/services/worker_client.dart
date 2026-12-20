@@ -29,6 +29,14 @@ class WorkerException implements Exception {
   String toString() => 'WorkerException(${kind.name}, $statusCode, $code)';
 }
 
+/// Solicitudes pendientes y, si se pidieron, los cambios de la bóveda del PC.
+class RequestsPage {
+  const RequestsPage(this.requests, [this.sync = const <SyncMessage>[]]);
+
+  final List<RequestEnvelope> requests;
+  final List<SyncMessage> sync;
+}
+
 enum ResponseUploadResult { sent, alreadyAnswered, expired, cancelledByPc }
 
 abstract class WorkerClient {
@@ -50,10 +58,23 @@ abstract class WorkerClient {
     required String pairToken,
   });
 
-  Future<List<RequestEnvelope>> getRequests({
+  /// Con [syncAck] (último cambio de la bóveda ya guardado) trae en la misma
+  /// llamada los cambios que esperan, para no gastar otra.
+  Future<RequestsPage> getRequests({
     required Uri baseUrl,
     required String mailbox,
     required String token,
+    int? syncAck,
+  });
+
+  /// Deja un cambio para el PC (si hay), confirma los recibidos hasta [ack] y
+  /// devuelve los que esperan.
+  Future<List<SyncMessage>> sync({
+    required Uri baseUrl,
+    required String mailbox,
+    required String token,
+    required int ack,
+    SyncMessage? message,
   });
 
   Future<ResponseUploadResult> putResponse({
@@ -92,7 +113,11 @@ class HttpWorkerClient implements WorkerClient {
 
   static const int maxResponseBytes = 512 * 1024;
 
-  Uri _endpoint(Uri baseUrl, List<String> segments) {
+  Uri _endpoint(
+    Uri baseUrl,
+    List<String> segments, {
+    Map<String, String>? query,
+  }) {
     final base = validateWorkerUrl(
       baseUrl.toString(),
       allowLocalHttp: _allowLocalHttp,
@@ -105,6 +130,7 @@ class HttpWorkerClient implements WorkerClient {
       host: base.host,
       port: base.hasPort ? base.port : null,
       pathSegments: <String>[...baseSegments, 'v1', ...segments],
+      queryParameters: query,
     );
   }
 
@@ -318,14 +344,11 @@ class HttpWorkerClient implements WorkerClient {
     }
   }
 
-  @override
-  Future<List<RequestEnvelope>> getRequests({
-    required Uri baseUrl,
-    required String mailbox,
-    required String token,
-  }) async {
-    final uri = _endpoint(baseUrl, ['mailboxes', mailbox, 'requests']);
-    final response = await _send('GET', uri, token: token);
+  /// Lee un objeto JSON de una respuesta 200 y lo interpreta con [parse].
+  T _parseOk<T>(
+    http.Response response,
+    T Function(Map<String, dynamic> map) parse,
+  ) {
     if (response.statusCode != 200) {
       _throwForStatus(response);
     }
@@ -333,33 +356,70 @@ class HttpWorkerClient implements WorkerClient {
       final decoded = jsonDecode(
         utf8.decode(response.bodyBytes, allowMalformed: false),
       );
-      if (decoded is! Map) {
+      if (decoded is! Map<String, dynamic>) {
         throw const ProtocolException();
       }
-      final rawList = decoded['requests'];
-      if (rawList is! List) {
-        throw const ProtocolException();
-      }
-      final out = <RequestEnvelope>[];
-      for (final item in rawList) {
-        if (item is! Map) {
-          throw const ProtocolException();
-        }
-        final map = <String, dynamic>{};
-        for (final entry in item.entries) {
-          if (entry.key is! String) {
-            throw const ProtocolException();
-          }
-          map[entry.key as String] = entry.value;
-        }
-        out.add(RequestEnvelope.fromJson(map));
-      }
-      return out;
+      return parse(decoded);
     } on ProtocolException {
       throw const WorkerException(WorkerErrorKind.badResponse);
     } on FormatException {
       throw const WorkerException(WorkerErrorKind.badResponse);
     }
+  }
+
+  static List<T> _parseList<T>(Object? raw, T Function(Object? item) parse) {
+    if (raw is! List) {
+      throw const ProtocolException();
+    }
+    return raw.map(parse).toList();
+  }
+
+  static RequestEnvelope _parseEnvelope(Object? item) {
+    if (item is! Map<String, dynamic>) {
+      throw const ProtocolException();
+    }
+    return RequestEnvelope.fromJson(item);
+  }
+
+  @override
+  Future<RequestsPage> getRequests({
+    required Uri baseUrl,
+    required String mailbox,
+    required String token,
+    int? syncAck,
+  }) async {
+    final uri = _endpoint(baseUrl, [
+      'mailboxes',
+      mailbox,
+      'requests',
+    ], query: syncAck == null ? null : <String, String>{'sync': '$syncAck'});
+    return _parseOk(
+      await _send('GET', uri, token: token),
+      (map) => RequestsPage(
+        _parseList(map['requests'], _parseEnvelope),
+        _parseList(map['sync'] ?? const <Object?>[], SyncMessage.fromJson),
+      ),
+    );
+  }
+
+  @override
+  Future<List<SyncMessage>> sync({
+    required Uri baseUrl,
+    required String mailbox,
+    required String token,
+    required int ack,
+    SyncMessage? message,
+  }) async {
+    final uri = _endpoint(baseUrl, ['mailboxes', mailbox, 'sync']);
+    return _parseOk(
+      await _send(
+        'POST',
+        uri,
+        token: token,
+        jsonBody: <String, dynamic>{'ack': ack, 'message': message?.toJson()},
+      ),
+      (map) => _parseList(map['messages'], SyncMessage.fromJson),
+    );
   }
 
   @override

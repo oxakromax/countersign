@@ -13,6 +13,7 @@ import 'pair_screen.dart';
 import 'request_screen.dart';
 import 'state_views.dart';
 import 'theme.dart';
+import 'vault_screen.dart';
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({
@@ -328,6 +329,11 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                           children: [
                             if (controller.pairings.isNotEmpty)
                               FullScreenNoticeCard(push: controller.push),
+                            for (final news in controller.vaultNews)
+                              VaultCard(
+                                controller: controller,
+                                pairing: news.pairing,
+                              ),
                             if (controller.pairings.isEmpty &&
                                 controller.pendingPairings.isEmpty)
                               _EmptyHome(

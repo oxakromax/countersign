@@ -9,6 +9,7 @@ import 'ui/request_screen.dart';
 import 'ui/state_load_views.dart';
 import 'ui/shell.dart';
 import 'ui/theme.dart';
+import 'ui/vault_screen.dart';
 
 class CountersignApp extends StatefulWidget {
   const CountersignApp({super.key, required this.controller});
@@ -25,6 +26,7 @@ class _CountersignAppState extends State<CountersignApp>
   final GlobalKey<ScaffoldMessengerState> _messengerKey =
       GlobalKey<ScaffoldMessengerState>();
   StreamSubscription<PushTarget>? _openSubscription;
+  StreamSubscription<String>? _openVaultSubscription;
 
   AppController get controller => widget.controller;
 
@@ -35,6 +37,7 @@ class _CountersignAppState extends State<CountersignApp>
     _openSubscription = controller.openTargets.listen((target) {
       unawaited(_handleOpenTarget(target));
     });
+    _openVaultSubscription = controller.openVaults.listen(_handleOpenVault);
     unawaited(controller.initialize());
   }
 
@@ -42,6 +45,7 @@ class _CountersignAppState extends State<CountersignApp>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     unawaited(_openSubscription?.cancel());
+    unawaited(_openVaultSubscription?.cancel());
     super.dispose();
   }
 
@@ -75,6 +79,19 @@ class _CountersignAppState extends State<CountersignApp>
     await _navigatorKey.currentState?.push<void>(
       MaterialPageRoute<void>(
         builder: (_) => RequestScreen(controller: controller, request: pending),
+      ),
+    );
+  }
+
+  void _handleOpenVault(String mailbox) {
+    if (!mounted || controller.pairingForMailbox(mailbox) == null) {
+      return;
+    }
+    unawaited(
+      _navigatorKey.currentState?.push<void>(
+        MaterialPageRoute<void>(
+          builder: (_) => VaultScreen(controller: controller, mailbox: mailbox),
+        ),
       ),
     );
   }

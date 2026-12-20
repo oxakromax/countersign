@@ -10,6 +10,7 @@ import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 
 import '../l10n/l10n.dart';
+import '../protocol/protocol.dart' show SyncMessage;
 import '../state/app_controller.dart';
 import '../text/untrusted.dart' show escapeUntrusted;
 import 'security_service.dart';
@@ -21,6 +22,50 @@ String get pendingNotificationText => deviceL10n.pushPending;
 
 const String _channelId = 'csign_requests';
 const String _autoChannelId = 'csign_auto_delivered';
+const String _vaultChannelId = 'csign_vault';
+
+/// Cambios en la bóveda de un PC. Con [message] nulo hay que pedirlos.
+class SyncPush {
+  const SyncPush({required this.mailbox, this.message});
+
+  final String mailbox;
+  final SyncMessage? message;
+}
+
+/// Lee un aviso de sincronización. Su contenido no está autenticado: el
+/// controlador verifica el mensaje antes de usarlo.
+SyncPush? syncPushFromData(Map<String, dynamic> data) {
+  final mailbox = data['m'];
+  final raw = data['sync'];
+  if (mailbox is! String ||
+      mailbox.isEmpty ||
+      mailbox.length > 512 ||
+      raw is! String) {
+    return null;
+  }
+  try {
+    return SyncPush(
+      mailbox: mailbox,
+      message: raw.isEmpty ? null : SyncMessage.fromJson(jsonDecode(raw)),
+    );
+  } catch (_) {
+    return SyncPush(mailbox: mailbox);
+  }
+}
+
+const String _syncPayloadPrefix = 'sync:';
+
+String encodeSyncPayload(String mailbox) => '$_syncPayloadPrefix$mailbox';
+
+String? decodeSyncPayload(String? payload) {
+  if (payload == null ||
+      !payload.startsWith(_syncPayloadPrefix) ||
+      payload.length == _syncPayloadPrefix.length ||
+      payload.length > 512) {
+    return null;
+  }
+  return payload.substring(_syncPayloadPrefix.length);
+}
 
 String autoDeliveredNotificationText(
   List<String> credentialNames,
@@ -121,6 +166,15 @@ abstract class PushService {
   Stream<PushTarget> get onMessage;
   Stream<String> get onTokenRefresh;
 
+  /// Cambios de la bóveda de un PC con la app a la vista.
+  Stream<SyncPush> get onSync;
+
+  /// Buzones cuyo aviso de cambios se tocó.
+  Stream<String> get onSyncOpened;
+
+  /// Quita los avisos de cambios: con la app abierta se ven en ella.
+  Future<void> clearSyncNotices();
+
   /// Indica si el sistema deja que un aviso encienda la pantalla y abra la
   /// solicitud cuando el celular está bloqueado (Android 14+ lo pide aparte).
   Future<bool> fullScreenAllowed();
@@ -159,6 +213,15 @@ class NoopPushService implements PushService {
 
   @override
   Stream<String> get onTokenRefresh => const Stream<String>.empty();
+
+  @override
+  Stream<SyncPush> get onSync => const Stream<SyncPush>.empty();
+
+  @override
+  Stream<String> get onSyncOpened => const Stream<String>.empty();
+
+  @override
+  Future<void> clearSyncNotices() async {}
 
   @override
   Future<bool> fullScreenAllowed() async => true;
@@ -290,6 +353,28 @@ Future<void> showAutoDeliveredNotification({
   );
 }
 
+AndroidNotificationDetails _vaultDetails() => AndroidNotificationDetails(
+  _vaultChannelId,
+  deviceL10n.pushChannelVault,
+  channelDescription: deviceL10n.pushChannelVaultDescription,
+  autoCancel: true,
+  onlyAlertOnce: true,
+);
+
+/// Aviso genérico de cambios en la bóveda de un PC. Uno por PC: los cambios
+/// seguidos actualizan el mismo y suenan una sola vez.
+Future<void> showVaultNotification(String mailbox) async {
+  final plugin = FlutterLocalNotificationsPlugin();
+  await plugin.initialize(settings: _initSettings);
+  await plugin.show(
+    id: 'vault/$mailbox'.hashCode & 0x7fffffff,
+    title: deviceL10n.pushVaultTitle,
+    body: deviceL10n.pushVaultBody,
+    notificationDetails: NotificationDetails(android: _vaultDetails()),
+    payload: encodeSyncPayload(mailbox),
+  );
+}
+
 class _BackgroundPushService implements PushService {
   const _BackgroundPushService();
 
@@ -308,6 +393,15 @@ class _BackgroundPushService implements PushService {
 
   @override
   Stream<String> get onTokenRefresh => const Stream<String>.empty();
+
+  @override
+  Stream<SyncPush> get onSync => const Stream<SyncPush>.empty();
+
+  @override
+  Stream<String> get onSyncOpened => const Stream<String>.empty();
+
+  @override
+  Future<void> clearSyncNotices() async {}
 
   @override
   Future<bool> fullScreenAllowed() async => true;
@@ -354,6 +448,7 @@ Future<bool> runBackgroundAutoDelivery(
     push: push,
     clock: clock,
     pollInterval: const Duration(hours: 1),
+    syncVaults: false,
   );
   try {
     await controller.initialize();
@@ -372,6 +467,13 @@ Future<void> countersignFcmBackgroundHandler(RemoteMessage message) async {
     }
     ui.DartPluginRegistrant.ensureInitialized();
     WidgetsFlutterBinding.ensureInitialized();
+    final sync = syncPushFromData(message.data);
+    if (sync != null) {
+      // Aquí solo se avisa: el cambio sigue en el Worker y la app lo recoge al
+      // abrirse, junto con las solicitudes.
+      await showVaultNotification(sync.mailbox);
+      return;
+    }
     if (Firebase.apps.isEmpty) {
       await Firebase.initializeApp(options: FcmConfig.options);
     }
@@ -416,6 +518,10 @@ class FcmPushService implements PushService {
       StreamController<PushTarget>.broadcast();
   final StreamController<String> _tokenController =
       StreamController<String>.broadcast();
+  final StreamController<SyncPush> _syncController =
+      StreamController<SyncPush>.broadcast();
+  final StreamController<String> _syncOpenedController =
+      StreamController<String>.broadcast();
 
   StreamSubscription<RemoteMessage>? _onMessageSub;
   StreamSubscription<RemoteMessage>? _onOpenedSub;
@@ -431,7 +537,18 @@ class FcmPushService implements PushService {
   @override
   Stream<String> get onTokenRefresh => _tokenController.stream;
 
+  @override
+  Stream<SyncPush> get onSync => _syncController.stream;
+
+  @override
+  Stream<String> get onSyncOpened => _syncOpenedController.stream;
+
   void _handlePayload(String? payload) {
+    final vault = decodeSyncPayload(payload);
+    if (vault != null && !_syncOpenedController.isClosed) {
+      _syncOpenedController.add(vault);
+      return;
+    }
     final target = decodePushPayload(payload);
     if (target != null && !_openedController.isClosed) {
       _openedController.add(target);
@@ -477,6 +594,13 @@ class FcmPushService implements PushService {
       // Igual que arriba.
     }
     _onMessageSub = FirebaseMessaging.onMessage.listen((message) async {
+      final sync = syncPushFromData(message.data);
+      if (sync != null) {
+        if (!_syncController.isClosed) {
+          _syncController.add(sync);
+        }
+        return;
+      }
       final target = pushTargetFromData(message.data);
       if (target == null) {
         return;
@@ -548,10 +672,18 @@ class FcmPushService implements PushService {
   }
 
   @override
-  Future<void> syncPendingNotifications(
-    Iterable<PushTarget> stillPending,
-  ) async {
+  Future<void> syncPendingNotifications(Iterable<PushTarget> stillPending) {
     final keep = stillPending.map(_notificationIdFor).toSet();
+    return _cancelNotices(_channelId, keep: keep);
+  }
+
+  @override
+  Future<void> clearSyncNotices() => _cancelNotices(_vaultChannelId);
+
+  Future<void> _cancelNotices(
+    String channelId, {
+    Set<int> keep = const <int>{},
+  }) async {
     final androidPlugin = _localNotifications
         .resolvePlatformSpecificImplementation<
           AndroidFlutterLocalNotificationsPlugin
@@ -563,7 +695,7 @@ class FcmPushService implements PushService {
       final active = await androidPlugin.getActiveNotifications();
       for (final n in active) {
         final id = n.id;
-        if (n.channelId == _channelId && id != null && !keep.contains(id)) {
+        if (n.channelId == channelId && id != null && !keep.contains(id)) {
           await _localNotifications.cancel(id: id);
         }
       }
@@ -610,6 +742,8 @@ class FcmPushService implements PushService {
     await _openedController.close();
     await _messageController.close();
     await _tokenController.close();
+    await _syncController.close();
+    await _syncOpenedController.close();
   }
 }
 

@@ -14,7 +14,9 @@ import 'package:countersign/ui/request_screen.dart';
 import 'package:countersign/ui/shell.dart';
 import 'package:countersign/ui/state_load_views.dart';
 import 'package:countersign/ui/theme.dart';
+import 'package:countersign/ui/vault_screen.dart';
 
+import 'support/fake_pc.dart';
 import 'support/fakes.dart';
 
 const int baseNow = 1800000000;
@@ -559,6 +561,66 @@ Future<AppController> pumpScenario(
       await tester.tap(find.byKey(const ValueKey('nav-credenciales')));
       await tester.pumpAndSettle();
       return h.controller;
+    case 'credenciales_eleccion':
+    case 'boveda_activar':
+    case 'boveda_otra':
+    case 'boveda_novedades':
+    case 'inicio_boveda':
+      final pc = await FakePcVault.create();
+      final active = await pc.activePairing(
+        pcName: 'oxa-pc',
+        credentials: [
+          testCredential('npm-publicar', share: CredentialShare.shared),
+          testCredential('aws-clave', share: CredentialShare.outdated),
+          testCredential('cloudflare-demo'),
+        ],
+        deleted: [
+          if (scenario != 'boveda_otra')
+            DeletedCredential(
+              name: 'clave-vieja',
+              cipher: fakeCipherFor(testMailbox, 'clave-vieja', 'valor'),
+              type: inputTypeSecret,
+              deletedAt: baseNow - 86400,
+            ),
+        ],
+      );
+      final h = await makeHarness(
+        pairings: [
+          scenario == 'boveda_activar'
+              ? testStoredPairing(pcName: 'oxa-pc')
+              : active,
+        ],
+      );
+      h.worker.vaultChanges[testMailbox] = [
+        switch (scenario) {
+          'boveda_activar' => await pc.greeting(),
+          'boveda_otra' => await (await FakePcVault.create()).greeting(),
+          _ => await pc.send(const [
+            SyncChange.set('deploy-srv', inputTypeSecret, 'valor-falso'),
+            SyncChange.set('cloudflare-demo', inputTypeSecret, 'valor-falso'),
+          ]),
+        },
+      ];
+      await h.controller.refresh();
+      await pumpScreen(
+        tester,
+        scenario.startsWith('boveda')
+            ? VaultScreen(controller: h.controller, mailbox: testMailbox)
+            : MainShell(controller: h.controller),
+        brightness: brightness,
+        textScale: textScale,
+      );
+      if (scenario == 'credenciales_eleccion') {
+        await tester.tap(find.byKey(const ValueKey('nav-credenciales')));
+        await tester.pumpAndSettle();
+        final row = find.byKey(
+          const ValueKey('credential-row-$testMailbox-aws-clave'),
+        );
+        await tester.scrollUntilVisible(row, 200);
+        await tester.longPress(row);
+        await tester.pumpAndSettle();
+      }
+      return h.controller;
     case 'emparejar':
       final h = await makeHarness(preload: false);
       h.worker.reveal = testReveal();
@@ -1043,6 +1105,11 @@ void main() {
     'estado_sin_confirmar_rechazo',
     'estado_error_lectura',
     'estado_datos_danados',
+    'credenciales_eleccion',
+    'boveda_activar',
+    'boveda_otra',
+    'boveda_novedades',
+    'inicio_boveda',
   ];
   const variants = <({String name, Brightness brightness, double textScale})>[
     (name: 'claro', brightness: Brightness.light, textScale: 1.0),

@@ -215,7 +215,7 @@
   "credentialsAutoDeliver": "Entregar sin preguntar",
   "credentialsReplaceValue": "Reemplazar valor",
   "credentialsTitle": "Credenciales",
-  "credentialsSubtitle": "Solo en este celular. Cada uso pide tu huella.",
+  "credentialsSubtitle": "Cada uso desde el celular pide tu huella.",
   "credentialsFingerprintUnavailable": "Huella no disponible",
   "credentialsFingerprintUnavailableMessage": "No podrás usar ni guardar credenciales hasta configurar una huella en el teléfono.",
   "credentialsEmptyTitle": "No hay credenciales guardadas",
@@ -1027,5 +1027,208 @@
         "type": "String"
       }
     }
-  }
+  },
+  "promptSyncActivate": "Sincronizar con este PC",
+  "promptSyncReceive": "Guardar lo que mandó el PC",
+  "promptSyncSend": "Guardar también en el PC",
+  "pushChannelVault": "Cambios en tus bóvedas",
+  "pushChannelVaultDescription": "Credenciales que se agregaron o borraron en tu PC",
+  "pushVaultTitle": "Hay cambios en la bóveda de tu PC",
+  "pushVaultBody": "Toca para revisarlos.",
+  "vaultTitle": "Bóveda de {pc}",
+  "@vaultTitle": {
+    "placeholders": {
+      "pc": {
+        "type": "String"
+      }
+    }
+  },
+  "vaultNewsOffer": "Puedes sincronizar las credenciales con este PC",
+  "vaultNewsIncoming": "{count, plural, =1{1 credencial espera tu huella} other{{count} credenciales esperan tu huella}}",
+  "@vaultNewsIncoming": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "vaultNewsDeleted": "{count, plural, =1{Se borró 1 credencial desde el PC} other{Se borraron {count} credenciales desde el PC}}",
+  "@vaultNewsDeleted": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "vaultStatusActive": "Sincronizada",
+  "vaultStatusInactive": "Sin sincronizar",
+  "vaultStatusSending": "Enviando cambios al PC…",
+  "vaultOfferTitle": "Sincronizar con este PC",
+  "vaultOfferBody": "Lo que guardes en la bóveda del PC llegará a este celular, y lo aceptas con tu huella. Lo que está en el celular no va al PC, salvo que tú lo marques.",
+  "vaultOfferChangedTitle": "La bóveda de este PC cambió",
+  "vaultOfferChangedBody": "No es la misma que aceptaste antes. Es normal si la creaste de nuevo. Si no fuiste tú, no la actives y revisa el PC.",
+  "vaultOfferAccept": "Activar con huella",
+  "vaultOfferLater": "Ahora no",
+  "vaultOfferDone": "Listo: las credenciales del PC llegarán cuando su bóveda esté abierta.",
+  "vaultIncomingTitle": "Llegaron desde el PC",
+  "vaultIncomingHint": "Las que desmarques se descartan aquí y siguen en el PC.",
+  "vaultIncomingNew": "Nueva",
+  "vaultIncomingReplaces": "Reemplaza la que tienes",
+  "vaultIncomingReplacesRule": "Reemplaza la que tienes y quita su entrega automática",
+  "vaultIncomingSave": "{count, plural, =1{Guardar 1 con huella} other{Guardar {count} con huella}}",
+  "@vaultIncomingSave": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "vaultIncomingDiscard": "Descartar todas",
+  "vaultIncomingSaved": "{count, plural, =1{1 credencial guardada.} other{{count} credenciales guardadas.}}",
+  "@vaultIncomingSaved": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "vaultDeletedTitle": "Borradas desde el PC",
+  "vaultDeletedHint": "Se guardan 30 días por si fue un error.",
+  "vaultDeletedOn": "Borrada el {date}",
+  "@vaultDeletedOn": {
+    "placeholders": {
+      "date": {
+        "type": "String"
+      }
+    }
+  },
+  "vaultDeletedRestore": "Recuperar",
+  "vaultDeletedRestored": "{name} volvió, solo en este celular.",
+  "@vaultDeletedRestored": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "vaultDeletedPurge": "Borrar {name} para siempre",
+  "@vaultDeletedPurge": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "vaultUpToDate": "No hay nada por revisar.",
+  "vaultInactiveHint": "Para sincronizar, abre la bóveda de Countersign en ese PC. Aquí aparecerá la opción de activarlo.",
+  "credentialsShared": "También en la bóveda de {pc}",
+  "@credentialsShared": {
+    "placeholders": {
+      "pc": {
+        "type": "String"
+      }
+    }
+  },
+  "credentialsOutdated": "La bóveda de {pc} tiene el valor anterior",
+  "@credentialsOutdated": {
+    "placeholders": {
+      "pc": {
+        "type": "String"
+      }
+    }
+  },
+  "credentialsSelected": "{count, plural, =1{1 elegida} other{{count} elegidas}}",
+  "@credentialsSelected": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "credentialsSelect": "Elegir varias",
+  "credentialsSelectionClose": "Salir de la selección",
+  "credentialsDeleteMany": "{count, plural, =1{¿Borrar 1 credencial?} other{¿Borrar {count} credenciales?}}",
+  "@credentialsDeleteMany": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "credentialsDeletedMany": "{count, plural, =1{1 credencial borrada.} other{{count} credenciales borradas.}}",
+  "@credentialsDeletedMany": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "credentialsDeleteShared": "También se borrará de la bóveda de {pcs}: {names}.",
+  "@credentialsDeleteShared": {
+    "placeholders": {
+      "pcs": {
+        "type": "String"
+      },
+      "names": {
+        "type": "String"
+      }
+    }
+  },
+  "credentialsDeleteEverywhere": "Borrar también las del mismo nombre en {pcs}",
+  "@credentialsDeleteEverywhere": {
+    "placeholders": {
+      "pcs": {
+        "type": "String"
+      }
+    }
+  },
+  "credentialsErrorSyncInactive": "Este PC todavía no está sincronizado.",
+  "credentialsErrorIncomingConflict": "El PC mandó otra con ese nombre. Revísala antes de enviar la tuya.",
+  "credentialDetailShare": "Tener también en este PC",
+  "credentialDetailShareHint": "Se guarda en la bóveda de {pc}. Con la bóveda abierta, los comandos de ese PC pueden usarla sin el celular.",
+  "@credentialDetailShareHint": {
+    "placeholders": {
+      "pc": {
+        "type": "String"
+      }
+    }
+  },
+  "credentialDetailShareInactive": "Primero activa la sincronización con {pc}.",
+  "@credentialDetailShareInactive": {
+    "placeholders": {
+      "pc": {
+        "type": "String"
+      }
+    }
+  },
+  "credentialDetailShareOutdated": "{pc} tiene el valor anterior.",
+  "@credentialDetailShareOutdated": {
+    "placeholders": {
+      "pc": {
+        "type": "String"
+      }
+    }
+  },
+  "credentialDetailShareUpdate": "Enviar el valor nuevo",
+  "credentialDetailShared": "Listo: {name} también queda en la bóveda de {pc}.",
+  "@credentialDetailShared": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      },
+      "pc": {
+        "type": "String"
+      }
+    }
+  },
+  "credentialDetailUnshareTitle": "¿Quitarla de {pc}?",
+  "@credentialDetailUnshareTitle": {
+    "placeholders": {
+      "pc": {
+        "type": "String"
+      }
+    }
+  },
+  "credentialDetailUnshareMessage": "Se borrará de la bóveda de ese PC y quedará solo en este celular.",
+  "credentialDetailUnshare": "Quitar del PC"
 }

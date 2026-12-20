@@ -250,6 +250,8 @@ void main() {
   testWidgets(
     'Detalle de credencial: Entregar sin preguntar pide huella, vence y se quita',
     (tester) async {
+      tester.view.physicalSize = const Size(2400, 3600);
+      addTearDown(tester.view.resetPhysicalSize);
       final h = await makeHarness(pairings: <StoredPairing>[savedPairing()]);
       await pumpScreen(tester, CredentialsScreen(controller: h.controller));
       final row = find.byKey(
@@ -336,6 +338,8 @@ void main() {
   testWidgets(
     'Detalle de credencial: Hasta que la quite no tiene vencimiento',
     (tester) async {
+      tester.view.physicalSize = const Size(2400, 3600);
+      addTearDown(tester.view.resetPhysicalSize);
       final h = await makeHarness(pairings: <StoredPairing>[savedPairing()]);
       await pumpScreen(tester, CredentialsScreen(controller: h.controller));
       await tester.tap(
