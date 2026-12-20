@@ -25,6 +25,10 @@ done
 cd "$raiz/cli"
 CSIGN_E2E_URL="http://127.0.0.1:$puerto" go test -race -tags e2e -count=1 -run '^TestE2E$' -v ./internal/cli
 
+# La sincronización usa la app de verdad; sin Flutter (p. ej. en CI) se omite.
+CSIGN_E2E_FLUTTER=${FLUTTER:-$(command -v flutter || true)} CSIGN_E2E_URL="http://127.0.0.1:$puerto" \
+  go test -race -tags e2e -count=1 -run '^TestE2ESync$' -v ./internal/agent
+
 python3 - "$tmp" <<'PY'
 import base64
 import os
