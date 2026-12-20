@@ -10,9 +10,9 @@ colores y medidas de `lib/ui/theme.dart`, claro y oscuro según el sistema.
 Usa Flutter, el SDK de Android y JDK 21 del entorno (sin cambiar la configuración global):
 
 ```sh
-export PATH=/home/oxa/development/flutter/bin:$PATH
-export ANDROID_SDK_ROOT=/home/oxa/Android/Sdk
-export ANDROID_HOME=/home/oxa/Android/Sdk
+export PATH=$HOME/development/flutter/bin:$PATH
+export ANDROID_SDK_ROOT=$HOME/Android/Sdk
+export ANDROID_HOME=$HOME/Android/Sdk
 export JAVA_HOME=/usr/lib/jvm/java-21-openjdk
 export PATH=$JAVA_HOME/bin:$PATH
 

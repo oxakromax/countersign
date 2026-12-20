@@ -281,7 +281,7 @@ func TestDeviceName(t *testing.T) {
 			t.Errorf("aceptó %q", s)
 		}
 	}
-	for _, s := range []string{"POCO F8 Ultra", strings.Repeat("ñ", 64)} {
+	for _, s := range []string{"Mi celular 8", strings.Repeat("ñ", 64)} {
 		if !ValidDeviceName(s) {
 			t.Errorf("rechazó %q", s)
 		}

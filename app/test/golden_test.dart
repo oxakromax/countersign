@@ -234,7 +234,7 @@ Future<AppController> pumpScenario(
         host: 'oxa-pc',
         reason: 'Publicar la versión 1.2.0',
         command: const ['/usr/bin/npm', 'publish', '--access', 'public'],
-        cwd: '/home/oxa/Documentos/Github/demo',
+        cwd: '/home/ana/proyectos/demo',
         inputs: [testInput(name: 'NPM_TOKEN', label: 'Token de npm')],
         createdAt: baseNow,
         expiresAt: baseNow + 272,
@@ -268,7 +268,7 @@ Future<AppController> pumpScenario(
         host: 'oxa-pc',
         reason: 'Publicar la versión 1.2.0',
         command: const ['/usr/bin/npm', 'publish', '--access', 'public'],
-        cwd: '/home/oxa/Documentos/Github/demo',
+        cwd: '/home/ana/proyectos/demo',
         inputs: [
           testInput(
             name: 'NPM_TOKEN',
@@ -313,7 +313,7 @@ Future<AppController> pumpScenario(
           './respaldo',
           's3://demo-respaldo',
         ],
-        cwd: '/home/oxa/demo',
+        cwd: '/home/ana/demo',
         inputs: [
           testInput(
             name: 'AWS_SECRET',
@@ -380,7 +380,7 @@ Future<AppController> pumpScenario(
           'Authorization: Bearer {{NPM_TOKEN}}',
           'https://registro.example/demo',
         ],
-        cwd: '/home/oxa/Documentos/Github/demo',
+        cwd: '/home/ana/proyectos/demo',
         inputs: [
           testInput(
             name: 'NPM_TOKEN',
@@ -448,7 +448,7 @@ Future<AppController> pumpScenario(
         reason: 'Limpiar archivos temporales',
         command: const [
           '/usr/bin/find',
-          '/home/oxa/demo/tmp',
+          '/home/ana/demo/tmp',
           '-type',
           'f',
           '-name',
@@ -463,7 +463,7 @@ Future<AppController> pumpScenario(
           '-print',
           '-delete',
         ],
-        cwd: '/home/oxa/demo',
+        cwd: '/home/ana/demo',
         inputs: const [],
         createdAt: baseNow,
         expiresAt: baseNow + 288,
@@ -488,7 +488,7 @@ Future<AppController> pumpScenario(
         host: 'oxa-pc',
         reason: 'Completar los ocho datos',
         command: const ['/usr/bin/tool', 'a\u202Eb'],
-        cwd: '/home/oxa/demo',
+        cwd: '/home/ana/demo',
         inputs: [
           for (var i = 0; i < 8; i++)
             testInput(
@@ -891,7 +891,7 @@ Future<AppController> pumpScenario(
         host: 'oxa-pc',
         reason: 'Publicar la versión ñ 😀',
         command: const ['/usr/bin/npm', 'publish', 'привет'],
-        cwd: '/home/oxa/Documentos/Github/demo',
+        cwd: '/home/ana/proyectos/demo',
         inputs: const [],
         createdAt: baseNow,
         expiresAt: baseNow + 272,

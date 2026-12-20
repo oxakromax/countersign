@@ -345,7 +345,7 @@ void main() {
       reason: 'publicar <paquete> \u0007 y \u202Etrampa',
       command: const [
         '/usr/bin/find',
-        '/home/oxa/demo',
+        '/home/ana/demo',
         '-type',
         'f',
         '-name',
@@ -385,7 +385,7 @@ void main() {
       final payload = await testPayload(
         command: const [
           '/usr/bin/find',
-          '/home/oxa/demo/tmp',
+          '/home/ana/demo/tmp',
           '-type',
           'f',
           '-name',
