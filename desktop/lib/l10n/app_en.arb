@@ -137,7 +137,7 @@
   "vaultValueEmpty": "Enter the value.",
   "vaultEntryAdded": "Entry added to the vault.",
   "vaultRemoveTitle": "Remove “{name}” from the vault?",
-  "vaultRemoveBody": "The entry will be deleted from the vault. This can't be undone.",
+  "vaultRemoveBody": "This can't be undone on this PC.",
   "vaultCancel": "Cancel",
   "vaultRemoveConfirm": "Remove",
   "vaultEntryRemoved": "Entry removed from the vault.",
@@ -165,5 +165,71 @@
   "hostOpenVault": "Open vault…",
   "hostLockVault": "Lock vault",
   "hostForgetRemembered": "Forget remembered values",
-  "hostQuit": "Quit"
+  "hostQuit": "Quit",
+  "vaultRemoveManyTitle": "{count, plural, =1{Remove 1 entry from the vault?} other{Remove {count} entries from the vault?}}",
+  "@vaultRemoveManyTitle": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "vaultRemoveOnPhone": "It will also be removed from the phone, where you can recover it for 30 days: {names}.",
+  "@vaultRemoveOnPhone": {
+    "placeholders": {
+      "names": {
+        "type": "String"
+      }
+    }
+  },
+  "vaultEntriesRemoved": "{count, plural, =1{1 entry removed.} other{{count} entries removed.}}",
+  "@vaultEntriesRemoved": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "vaultSelected": "{count, plural, =1{1 selected} other{{count} selected}}",
+  "@vaultSelected": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "vaultSelectTooltip": "Select {name}",
+  "@vaultSelectTooltip": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "vaultSelectionClear": "Clear selection",
+  "vaultSend": "Send to phone",
+  "vaultSent": "{count, plural, =1{Sending 1 entry to the phone.} other{Sending {count} entries to the phone.}}",
+  "@vaultSent": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "vaultEntryOnPhone": "Sent to the phone",
+  "vaultEntryPending": "Not sent to the phone yet",
+  "vaultEntryTooLong": "Too long to send to the phone",
+  "vaultSyncNow": "Sync now",
+  "vaultSyncWaiting": "To sync, open Countersign on your phone and turn it on with your fingerprint.",
+  "vaultSyncing": "Syncing with the phone…",
+  "vaultSyncOk": "Synced with the phone",
+  "vaultSyncPending": "{count, plural, =1{1 change left to send to the phone} other{{count} changes left to send to the phone}}",
+  "@vaultSyncPending": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "vaultSyncError": "Couldn't sync with the phone"
 }

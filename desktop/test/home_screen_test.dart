@@ -192,7 +192,7 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('remove-confirm')));
     await tester.pump();
     await tester.pump();
-    expect(api.lastRemovedName, 'npm-token');
+    expect(api.lastRemoved, ['npm-token']);
     expect(find.text('npm-token'), findsNothing);
     expect(find.text('Entrada quitada de la bóveda.'), findsOneWidget);
     await disposeHome(tester);

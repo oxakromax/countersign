@@ -22,7 +22,13 @@ abstract interface class AgentApi {
     required String value,
   });
 
-  Future<void> vaultRemove(String name);
+  Future<void> vaultRemove(List<String> names);
+
+  /// Vuelve a mandar esas entradas al celular.
+  Future<void> vaultSend(List<String> names);
+
+  /// Sincroniza con el celular. Con [auto] el agente no repite una reciente.
+  Future<void> sync({bool auto = false});
 
   Future<void> guiDecide({
     required String id,

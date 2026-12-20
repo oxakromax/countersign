@@ -206,8 +206,8 @@ void main() {
     expect(api.lastValue, 'dato');
     expect(controller.entries.any((e) => e.name == 'nueva'), isTrue);
 
-    await controller.removeEntry('npm-token');
-    expect(api.lastRemovedName, 'npm-token');
+    await controller.removeEntries(['npm-token']);
+    expect(api.lastRemoved, ['npm-token']);
     expect(controller.entries.any((e) => e.name == 'npm-token'), isFalse);
 
     await controller.lock();

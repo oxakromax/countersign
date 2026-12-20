@@ -43,7 +43,9 @@ class FakeAgentApi implements AgentApi {
   String? lastName;
   String? lastType;
   String? lastValue;
-  String? lastRemovedName;
+  List<String>? lastRemoved;
+  List<String>? lastSent;
+  Object? syncError;
   String? lastDecideId;
   bool? lastApproved;
   List<String>? lastValues;
@@ -127,14 +129,29 @@ class FakeAgentApi implements AgentApi {
   }
 
   @override
-  Future<void> vaultRemove(String name) async {
+  Future<void> vaultSend(List<String> names) async {
+    calls.add('vault_send');
+    lastSent = names;
+  }
+
+  @override
+  Future<void> sync({bool auto = false}) async {
+    calls.add(auto ? 'sync_auto' : 'sync');
+    final error = syncError;
+    if (error != null) {
+      throw error;
+    }
+  }
+
+  @override
+  Future<void> vaultRemove(List<String> names) async {
     calls.add('vault_remove');
-    lastRemovedName = name;
+    lastRemoved = names;
     final error = vaultRemoveError;
     if (error != null) {
       throw error;
     }
-    entries = entries.where((entry) => entry.name != name).toList();
+    entries = entries.where((entry) => !names.contains(entry.name)).toList();
   }
 
   @override

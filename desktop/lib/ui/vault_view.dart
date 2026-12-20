@@ -29,6 +29,7 @@ class _VaultViewState extends State<VaultView> {
   String? _nameError;
   String? _error;
   bool _busy = false;
+  final Set<String> _selected = <String>{};
 
   CsignController get controller => widget.controller;
 
@@ -92,19 +93,51 @@ class _VaultViewState extends State<VaultView> {
     }
   }
 
-  Future<void> _confirmRemove(VaultEntry entry) async {
+  Future<void> _confirmRemove(List<VaultEntry> chosen) async {
+    final l10n = context.l10n;
     final colors = CsColors.of(context);
-    final safeName = escapeUntrusted(entry.name);
+    final onPhone = (controller.status.sync?.active ?? false)
+        ? chosen.where((entry) => entry.onPhone)
+        : const <VaultEntry>[];
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
-        title: Text(context.l10n.vaultRemoveTitle(safeName)),
-        content: Text(context.l10n.vaultRemoveBody),
+        scrollable: true,
+        title: Text(
+          chosen.length == 1
+              ? l10n.vaultRemoveTitle(escapeUntrusted(chosen.single.name))
+              : l10n.vaultRemoveManyTitle(chosen.length),
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            if (chosen.length > 1) ...[
+              Text(
+                chosen.map((entry) => escapeUntrusted(entry.name)).join(', '),
+                style: CsType.monoBody,
+              ),
+              const SizedBox(height: CsSpace.s12),
+            ],
+            Text(l10n.vaultRemoveBody),
+            if (onPhone.isNotEmpty) ...[
+              const SizedBox(height: CsSpace.s12),
+              Text(
+                l10n.vaultRemoveOnPhone(
+                  onPhone
+                      .map((entry) => escapeUntrusted(entry.name))
+                      .join(', '),
+                ),
+                key: const ValueKey('remove-on-phone'),
+              ),
+            ],
+          ],
+        ),
         actions: [
           TextButton(
             key: const ValueKey('remove-cancel'),
             onPressed: () => Navigator.of(dialogContext).pop(false),
-            child: Text(context.l10n.vaultCancel),
+            child: Text(l10n.vaultCancel),
           ),
           FilledButton(
             key: const ValueKey('remove-confirm'),
@@ -114,7 +147,7 @@ class _VaultViewState extends State<VaultView> {
               side: BorderSide(color: colors.bad),
             ),
             onPressed: () => Navigator.of(dialogContext).pop(true),
-            child: Text(context.l10n.vaultRemoveConfirm),
+            child: Text(l10n.vaultRemoveConfirm),
           ),
         ],
       ),
@@ -122,16 +155,126 @@ class _VaultViewState extends State<VaultView> {
     if (confirmed != true || !mounted) {
       return;
     }
+    final names = chosen.map((entry) => entry.name).toList();
+    await _run(
+      () => controller.removeEntries(names),
+      names.length == 1
+          ? l10n.vaultEntryRemoved
+          : l10n.vaultEntriesRemoved(names.length),
+    );
+  }
+
+  Future<void> _send(List<VaultEntry> chosen) {
+    final names = chosen.map((entry) => entry.name).toList();
+    return _run(
+      () => controller.sendEntries(names),
+      context.l10n.vaultSent(names.length),
+    );
+  }
+
+  /// Ejecuta la orden, avisa y deja la selección vacía si resultó.
+  Future<void> _run(Future<void> Function() action, [String? done]) async {
     try {
-      await controller.removeEntry(entry.name);
-      if (mounted) {
-        _showMessage(context.l10n.vaultEntryRemoved);
+      await action();
+      if (mounted && done != null) {
+        setState(_selected.clear);
+        _showMessage(done);
       }
     } on Object catch (error) {
       if (mounted) {
         _showMessage(agentErrorMessage(error, context.l10n));
       }
     }
+  }
+
+  Widget _syncLine(BuildContext context, SyncStatus sync) {
+    final l10n = context.l10n;
+    final colors = CsColors.of(context);
+    final syncing = sync.state == SyncStatus.syncing;
+    final (icon, text) = switch (sync) {
+      SyncStatus(state: SyncStatus.waiting) => (
+        Icons.phonelink_lock,
+        l10n.vaultSyncWaiting,
+      ),
+      SyncStatus(state: SyncStatus.syncing) => (Icons.sync, l10n.vaultSyncing),
+      SyncStatus(state: SyncStatus.error) => (
+        Icons.sync_problem,
+        l10n.vaultSyncError,
+      ),
+      SyncStatus(:final pending) when pending > 0 => (
+        Icons.sync,
+        l10n.vaultSyncPending(pending),
+      ),
+      _ => (Icons.check, l10n.vaultSyncOk),
+    };
+    return Row(
+      key: const ValueKey('vault-sync'),
+      children: [
+        Icon(
+          icon,
+          size: 20,
+          color: sync.state == SyncStatus.error ? colors.bad : colors.secondary,
+        ),
+        const SizedBox(width: CsSpace.s8),
+        Expanded(
+          child: Text(
+            text,
+            style: CsType.secondary.copyWith(color: colors.secondary),
+          ),
+        ),
+        TextButton(
+          key: const ValueKey('vault-sync-now'),
+          onPressed: syncing ? null : () => _run(controller.syncNow),
+          child: Text(l10n.vaultSyncNow),
+        ),
+      ],
+    );
+  }
+
+  Widget _selectionBar(BuildContext context, List<VaultEntry> chosen) {
+    final l10n = context.l10n;
+    final sendable = chosen.where((entry) => entry.canSend).toList();
+    return Wrap(
+      key: const ValueKey('vault-selection'),
+      crossAxisAlignment: WrapCrossAlignment.center,
+      spacing: CsSpace.s8,
+      children: [
+        IconButton(
+          key: const ValueKey('vault-selection-clear'),
+          icon: const Icon(Icons.close),
+          tooltip: l10n.vaultSelectionClear,
+          onPressed: () => setState(_selected.clear),
+        ),
+        Text(l10n.vaultSelected(chosen.length)),
+        if (controller.status.sync != null)
+          TextButton.icon(
+            key: const ValueKey('vault-send-selected'),
+            onPressed: sendable.isEmpty ? null : () => _send(sendable),
+            icon: const Icon(Icons.send_to_mobile),
+            label: Text(l10n.vaultSend),
+          ),
+        TextButton.icon(
+          key: const ValueKey('vault-remove-selected'),
+          onPressed: () => _confirmRemove(chosen),
+          icon: const Icon(Icons.delete_outline),
+          label: Text(l10n.vaultRemoveConfirm),
+        ),
+      ],
+    );
+  }
+
+  String _entryDetail(BuildContext context, VaultEntry entry) {
+    final l10n = context.l10n;
+    final type = entry.isSecret ? l10n.vaultTypeSecret : l10n.vaultTypeText;
+    if (!(controller.status.sync?.active ?? false)) {
+      return type;
+    }
+    final state = entry.onPhone
+        ? l10n.vaultEntryOnPhone
+        : entry.canSend
+        ? l10n.vaultEntryPending
+        : l10n.vaultEntryTooLong;
+    return '$type · $state';
   }
 
   void _showMessage(String text) {
@@ -177,6 +320,10 @@ class _VaultViewState extends State<VaultView> {
           );
         }
         final entries = controller.entries;
+        final sync = controller.status.sync;
+        final chosen = entries
+            .where((entry) => _selected.contains(entry.name))
+            .toList(growable: false);
         return ListView(
           padding: const EdgeInsets.fromLTRB(
             CsSpace.screenPadding,
@@ -201,6 +348,8 @@ class _VaultViewState extends State<VaultView> {
                 ),
               ],
             ),
+            if (sync != null) _syncLine(context, sync),
+            if (chosen.isNotEmpty) _selectionBar(context, chosen),
             const SizedBox(height: CsSpace.s8),
             if (entries.isEmpty)
               CsCard(
@@ -223,13 +372,27 @@ class _VaultViewState extends State<VaultView> {
                   child: CsCard(
                     key: ValueKey('vault-entry-${entry.name}'),
                     padding: const EdgeInsets.fromLTRB(
-                      CsSpace.s14,
+                      CsSpace.s4,
                       CsSpace.s8,
                       CsSpace.s4,
                       CsSpace.s8,
                     ),
                     child: Row(
                       children: [
+                        Checkbox(
+                          key: ValueKey('vault-select-${entry.name}'),
+                          value: _selected.contains(entry.name),
+                          semanticLabel: context.l10n.vaultSelectTooltip(
+                            escapeUntrusted(entry.name),
+                          ),
+                          onChanged: (value) => setState(() {
+                            if (value ?? false) {
+                              _selected.add(entry.name);
+                            } else {
+                              _selected.remove(entry.name);
+                            }
+                          }),
+                        ),
                         Icon(
                           entry.isSecret
                               ? Icons.key_outlined
@@ -249,9 +412,7 @@ class _VaultViewState extends State<VaultView> {
                                 ),
                               ),
                               Text(
-                                entry.isSecret
-                                    ? context.l10n.vaultTypeSecret
-                                    : context.l10n.vaultTypeText,
+                                _entryDetail(context, entry),
                                 style: CsType.secondary.copyWith(
                                   color: colors.secondary,
                                 ),
@@ -259,13 +420,20 @@ class _VaultViewState extends State<VaultView> {
                             ],
                           ),
                         ),
+                        if (sync != null && entry.canSend)
+                          IconButton(
+                            key: ValueKey('vault-send-${entry.name}'),
+                            icon: const Icon(Icons.send_to_mobile),
+                            tooltip: context.l10n.vaultSend,
+                            onPressed: () => _send([entry]),
+                          ),
                         IconButton(
                           key: ValueKey('vault-remove-${entry.name}'),
                           icon: const Icon(Icons.delete_outline),
                           tooltip: context.l10n.vaultRemoveTooltip(
                             escapeUntrusted(entry.name),
                           ),
-                          onPressed: () => _confirmRemove(entry),
+                          onPressed: () => _confirmRemove([entry]),
                         ),
                       ],
                     ),

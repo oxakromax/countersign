@@ -137,7 +137,7 @@
   "vaultValueEmpty": "Digite o valor.",
   "vaultEntryAdded": "Entrada adicionada ao cofre.",
   "vaultRemoveTitle": "Remover “{name}” do cofre?",
-  "vaultRemoveBody": "A entrada será apagada do cofre. Não é possível desfazer.",
+  "vaultRemoveBody": "Não é possível desfazer neste PC.",
   "vaultCancel": "Cancelar",
   "vaultRemoveConfirm": "Remover",
   "vaultEntryRemoved": "Entrada removida do cofre.",
@@ -165,5 +165,71 @@
   "hostOpenVault": "Abrir cofre…",
   "hostLockVault": "Bloquear cofre",
   "hostForgetRemembered": "Esquecer valores lembrados",
-  "hostQuit": "Sair"
+  "hostQuit": "Sair",
+  "vaultRemoveManyTitle": "{count, plural, =1{Remover 1 entrada do cofre?} other{Remover {count} entradas do cofre?}}",
+  "@vaultRemoveManyTitle": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "vaultRemoveOnPhone": "Também será removida do celular, onde você poderá recuperá-la por 30 dias: {names}.",
+  "@vaultRemoveOnPhone": {
+    "placeholders": {
+      "names": {
+        "type": "String"
+      }
+    }
+  },
+  "vaultEntriesRemoved": "{count, plural, =1{1 entrada removida.} other{{count} entradas removidas.}}",
+  "@vaultEntriesRemoved": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "vaultSelected": "{count, plural, =1{1 selecionada} other{{count} selecionadas}}",
+  "@vaultSelected": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "vaultSelectTooltip": "Selecionar {name}",
+  "@vaultSelectTooltip": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "vaultSelectionClear": "Limpar seleção",
+  "vaultSend": "Enviar ao celular",
+  "vaultSent": "{count, plural, =1{Enviando 1 entrada ao celular.} other{Enviando {count} entradas ao celular.}}",
+  "@vaultSent": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "vaultEntryOnPhone": "Enviada ao celular",
+  "vaultEntryPending": "Falta enviar ao celular",
+  "vaultEntryTooLong": "Longa demais para enviar ao celular",
+  "vaultSyncNow": "Sincronizar agora",
+  "vaultSyncWaiting": "Para sincronizar, abra o Countersign no celular e ative com sua digital.",
+  "vaultSyncing": "Sincronizando com o celular…",
+  "vaultSyncOk": "Sincronizado com o celular",
+  "vaultSyncPending": "{count, plural, =1{Falta enviar 1 alteração ao celular} other{Falta enviar {count} alterações ao celular}}",
+  "@vaultSyncPending": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "vaultSyncError": "Não foi possível sincronizar com o celular"
 }

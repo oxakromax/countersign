@@ -29,6 +29,37 @@ class AgentException implements Exception {
   String toString() => 'AgentException($code)';
 }
 
+/// Sincronización de la bóveda con el celular.
+class SyncStatus {
+  const SyncStatus({required this.state, this.pending = 0});
+
+  /// El celular todavía no acepta la sincronización.
+  static const String waiting = 'waiting';
+  static const String syncing = 'syncing';
+  static const String ok = 'ok';
+  static const String error = 'error';
+
+  final String state;
+
+  /// Cambios que al celular aún le faltan.
+  final int pending;
+
+  bool get active => state != waiting;
+
+  factory SyncStatus.fromJson(Object? json) {
+    final map = _asMap(json);
+    final state = map['state'];
+    final pending = map['pending'] ?? 0;
+    if (!const {waiting, syncing, ok, error}.contains(state)) {
+      throw const FormatException('sync.state');
+    }
+    if (pending is! int || pending < 0) {
+      throw const FormatException('sync.pending');
+    }
+    return SyncStatus(state: state as String, pending: pending);
+  }
+}
+
 class AgentStatus {
   const AgentStatus({
     required this.vaultOpen,
@@ -36,6 +67,7 @@ class AgentStatus {
     required this.saved,
     this.paired,
     this.phone = '',
+    this.sync,
   });
 
   const AgentStatus.empty()
@@ -43,7 +75,8 @@ class AgentStatus {
       remembered = 0,
       saved = const <String>[],
       paired = null,
-      phone = '';
+      phone = '',
+      sync = null;
 
   final bool vaultOpen;
   final int remembered;
@@ -52,6 +85,9 @@ class AgentStatus {
   /// `null` mientras no se sabe: agente caído o anterior a este dato.
   final bool? paired;
   final String phone;
+
+  /// `null` con la bóveda cerrada, sin celular o con un agente anterior.
+  final SyncStatus? sync;
 
   AgentStatus copyWith({
     bool? vaultOpen,
@@ -64,6 +100,7 @@ class AgentStatus {
       saved: saved ?? this.saved,
       paired: paired,
       phone: phone,
+      sync: (vaultOpen ?? this.vaultOpen) ? sync : null,
     );
   }
 
@@ -102,15 +139,24 @@ class AgentStatus {
       saved: List<String>.unmodifiable(names),
       paired: paired,
       phone: phone ?? '',
+      sync: map['sync'] == null ? null : SyncStatus.fromJson(map['sync']),
     );
   }
 }
 
 class VaultEntry {
-  const VaultEntry({required this.name, required this.type});
+  const VaultEntry({required this.name, required this.type, this.sync = ''});
 
   final String name;
   final String type;
+
+  /// `sent` si el celular ya la recibió, `skip` si no se puede enviar (vacía
+  /// o muy larga) y vacío si todavía falta.
+  final String sync;
+
+  bool get onPhone => sync == 'sent';
+
+  bool get canSend => sync != 'skip';
 
   bool get isSecret => type == inputTypeSecret;
 
@@ -124,7 +170,11 @@ class VaultEntry {
     if (type != inputTypeSecret && type != inputTypeText) {
       throw const FormatException('entry.type');
     }
-    return VaultEntry(name: name, type: type as String);
+    final sync = map['sync'] ?? '';
+    if (!const {'', 'sent', 'skip'}.contains(sync)) {
+      throw const FormatException('entry.sync');
+    }
+    return VaultEntry(name: name, type: type as String, sync: sync as String);
   }
 }
 

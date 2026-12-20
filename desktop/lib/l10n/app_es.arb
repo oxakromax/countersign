@@ -252,7 +252,7 @@
       }
     }
   },
-  "vaultRemoveBody": "La entrada se borrará de la bóveda. No se puede deshacer.",
+  "vaultRemoveBody": "No se puede deshacer en este PC.",
   "vaultCancel": "Cancelar",
   "vaultRemoveConfirm": "Quitar",
   "vaultEntryRemoved": "Entrada quitada de la bóveda.",
@@ -294,5 +294,71 @@
   "hostOpenVault": "Abrir bóveda…",
   "hostLockVault": "Bloquear bóveda",
   "hostForgetRemembered": "Olvidar lo recordado",
-  "hostQuit": "Salir"
+  "hostQuit": "Salir",
+  "vaultRemoveManyTitle": "{count, plural, =1{¿Quitar 1 entrada de la bóveda?} other{¿Quitar {count} entradas de la bóveda?}}",
+  "@vaultRemoveManyTitle": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "vaultRemoveOnPhone": "También se quitará del celular, donde podrás recuperarla durante 30 días: {names}.",
+  "@vaultRemoveOnPhone": {
+    "placeholders": {
+      "names": {
+        "type": "String"
+      }
+    }
+  },
+  "vaultEntriesRemoved": "{count, plural, =1{1 entrada quitada.} other{{count} entradas quitadas.}}",
+  "@vaultEntriesRemoved": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "vaultSelected": "{count, plural, =1{1 elegida} other{{count} elegidas}}",
+  "@vaultSelected": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "vaultSelectTooltip": "Elegir {name}",
+  "@vaultSelectTooltip": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "vaultSelectionClear": "Quitar la selección",
+  "vaultSend": "Enviar al celular",
+  "vaultSent": "{count, plural, =1{Enviando 1 entrada al celular.} other{Enviando {count} entradas al celular.}}",
+  "@vaultSent": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "vaultEntryOnPhone": "Enviada al celular",
+  "vaultEntryPending": "Por enviar al celular",
+  "vaultEntryTooLong": "No cabe en un envío al celular",
+  "vaultSyncNow": "Sincronizar ahora",
+  "vaultSyncWaiting": "Para sincronizar, abre Countersign en el celular y actívalo con tu huella.",
+  "vaultSyncing": "Sincronizando con el celular…",
+  "vaultSyncOk": "Sincronizada con el celular",
+  "vaultSyncPending": "{count, plural, =1{Falta enviar 1 cambio al celular} other{Falta enviar {count} cambios al celular}}",
+  "@vaultSyncPending": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "vaultSyncError": "No se pudo sincronizar con el celular"
 }

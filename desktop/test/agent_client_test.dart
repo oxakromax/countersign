@@ -138,6 +138,7 @@ void main() {
   test(
     'vault_list, vault_add, vault_remove y gui_decide usan el protocolo',
     () async {
+      final syncs = <String?>[];
       server.onRequest = (socket, request) {
         switch (request['op']) {
           case 'vault_list':
@@ -159,8 +160,17 @@ void main() {
           case 'vault_remove':
             expect(request, <String, Object?>{
               'op': 'vault_remove',
-              'name': 'nueva',
+              'names': <String>['nueva', 'otra'],
             });
+            server.respond(socket, <String, Object?>{'ok': true});
+          case 'vault_send':
+            expect(request, <String, Object?>{
+              'op': 'vault_send',
+              'names': <String>['npm-token'],
+            });
+            server.respond(socket, <String, Object?>{'ok': true});
+          case 'sync':
+            syncs.add(request['type'] as String?);
             server.respond(socket, <String, Object?>{'ok': true});
           case 'gui_decide':
             expect(request, <String, Object?>{
@@ -187,15 +197,49 @@ void main() {
         type: 'secret',
         value: 'valor-secreto',
       );
-      await client.vaultRemove('nueva');
+      await client.vaultRemove(['nueva', 'otra']);
+      await client.vaultSend(['npm-token']);
+      await client.sync();
+      await client.sync(auto: true);
+      expect(syncs, [null, 'auto']);
       await client.guiDecide(
         id: 'sol-1',
         approved: true,
         values: const <String>['', 'ana'],
       );
-      expect(server.connections, 4);
+      expect(server.connections, 7);
     },
   );
+
+  test('la sincronización se valida y es opcional', () {
+    Map<String, Object?> status(Object? sync) => <String, Object?>{
+      'vaultOpen': true,
+      'remembered': 0,
+      'saved': <String>[],
+      'sync': ?sync,
+    };
+    expect(AgentStatus.fromJson(status(null)).sync, isNull);
+    final sync = AgentStatus.fromJson(status({'state': 'ok', 'pending': 2}))
+        .sync!;
+    expect((sync.active, sync.pending), (true, 2));
+    expect(
+      AgentStatus.fromJson(status({'state': 'waiting'})).sync!.active,
+      isFalse,
+    );
+    for (final bad in <Object>[
+      'ok',
+      {'state': 'otro'},
+      {'state': 'ok', 'pending': -1},
+    ]) {
+      expect(() => AgentStatus.fromJson(status(bad)), throwsFormatException);
+    }
+    VaultEntry entry(Object? sync) =>
+        VaultEntry.fromJson({'name': 'a', 'type': 'secret', 'sync': ?sync});
+    expect(entry(null).onPhone, isFalse);
+    expect(entry('sent').onPhone, isTrue);
+    expect(entry('skip').canSend, isFalse);
+    expect(() => entry('otro'), throwsFormatException);
+  });
 
   test('errores de orden conocidos se propagan por código', () async {
     server.onRequest = (socket, request) {
@@ -218,7 +262,7 @@ void main() {
       ),
     );
     await expectLater(
-      client.vaultRemove('a'),
+      client.vaultRemove(['a']),
       throwsA(isA<AgentException>().having((e) => e.code, 'code', 'not_found')),
     );
     await expectLater(

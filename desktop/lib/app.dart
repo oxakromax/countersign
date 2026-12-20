@@ -6,10 +6,31 @@ import 'ui/home_screen.dart';
 import 'ui/request_screen.dart';
 import 'ui/theme.dart';
 
-class CsApp extends StatelessWidget {
+class CsApp extends StatefulWidget {
   const CsApp({super.key, required this.controller});
 
   final CsignController controller;
+
+  @override
+  State<CsApp> createState() => _CsAppState();
+}
+
+class _CsAppState extends State<CsApp> {
+  late final AppLifecycleListener _lifecycle;
+
+  CsignController get controller => widget.controller;
+
+  @override
+  void initState() {
+    super.initState();
+    _lifecycle = AppLifecycleListener(onResume: controller.syncIfStale);
+  }
+
+  @override
+  void dispose() {
+    _lifecycle.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {

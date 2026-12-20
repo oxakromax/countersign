@@ -195,8 +195,18 @@ class AgentClient implements AgentApi {
   }
 
   @override
-  Future<void> vaultRemove(String name) async {
-    await _request(<String, Object?>{'op': 'vault_remove', 'name': name});
+  Future<void> vaultRemove(List<String> names) async {
+    await _request(<String, Object?>{'op': 'vault_remove', 'names': names});
+  }
+
+  @override
+  Future<void> vaultSend(List<String> names) async {
+    await _request(<String, Object?>{'op': 'vault_send', 'names': names});
+  }
+
+  @override
+  Future<void> sync({bool auto = false}) async {
+    await _request(<String, Object?>{'op': 'sync', if (auto) 'type': 'auto'});
   }
 
   @override

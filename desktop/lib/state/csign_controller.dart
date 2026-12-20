@@ -58,6 +58,7 @@ class CsignController extends ChangeNotifier {
   String? _activeRequestId;
   List<VaultEntry> _entries = const <VaultEntry>[];
   bool _vaultBusy = false;
+  bool _reloadAgain = false;
   PairingView _pairing = const PairingIdle();
   PairingConnection? _pairingConnection;
   StreamSubscription<PairingProgress>? _pairingSubscription;
@@ -229,8 +230,10 @@ class CsignController extends ChangeNotifier {
       _entries = const <VaultEntry>[];
     }
     notifyListeners();
-    if (loadVault && newStatus.vaultOpen && !wasOpen) {
-      unawaited(_loadVaultQuietly());
+    // Con la bóveda abierta, el agente avisa así cada cambio de sus entradas,
+    // también los que llegan desde el celular.
+    if (loadVault && newStatus.vaultOpen) {
+      unawaited(wasOpen ? _reloadEntries() : _loadVaultQuietly());
     }
   }
 
@@ -244,7 +247,7 @@ class CsignController extends ChangeNotifier {
 
   Future<void> refreshStatus() async {
     final newStatus = await api.status();
-    _applyStatus(newStatus, loadVault: true);
+    _applyStatus(newStatus, loadVault: false);
     if (newStatus.vaultOpen) {
       try {
         await _loadVault();
@@ -330,6 +333,23 @@ class CsignController extends ChangeNotifier {
     }
   }
 
+  /// Relee la lista sin mostrar espera; si falla, queda la que había.
+  Future<void> _reloadEntries() async {
+    if (_vaultBusy) {
+      _reloadAgain = true;
+      return;
+    }
+    try {
+      final list = await api.vaultList();
+      if (_status.vaultOpen) {
+        _entries = list;
+        notifyListeners();
+      }
+    } on Object {
+      // Llegará otro aviso o se puede actualizar a mano.
+    }
+  }
+
   Future<void> _loadVault() async {
     _vaultBusy = true;
     notifyListeners();
@@ -339,6 +359,10 @@ class CsignController extends ChangeNotifier {
     } finally {
       _vaultBusy = false;
       notifyListeners();
+      if (_reloadAgain) {
+        _reloadAgain = false;
+        unawaited(_reloadEntries());
+      }
     }
   }
 
@@ -351,9 +375,28 @@ class CsignController extends ChangeNotifier {
     await refreshVault();
   }
 
-  Future<void> removeEntry(String name) async {
-    await api.vaultRemove(name);
+  Future<void> removeEntries(List<String> names) async {
+    await api.vaultRemove(names);
     await refreshVault();
+  }
+
+  Future<void> sendEntries(List<String> names) async {
+    await api.vaultSend(names);
+    await refreshVault();
+  }
+
+  Future<void> syncNow() => api.sync();
+
+  /// Al volver a la ventana. El agente decide si hace falta.
+  Future<void> syncIfStale() async {
+    if (_status.sync == null) {
+      return;
+    }
+    try {
+      await api.sync(auto: true);
+    } on Object {
+      // Se ve en el estado.
+    }
   }
 
   Future<void> decide({
