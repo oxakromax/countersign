@@ -1,3 +1,4 @@
+import { installText, pickLanguage, type Language } from "./install-text";
 import type { Env } from "./mailbox";
 
 /** Ruta fija del APK vigente; el objeto real cambia de nombre en cada versión. */
@@ -60,7 +61,10 @@ export async function handleInstall(
         "form-action 'none'; frame-ancestors 'none'",
     );
     headers.set("referrer-policy", "no-referrer");
-    return new Response(head ? null : installPage(release, url.origin), { headers });
+    const language = pickLanguage(request.headers.get("accept-language"));
+    headers.set("content-language", language);
+    headers.set("vary", "accept-language");
+    return new Response(head ? null : installPage(release, url.origin, language), { headers });
   }
 
   if (env.DOWNLOADS === undefined || release === null) return notFound(baseHeaders);
@@ -164,42 +168,43 @@ code{font:.875rem/1.5 ui-monospace,monospace;overflow-wrap:anywhere}
 pre{margin:.5rem 0;padding:.75rem;background:var(--sf);border:1px solid var(--ln);border-radius:.75rem;white-space:pre-wrap;overflow-wrap:anywhere}
 `;
 
-function installPage(release: Release | null, origin: string): string {
+function installPage(release: Release | null, origin: string, language: Language): string {
+  const text = installText(language);
   const download =
     release === null
-      ? "<p>Todavía no hay una versión publicada.</p>"
-      : `<a class="b" href="${APK_PATH}">Descargar para Android</a>
-<p class="s">Versión ${escapeHtml(release.version)}, ${Math.round(release.size / 1e6)} MB. Android 12 o superior, 64 bits (arm64).</p>`;
+      ? `<p>${text.noRelease}</p>`
+      : `<a class="b" href="${APK_PATH}">${text.download}</a>
+<p class="s">${text.version(escapeHtml(release.version), Math.round(release.size / 1e6))}</p>`;
   const verify =
     release === null
       ? ""
-      : `<h2>Comprobar la descarga</h2>
-<p>SHA-256 del archivo:</p>
+      : `<h2>${text.verifyTitle}</h2>
+<p>${text.fileHash}</p>
 <pre>${groupHex(release.sha256)}</pre>
-<p>SHA-256 del certificado de firma:</p>
+<p>${text.certHash}</p>
 <pre>${groupHex(release.certSha256)}</pre>`;
   return `<!doctype html>
-<html lang="es">
+<html lang="${language}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex">
-<title>Countersign para Android</title>
+<title>${text.title}</title>
 <style>${STYLE}</style>
 </head>
 <body>
 <main>
 ${ICON}
 <h1>Countersign</h1>
-<p>Tu agente pide un secreto o una aprobación desde el PC. Tú respondes en el celular con tu huella.</p>
+<p>${text.intro}</p>
 ${download}
-<h2>Instalar y emparejar</h2>
+<h2>${text.installTitle}</h2>
 <ol>
-<li>Abre el archivo descargado. Si Android lo pide, permite instalar apps desde tu navegador.</li>
-<li>En el PC, ejecuta:<pre>csign emparejar --url ${escapeHtml(origin)}</pre></li>
-<li>En la app, escanea el código QR y escribe en el PC los 6 dígitos que muestra el celular.</li>
+<li>${text.openFile}</li>
+<li>${text.showQr}<pre>csign emparejar --url ${escapeHtml(origin)}</pre></li>
+<li>${text.scan}</li>
 </ol>
-<p class="s">Si ya la tienes instalada, se actualiza encima y conserva el emparejamiento y tus credenciales.</p>
+<p class="s">${text.update}</p>
 ${verify}
 </main>
 </body>

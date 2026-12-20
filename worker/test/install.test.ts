@@ -1,5 +1,6 @@
 import { env } from "cloudflare:test";
 import { beforeEach, describe, expect, it } from "vitest";
+import { installText, pickLanguage, type Language } from "../src/install-text";
 import { parseRelease, RELEASE_KEY } from "../src/install";
 import { api } from "./helpers";
 
@@ -11,6 +12,8 @@ const release = {
   sha256: "ab".repeat(32),
   certSha256: "cd".repeat(32),
 };
+
+const SPANISH = { headers: { "accept-language": "es-CL,es;q=0.9" } };
 
 function bucket(): R2Bucket {
   if (env.DOWNLOADS === undefined) throw new Error("falta DOWNLOADS");
@@ -28,7 +31,7 @@ describe("instalación", () => {
   });
 
   it("sin versión publicada lo dice y no ofrece descarga", async () => {
-    const page = await api("/");
+    const page = await api("/", SPANISH);
     expect(page.status).toBe(200);
     const html = await page.text();
     expect(html).toContain("Todavía no hay una versión publicada");
@@ -38,7 +41,7 @@ describe("instalación", () => {
 
   it("muestra versión, huellas y el comando con su propio origen", async () => {
     await publish();
-    const page = await api("/");
+    const page = await api("/", SPANISH);
     expect(page.headers.get("content-type")).toBe("text/html; charset=utf-8");
     expect(page.headers.get("content-security-policy")).toContain("default-src 'none'");
     expect(page.headers.get("x-content-type-options")).toBe("nosniff");
@@ -48,6 +51,33 @@ describe("instalación", () => {
     expect(html.replaceAll(" ", "")).toContain(release.sha256);
     expect(html.replaceAll(" ", "")).toContain(release.certSha256);
     expect(html).toContain("csign emparejar --url https://worker.test<");
+  });
+
+  it("responde en el idioma del navegador", async () => {
+    const cases: [string | null, Language][] = [
+      [null, "en"],
+      ["", "en"],
+      ["fr-FR,de;q=0.8", "en"],
+      ["pt-BR,pt;q=0.9,en;q=0.8", "pt"],
+      ["es-419", "es"],
+      ["en;q=0.5, ES;q=0.9", "es"],
+      ["es;q=0, pt;q=0.1", "pt"],
+      ["constructor,__proto__", "en"],
+    ];
+    for (const [header, language] of cases) expect(pickLanguage(header)).toBe(language);
+    await publish();
+    for (const language of ["es", "en", "pt"] as const) {
+      const page = await api("/", { headers: { "accept-language": language } });
+      expect(page.headers.get("content-language")).toBe(language);
+      expect(page.headers.get("vary")).toBe("accept-language");
+      const html = await page.text();
+      expect(html).toContain(`<html lang="${language}">`);
+      const text = installText(language);
+      for (const value of Object.values(text)) {
+        if (typeof value === "string" && value !== text.noRelease) expect(html).toContain(value);
+      }
+      expect(html).toContain(text.version("1.2.3", 0));
+    }
   });
 
   it("entrega el APK completo, por partes y solo las cabeceras", async () => {
@@ -93,7 +123,7 @@ describe("instalación", () => {
       expect(parseRelease(bad)).toBeNull();
     }
     await publish({ ...release, version: "<b>1</b>" });
-    expect(await (await api("/")).text()).toContain("Todavía no hay una versión publicada");
+    expect(await (await api("/", SPANISH)).text()).toContain("Todavía no hay una versión publicada");
     expect((await api("/countersign.apk")).status).toBe(404);
   });
 });
