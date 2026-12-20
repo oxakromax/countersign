@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -21,6 +22,7 @@ import (
 	"github.com/oxakromax/countersign/cli/internal/agent"
 	"github.com/oxakromax/countersign/cli/internal/config"
 	"github.com/oxakromax/countersign/cli/internal/desktop"
+	"github.com/oxakromax/countersign/cli/internal/envrules"
 	"github.com/oxakromax/countersign/cli/internal/pairing"
 	"github.com/oxakromax/countersign/cli/internal/proc"
 	"github.com/oxakromax/countersign/cli/internal/protocol"
@@ -411,7 +413,7 @@ Pide de 1 a 8 campos y, solo si se aprueba, ejecuta el comando.
 --env pide un secreto y lo entrega por variable de entorno.
 --texto pide un texto visible y lo entrega por variable de entorno.
 --stdin (máximo uno, campo STDIN) entrega su secreto por la entrada estándar.
-Sin --stdin, el comando recibe /dev/null como entrada estándar.
+Sin --stdin, el comando recibe una entrada estándar vacía.
 @credencial sugiere usar una credencial guardada en el celular; no se admiten
 valores literales. La vigencia de --vence debe estar entre 30s y 15m.
 El motivo, los argumentos, la carpeta y las etiquetas deben ser UTF-8 válido.
@@ -428,7 +430,7 @@ func (a *app) printAprobarHelp(w io.Writer) {
 
 Pide una aprobación sin campos. Si se indica un comando, lo ejecuta al aprobar;
 sin comando, sale con 0 si se aprueba y 120 si se rechaza. El comando recibe
-/dev/null como entrada estándar. Se verifica el SHA-256 del ejecutable al pedir
+una entrada estándar vacía. Se verifica el SHA-256 del ejecutable al pedir
 y antes de ejecutar. La vigencia de --vence debe estar entre 30s y 15m.
 
 Con --comprobante no ejecuta el comando: solo lo muestra en el celular y, al
@@ -508,7 +510,7 @@ func stdinIsPipeOrFile(in io.Reader) bool {
 
 func (a *app) warnStdinDiscarded() {
 	if stdinIsPipeOrFile(a.streams.In) {
-		fmt.Fprintln(a.streams.Err, "Aviso: sin --stdin, el comando no recibirá la entrada estándar de csign (se usará /dev/null); lo que entra por stdin no se ve en el celular.")
+		fmt.Fprintln(a.streams.Err, "Aviso: sin --stdin, el comando no recibirá la entrada estándar de csign (recibirá una vacía); lo que entra por stdin no se ve en el celular.")
 	}
 }
 
@@ -541,6 +543,24 @@ func hashExecutable(path string) ([32]byte, error) {
 	}
 	copy(out[:], h.Sum(nil))
 	return out, nil
+}
+
+// safeForBatch reports whether path with args runs exactly as shown on the
+// phone. Windows runs .bat and .cmd files through cmd.exe, which interprets
+// these characters even when they are quoted, so an argument could run another
+// command.
+func safeForBatch(path string, args []string) bool {
+	switch strings.ToLower(filepath.Ext(strings.TrimRight(path, ". "))) {
+	case ".bat", ".cmd":
+	default:
+		return true
+	}
+	for _, s := range append([]string{path}, args...) {
+		if strings.ContainsAny(s, "\"%&|<>^!\r\n") {
+			return false
+		}
+	}
+	return true
 }
 
 func (a *app) executeRequest(opts requestOptions) int {
@@ -578,6 +598,9 @@ func (a *app) executeRequest(opts requestOptions) int {
 		if !utf8.ValidString(resolved) {
 			return a.fail(ExitUsage, "La ruta del comando no es UTF-8 válida.")
 		}
+		if runtime.GOOS == "windows" && !safeForBatch(resolved, opts.cmd[1:]) {
+			return a.fail(ExitUsage, "%q es un script de cmd.exe y sus argumentos tienen caracteres que cmd.exe interpreta (\" %% & | < > ^ ! o saltos de línea). Ejecuta el programa directamente (por ejemplo, node).", opts.cmd[0])
+		}
 		exeHash, err = hashExecutable(resolved)
 		if err != nil {
 			return a.fail(ExitVerification, "No se puede leer el ejecutable para calcular su huella; no se pidió nada.")
@@ -589,7 +612,14 @@ func (a *app) executeRequest(opts requestOptions) int {
 	requester := proc.DetectRequester(a.deps.ProcRoot, os.Getpid())
 
 	inputs := make([]protocol.Input, len(opts.inputs))
+	names := make(map[string]bool, len(opts.inputs))
 	for i, in := range opts.inputs {
+		// On Windows TOKEN and Token are the same variable.
+		if folded := envrules.FoldName(in.Name); names[folded] {
+			return a.fail(ExitUsage, "Los campos de la solicitud no son válidos.")
+		} else {
+			names[folded] = true
+		}
 		inputs[i] = protocol.Input{Name: in.Name, Label: in.Label, Type: in.Type, Saved: in.Saved}
 	}
 	if !protocol.ValidInputs(inputs) {

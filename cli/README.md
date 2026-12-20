@@ -108,7 +108,7 @@ imprime por stdout un objeto JSON `{"NOMBRE":"valor"}` solo con esos campos.
 Rechaza campos secretos (`--env` o `--stdin`) bajo cualquier forma. Acepta
 `--vence` entre `30s` y `15m` (por omisión `5m`).
 
-Sin `--stdin`, el comando hijo recibe `/dev/null` como entrada estándar (no se le
+Sin `--stdin`, el comando hijo recibe una entrada estándar vacía (no se le
 pasa la entrada de `csign`, porque lo que entra por stdin no se ve en el celular).
 Si la entrada de `csign` es una tubería o un archivo, se avisa por stderr.
 

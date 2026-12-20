@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"runtime"
 	"strings"
 	"time"
 
@@ -18,6 +19,9 @@ import (
 	"github.com/oxakromax/countersign/cli/internal/worker"
 	"golang.org/x/term"
 )
+
+// Version is set when building a release (see scripts/publicar-csign.sh).
+var Version = "desarrollo"
 
 // Exit codes documented in README.md.
 const (
@@ -188,8 +192,17 @@ func Run(args []string, streams Streams, deps *Deps) int {
 		return ExitUsage
 	}
 	switch args[0] {
+	case "agente", "olvidar", "boveda", "bóveda":
+		if runtime.GOOS != "linux" {
+			return a.fail(ExitUsage, "'csign %s' solo funciona en Linux. En este sistema responde desde el celular.", args[0])
+		}
+	}
+	switch args[0] {
 	case "--help", "-h", "help", "ayuda":
 		a.printMainHelp(a.streams.Out)
+		return ExitOK
+	case "--version", "version", "versión":
+		fmt.Fprintln(a.streams.Out, "csign "+Version)
 		return ExitOK
 	case "emparejar":
 		return a.runPair(args[1:])
@@ -259,6 +272,11 @@ Comandos:
 
   boveda crear|agregar NOMBRE [--texto]|quitar NOMBRE|listar
       Administra la bóveda del escritorio, cifrada con un PIN.
+
+  version
+      Muestra la versión instalada.
+
+'agente', 'olvidar' y 'boveda' solo funcionan en Linux.
 
 Códigos de salida:
   0    éxito (si se ejecuta un comando, se devuelve su código tal cual)

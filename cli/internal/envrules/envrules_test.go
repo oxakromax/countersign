@@ -2,6 +2,7 @@ package envrules
 
 import (
 	"reflect"
+	"runtime"
 	"testing"
 )
 
@@ -25,7 +26,21 @@ func TestDangerousNames(t *testing.T) {
 	}
 }
 
+func TestDestinationsCannotReplaceTheWindowsSystem(t *testing.T) {
+	for _, name := range []string{"ComSpec", "PATHEXT", "windir", "PATH"} {
+		if !IsDangerousDestination(name) {
+			t.Errorf("%q debería rechazarse como destino", name)
+		}
+	}
+	if IsDangerousName("ComSpec") || IsDangerousDestination("TOKEN") {
+		t.Error("ComSpec se hereda y TOKEN se acepta")
+	}
+}
+
 func TestSanitizeInherited(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("rutas de Unix; ver envrules_windows_test.go")
+	}
 	clean, removed, pathChanged := SanitizeInherited([]string{
 		"PATH=/usr/bin::relativo:bin:/bin",
 		"LD_PRELOAD=malo",

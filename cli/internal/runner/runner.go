@@ -43,10 +43,10 @@ func buildEnv(vars []EnvVar, unset []string) ([]string, []string, bool) {
 	base, removed, pathChanged := envrules.SanitizeInherited(os.Environ())
 	filter := make(map[string]bool, len(vars)+len(unset))
 	for _, v := range vars {
-		filter[v.Name] = true
+		filter[envrules.FoldName(v.Name)] = true
 	}
 	for _, name := range unset {
-		filter[name] = true
+		filter[envrules.FoldName(name)] = true
 	}
 	out := make([]string, 0, len(base)+len(vars))
 	for _, kv := range base {
@@ -54,7 +54,7 @@ func buildEnv(vars []EnvVar, unset []string) ([]string, []string, bool) {
 		if i := strings.IndexByte(kv, '='); i >= 0 {
 			name = kv[:i]
 		}
-		if filter[name] {
+		if filter[envrules.FoldName(name)] {
 			continue
 		}
 		out = append(out, kv)

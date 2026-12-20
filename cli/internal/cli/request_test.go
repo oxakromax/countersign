@@ -902,6 +902,7 @@ func TestEstadoYDesemparejar(t *testing.T) {
 	t.Run("sin_emparejar", func(t *testing.T) {
 		keyring.MockInit()
 		t.Setenv("HOME", t.TempDir())
+		t.Setenv("USERPROFILE", os.Getenv("HOME"))
 		res := runCLI(t, []string{"estado"}, &mockTerminal{}, defaultTestDeps())
 		if res.code != ExitUnpaired || !strings.Contains(res.out, "Sin emparejar") {
 			t.Fatalf("estado: %d %q", res.code, res.out)

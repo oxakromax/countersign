@@ -257,13 +257,13 @@ func TestPairWrongCodes(t *testing.T) {
 }
 
 func TestPairCanceledByClosingOrGarbage(t *testing.T) {
-	for _, stage := range []string{"qr", "code", "garbage", "early code", "two codes"} {
+	for _, stage := range []string{"qr", "code", "garbage", "early code", "many codes"} {
 		t.Run(stage, func(t *testing.T) {
 			fake, sock := pairServer(t)
 			app := dialPair(t, sock)
 			p := app.startedQR()
 			var paired protocol.Paired
-			if stage == "code" || stage == "two codes" {
+			if stage == "code" || stage == "many codes" {
 				paired = phoneScans(t, fake, p)
 				app.progress("code")
 			}
@@ -272,10 +272,11 @@ func TestPairCanceledByClosingOrGarbage(t *testing.T) {
 				app.send(`{"op":"status"}`)
 			case "early code":
 				app.send(`{"op":"pair_code","value":"123456"}`)
-			case "two codes":
-				// In one write, so the second arrives before anyone asks for it.
+			case "many codes":
+				// All at once: one arrives before anyone asks for it, or the
+				// attempts run out. Either way the mailbox goes away.
 				code := `{"op":"pair_code","value":"` + wrongCode(paired.SAS) + `"}`
-				app.send(code + "\n" + code)
+				app.send(strings.Join([]string{code, code, code, code}, "\n"))
 			default:
 				_ = app.conn.Close()
 			}

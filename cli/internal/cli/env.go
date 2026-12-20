@@ -16,7 +16,7 @@ func validateInputName(name string) error {
 	if !inputNameRE.MatchString(name) {
 		return errors.New("nombre de campo inválido")
 	}
-	if envrules.IsDangerousName(name) {
+	if envrules.IsDangerousDestination(name) {
 		return errors.New("nombre de campo peligroso o no permitido")
 	}
 	return nil
@@ -28,7 +28,7 @@ func validateEnvName(name string) error {
 	if !inputNameRE.MatchString(name) {
 		return errors.New("nombre de variable de entorno inválido")
 	}
-	if envrules.IsDangerousName(name) {
+	if envrules.IsDangerousDestination(name) {
 		return errors.New("nombre de variable de entorno peligroso o no permitido")
 	}
 	return nil

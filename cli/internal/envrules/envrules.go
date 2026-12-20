@@ -3,7 +3,9 @@
 package envrules
 
 import (
+	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"unicode"
 )
@@ -59,8 +61,32 @@ var dangerousPrefixes = []string{
 	"PNPM_",
 }
 
-// IsDangerousName reports whether name must not be accepted as a destination
-// or inherited by a child command.
+// windowsSystem decides which programs Windows finds and runs. A child needs
+// the inherited values, but a request must not replace them.
+var windowsSystem = map[string]bool{
+	"COMSPEC":      true,
+	"PATHEXT":      true,
+	"PSMODULEPATH": true,
+	"SYSTEMROOT":   true,
+	"WINDIR":       true,
+}
+
+// IsDangerousDestination reports whether a request must not set name.
+func IsDangerousDestination(name string) bool {
+	return IsDangerousName(name) || windowsSystem[strings.ToUpper(name)]
+}
+
+// FoldName returns the form in which two names are the same variable: Windows
+// ignores case (the search path is usually called Path there).
+func FoldName(name string) string {
+	if runtime.GOOS == "windows" {
+		return strings.ToUpper(name)
+	}
+	return name
+}
+
+// IsDangerousName reports whether name must not be inherited by a child
+// command. PATH and a few others are cleaned instead: see SanitizeInherited.
 func IsDangerousName(name string) bool {
 	upper := strings.ToUpper(name)
 	if upper == "NODE_AUTH_TOKEN" || upper == "YARN_NPM_AUTH_TOKEN" {
@@ -88,18 +114,23 @@ func printable(name string) string {
 }
 
 func sanitizePath(value string) (string, bool) {
-	parts := strings.Split(value, ":")
+	const sep = string(os.PathListSeparator)
+	// SplitList also removes the quotes Windows allows around an entry.
+	parts := filepath.SplitList(value)
 	kept := make([]string, 0, len(parts))
 	for _, p := range parts {
 		if p == "" || !filepath.IsAbs(p) {
 			continue
 		}
+		if strings.Contains(p, sep) {
+			p = `"` + p + `"`
+		}
 		kept = append(kept, p)
 	}
-	if len(kept) == len(parts) {
+	if len(kept) > 0 && len(kept) == len(parts) {
 		return value, false
 	}
-	return strings.Join(kept, ":"), true
+	return strings.Join(kept, sep), true
 }
 
 // SanitizeInherited removes dangerous variables from environ and cleans PATH.
@@ -110,7 +141,7 @@ func SanitizeInherited(environ []string) (clean []string, removed []string, path
 	seenRemoved := make(map[string]bool)
 	for _, kv := range environ {
 		name, value, hasValue := strings.Cut(kv, "=")
-		switch name {
+		switch FoldName(name) {
 		case "PATH":
 			if hasValue {
 				newPath, changed := sanitizePath(value)
@@ -118,7 +149,7 @@ func SanitizeInherited(environ []string) (clean []string, removed []string, path
 					pathChanged = true
 					// An empty PATH would make some programs search the current directory.
 					if newPath != "" {
-						clean = append(clean, "PATH="+newPath)
+						clean = append(clean, name+"="+newPath)
 					}
 				} else {
 					clean = append(clean, kv)

@@ -42,6 +42,7 @@ func testEnv(t *testing.T) (string, Options, *fakeSession) {
 	base := t.TempDir()
 	// The agent reads the pairing: never the real one of this user.
 	t.Setenv("HOME", filepath.Join(base, "home"))
+	t.Setenv("USERPROFILE", os.Getenv("HOME"))
 	keyring.MockInit()
 	t.Setenv("XDG_RUNTIME_DIR", base)
 	t.Setenv("XDG_DATA_HOME", filepath.Join(base, "data"))

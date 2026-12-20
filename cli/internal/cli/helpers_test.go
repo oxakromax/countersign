@@ -107,6 +107,7 @@ func newFixture(t *testing.T) *testFixture {
 	keyring.MockInit()
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", os.Getenv("HOME"))
 	fake := fakeworker.New()
 	t.Cleanup(fake.Close)
 	mailbox := protocol.NewID()

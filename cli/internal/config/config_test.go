@@ -10,6 +10,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -21,6 +22,7 @@ func testConfig(t *testing.T) (Config, []byte, []byte, string) {
 	t.Helper()
 	keyring.MockInit()
 	t.Setenv("HOME", t.TempDir())
+	t.Setenv("USERPROFILE", os.Getenv("HOME"))
 	mailbox := protocol.NewID()
 	pair := make([]byte, 32)
 	_, _ = rand.Read(pair)
@@ -67,14 +69,14 @@ func TestSaveLoadConfigMode(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if st.Mode().Perm() != 0o600 {
+	if runtime.GOOS != "windows" && st.Mode().Perm() != 0o600 {
 		t.Fatalf("modo %o, quiero 0600", st.Mode().Perm())
 	}
 	dirSt, err := os.Stat(filepath.Dir(p))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if dirSt.Mode().Perm() != 0o700 {
+	if runtime.GOOS != "windows" && dirSt.Mode().Perm() != 0o700 {
 		t.Fatalf("modo del directorio %o, quiero 0700", dirSt.Mode().Perm())
 	}
 	got, err := LoadConfig()

@@ -101,6 +101,7 @@ func TestE2E(t *testing.T) {
 	}
 	keyring.MockInit()
 	t.Setenv("HOME", t.TempDir())
+	t.Setenv("USERPROFILE", os.Getenv("HOME"))
 
 	uris := make(chan string, 1)
 	codeCh := make(chan string, 1)

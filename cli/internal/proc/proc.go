@@ -1,4 +1,4 @@
-// Package proc inspects /proc to identify which agent (claude, opencode,
+// Package proc inspects the running processes (/proc on Linux) to identify which agent (claude, opencode,
 // antigravity, codex, ...) asked for a secret or approval by walking parent processes.
 package proc
 
@@ -59,6 +59,9 @@ type procInfo struct {
 	comm string
 	ppid int
 	argv []string
+	// started is the creation time, or 0 if unknown (always 0 on Linux, where
+	// orphans get a new parent).
+	started int64
 }
 
 func readProc(root string, pid int) (procInfo, bool) {
@@ -157,14 +160,27 @@ func fallbackName(info procInfo) string {
 // procRoot. It returns the first known agent name found. If none matches, it
 // returns the immediate parent's process name, or "" if unavailable.
 func DetectRequester(procRoot string, pid int) string {
-	if procRoot == "" {
-		procRoot = "/proc"
+	if procRoot == "" || procRoot == systemRoot {
+		return detect(systemReader(), pid)
 	}
+	return detect(dirReader(procRoot), pid)
+}
+
+// systemRoot asks for the processes of this PC instead of a test folder.
+const systemRoot = "/proc"
+
+type reader func(pid int) (procInfo, bool)
+
+func dirReader(root string) reader {
+	return func(pid int) (procInfo, bool) { return readProc(root, pid) }
+}
+
+func detect(read reader, pid int) string {
 	seen := make(map[int]bool)
 	cur := pid
 	firstParent := ""
 	for i := 0; i < 64; i++ {
-		info, ok := readProc(procRoot, cur)
+		info, ok := read(cur)
 		if !ok {
 			break
 		}
@@ -173,8 +189,12 @@ func DetectRequester(procRoot string, pid int) string {
 			break
 		}
 		seen[parent] = true
-		parentInfo, ok := readProc(procRoot, parent)
+		parentInfo, ok := read(parent)
 		if !ok {
+			break
+		}
+		if info.started > 0 && parentInfo.started > info.started {
+			// The real parent ended and Windows gave its number to another process.
 			break
 		}
 		if firstParent == "" {

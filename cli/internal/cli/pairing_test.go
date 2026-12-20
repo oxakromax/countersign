@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -26,6 +27,7 @@ func pairingSetup(t *testing.T) (*fakeworker.Fake, *Deps, *mockTerminal, <-chan 
 	t.Helper()
 	keyring.MockInit()
 	t.Setenv("HOME", t.TempDir())
+	t.Setenv("USERPROFILE", os.Getenv("HOME"))
 	fake := fakeworker.New()
 	t.Cleanup(fake.Close)
 	qrCh := make(chan string, 1)
@@ -184,7 +186,7 @@ func TestPairingSuccess(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if st.Mode().Perm() != 0o600 {
+	if runtime.GOOS != "windows" && st.Mode().Perm() != 0o600 {
 		t.Fatalf("permisos de config %o", st.Mode().Perm())
 	}
 	ident, err := config.LoadIdentity(cfg)
@@ -324,6 +326,7 @@ func TestPairingRequiresInteractiveTerminal(t *testing.T) {
 
 func TestPairingKeyringUnavailable(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
+	t.Setenv("USERPROFILE", os.Getenv("HOME"))
 	keyring.MockInitWithError(errors.New("sin llavero"))
 	fake := fakeworker.New()
 	defer fake.Close()
