@@ -4,7 +4,7 @@ import 'dart:typed_data';
 
 import 'package:cryptography/cryptography.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:vistobueno/protocol/protocol.dart';
+import 'package:countersign/protocol/protocol.dart';
 
 import 'support/fakes.dart';
 
@@ -1026,13 +1026,13 @@ void main() {
       );
       await expectLater(
         parsePairingQr(
-          valid.replaceFirst('vistobueno://', 'https://'),
+          valid.replaceFirst('countersign://', 'https://'),
           allowLocalHttp: false,
         ),
         throwsProtocol(),
       );
       final invalidData =
-          'vistobueno://pair?d=${b64Encode(utf8Bytes('no es json'))}';
+          'countersign://pair?d=${b64Encode(utf8Bytes('no es json'))}';
       await expectLater(
         parsePairingQr(invalidData, allowLocalHttp: false),
         throwsProtocol(),
@@ -1047,7 +1047,7 @@ void main() {
       };
       await expectLater(
         parsePairingQr(
-          'vistobueno://pair?d=${b64Encode(utf8Bytes(jsonEncode(oldFormat)))}',
+          'countersign://pair?d=${b64Encode(utf8Bytes(jsonEncode(oldFormat)))}',
           allowLocalHttp: false,
         ),
         throwsProtocol(),

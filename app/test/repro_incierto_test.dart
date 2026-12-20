@@ -1,9 +1,9 @@
 // Copiar a app/test/. Debe pasar cuando el envío incierto no afirme cosas que la app no sabe.
 import 'package:flutter_test/flutter_test.dart';
-import 'package:vistobueno/protocol/protocol.dart';
-import 'package:vistobueno/services/worker_client.dart';
-import 'package:vistobueno/state/app_controller.dart';
-import 'package:vistobueno/state/stored_state.dart';
+import 'package:countersign/protocol/protocol.dart';
+import 'package:countersign/services/worker_client.dart';
+import 'package:countersign/state/app_controller.dart';
+import 'package:countersign/state/stored_state.dart';
 
 import 'support/fakes.dart';
 
@@ -21,7 +21,7 @@ void main() {
     clock = FakeClock(
       DateTime.fromMillisecondsSinceEpoch(now0 * 1000, isUtc: true),
     );
-    security.storage['vb_state_v1'] = encodeStoredState(
+    security.storage['csign_state_v1'] = encodeStoredState(
       StoredState(
         pairings: <StoredPairing>[testStoredPairing()],
         answered: AnsweredIds(),

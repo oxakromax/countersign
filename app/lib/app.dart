@@ -10,16 +10,16 @@ import 'ui/state_load_views.dart';
 import 'ui/shell.dart';
 import 'ui/theme.dart';
 
-class VistobuenoApp extends StatefulWidget {
-  const VistobuenoApp({super.key, required this.controller});
+class CountersignApp extends StatefulWidget {
+  const CountersignApp({super.key, required this.controller});
 
   final AppController controller;
 
   @override
-  State<VistobuenoApp> createState() => _VistobuenoAppState();
+  State<CountersignApp> createState() => _CountersignAppState();
 }
 
-class _VistobuenoAppState extends State<VistobuenoApp>
+class _CountersignAppState extends State<CountersignApp>
     with WidgetsBindingObserver {
   final GlobalKey<NavigatorState> _navigatorKey = GlobalKey<NavigatorState>();
   final GlobalKey<ScaffoldMessengerState> _messengerKey =
@@ -82,12 +82,12 @@ class _VistobuenoAppState extends State<VistobuenoApp>
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'Visto Bueno',
+      title: 'Countersign',
       debugShowCheckedModeBanner: false,
       navigatorKey: _navigatorKey,
       scaffoldMessengerKey: _messengerKey,
-      theme: buildVbTheme(Brightness.light),
-      darkTheme: buildVbTheme(Brightness.dark),
+      theme: buildCsTheme(Brightness.light),
+      darkTheme: buildCsTheme(Brightness.dark),
       themeMode: ThemeMode.system,
       locale: const Locale('es', 'CL'),
       supportedLocales: const [Locale('es', 'CL'), Locale('es')],
@@ -99,7 +99,7 @@ class _VistobuenoAppState extends State<VistobuenoApp>
             return Scaffold(
               body: Center(
                 child: Semantics(
-                  label: 'Cargando vistobueno',
+                  label: 'Cargando countersign',
                   child: const CircularProgressIndicator(),
                 ),
               ),

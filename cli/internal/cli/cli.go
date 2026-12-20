@@ -1,4 +1,4 @@
-// Package cli implements the vb command line interface.
+// Package cli implements the csign command line interface.
 package cli
 
 import (
@@ -11,10 +11,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/oxakromax/vistobueno/cli/internal/agent"
-	"github.com/oxakromax/vistobueno/cli/internal/config"
-	"github.com/oxakromax/vistobueno/cli/internal/desktop"
-	"github.com/oxakromax/vistobueno/cli/internal/worker"
+	"github.com/oxakromax/countersign/cli/internal/agent"
+	"github.com/oxakromax/countersign/cli/internal/config"
+	"github.com/oxakromax/countersign/cli/internal/desktop"
+	"github.com/oxakromax/countersign/cli/internal/worker"
 	"golang.org/x/term"
 )
 
@@ -60,7 +60,7 @@ type Deps struct {
 	// NoticeDelay retrasa el aviso de escritorio cuando todo lo pedido son
 	// credenciales guardadas, que el celular puede entregar solo. 0 = sin espera.
 	NoticeDelay time.Duration
-	// Agent habla con el proceso local `vb agente`. Nil significa sin agente.
+	// Agent habla con el proceso local `csign agente`. Nil significa sin agente.
 	Agent AgentClient
 	// Local muestra la ventana de aprobación del escritorio. Nil significa sin ventana.
 	Local LocalApprover
@@ -209,19 +209,19 @@ func Run(args []string, streams Streams, deps *Deps) int {
 	case "boveda", "bóveda":
 		return agent.RunBoveda(context.Background(), args[1:], a.streams.In, a.streams.Out, a.streams.Err)
 	default:
-		return a.fail(ExitUsage, "comando desconocido. Usa 'vb --help'.")
+		return a.fail(ExitUsage, "comando desconocido. Usa 'csign --help'.")
 	}
 }
 
 func (a *app) printMainHelp(w io.Writer) {
-	fmt.Fprint(w, `Uso: vb <comando> [opciones]
+	fmt.Fprint(w, `Uso: csign <comando> [opciones]
 
 Comandos:
   emparejar --url URL
       Crea el buzón, muestra el QR y espera la oferta del celular. Publica la
       revelación y pide escribir el código de 6 dígitos que muestra el celular
       (nunca muestra el del PC); tras 3 intentos fallidos borra el buzón.
-      El token de inscripción se lee de VB_ENROLL_TOKEN o se pide oculto.
+      El token de inscripción se lee de CSIGN_ENROLL_TOKEN o se pide oculto.
 
   pedir --motivo TEXTO [--env NOMBRE[=@credencial]]... [--texto NOMBRE[=@credencial]]...
         [--stdin[=@credencial]] [--etiqueta NOMBRE=descripción]... [--vence 5m] -- comando args...
@@ -254,7 +254,7 @@ Comandos:
       solicitudes de este PC también se pueden responder en una ventana.
 
   olvidar [--buzon BUZON]
-      Borra los valores recordados por 'vb agente'.
+      Borra los valores recordados por 'csign agente'.
 
   boveda crear|agregar NOMBRE [--texto]|quitar NOMBRE|listar
       Administra la bóveda del escritorio, cifrada con un PIN.

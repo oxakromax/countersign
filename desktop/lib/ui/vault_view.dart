@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../agent/models.dart';
-import '../state/vb_controller.dart';
+import '../state/csign_controller.dart';
 import 'common.dart';
 import 'theme.dart';
 
@@ -12,7 +12,7 @@ class VaultView extends StatefulWidget {
     required this.onGoHome,
   });
 
-  final VbController controller;
+  final CsignController controller;
   final VoidCallback onGoHome;
 
   @override
@@ -29,7 +29,7 @@ class _VaultViewState extends State<VaultView> {
   String? _error;
   bool _busy = false;
 
-  VbController get controller => widget.controller;
+  CsignController get controller => widget.controller;
 
   @override
   void dispose() {
@@ -95,7 +95,7 @@ class _VaultViewState extends State<VaultView> {
   }
 
   Future<void> _confirmRemove(VaultEntry entry) async {
-    final colors = VbColors.of(context);
+    final colors = CsColors.of(context);
     final safeName = escapeUntrusted(entry.name);
     final confirmed = await showDialog<bool>(
       context: context,
@@ -149,27 +149,27 @@ class _VaultViewState extends State<VaultView> {
     return ListenableBuilder(
       listenable: controller,
       builder: (context, _) {
-        final colors = VbColors.of(context);
+        final colors = CsColors.of(context);
         if (!controller.vaultOpen) {
           return Center(
             child: SingleChildScrollView(
-              padding: const EdgeInsets.all(VbSpace.screenPadding),
+              padding: const EdgeInsets.all(CsSpace.screenPadding),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   Icon(Icons.lock_outline, size: 48, color: colors.secondary),
-                  const SizedBox(height: VbSpace.s16),
+                  const SizedBox(height: CsSpace.s16),
                   Text(
                     'La bóveda está cerrada',
-                    style: VbType.title.copyWith(color: colors.text),
+                    style: CsType.title.copyWith(color: colors.text),
                   ),
-                  const SizedBox(height: VbSpace.s8),
+                  const SizedBox(height: CsSpace.s8),
                   Text(
                     'Ábrela desde Inicio para ver y administrar sus entradas.',
                     textAlign: TextAlign.center,
-                    style: VbType.body.copyWith(color: colors.secondary),
+                    style: CsType.body.copyWith(color: colors.secondary),
                   ),
-                  const SizedBox(height: VbSpace.s20),
+                  const SizedBox(height: CsSpace.s20),
                   OutlinedButton(
                     key: const ValueKey('vault-go-home'),
                     onPressed: widget.onGoHome,
@@ -183,10 +183,10 @@ class _VaultViewState extends State<VaultView> {
         final entries = controller.entries;
         return ListView(
           padding: const EdgeInsets.fromLTRB(
-            VbSpace.screenPadding,
-            VbSpace.s12,
-            VbSpace.screenPadding,
-            VbSpace.s24,
+            CsSpace.screenPadding,
+            CsSpace.s12,
+            CsSpace.screenPadding,
+            CsSpace.s24,
           ),
           children: [
             Row(
@@ -194,7 +194,7 @@ class _VaultViewState extends State<VaultView> {
                 Expanded(
                   child: Text(
                     'Entradas de la bóveda',
-                    style: VbType.title.copyWith(color: colors.text),
+                    style: CsType.title.copyWith(color: colors.text),
                   ),
                 ),
                 IconButton(
@@ -205,17 +205,17 @@ class _VaultViewState extends State<VaultView> {
                 ),
               ],
             ),
-            const SizedBox(height: VbSpace.s8),
+            const SizedBox(height: CsSpace.s8),
             if (entries.isEmpty)
-              const VbCard(
+              const CsCard(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text('La bóveda no tiene entradas.'),
-                    SizedBox(height: VbSpace.s4),
+                    SizedBox(height: CsSpace.s4),
                     Text(
                       'Agrega una abajo para usarla en las solicitudes.',
-                      style: VbType.secondary,
+                      style: CsType.secondary,
                     ),
                   ],
                 ),
@@ -223,14 +223,14 @@ class _VaultViewState extends State<VaultView> {
             else
               for (final entry in entries)
                 Padding(
-                  padding: const EdgeInsets.only(bottom: VbSpace.s10),
-                  child: VbCard(
+                  padding: const EdgeInsets.only(bottom: CsSpace.s10),
+                  child: CsCard(
                     key: ValueKey('vault-entry-${entry.name}'),
                     padding: const EdgeInsets.fromLTRB(
-                      VbSpace.s14,
-                      VbSpace.s8,
-                      VbSpace.s4,
-                      VbSpace.s8,
+                      CsSpace.s14,
+                      CsSpace.s8,
+                      CsSpace.s4,
+                      CsSpace.s8,
                     ),
                     child: Row(
                       children: [
@@ -241,20 +241,20 @@ class _VaultViewState extends State<VaultView> {
                           size: 20,
                           color: colors.primary,
                         ),
-                        const SizedBox(width: VbSpace.s10),
+                        const SizedBox(width: CsSpace.s10),
                         Expanded(
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               UntrustedText(
                                 entry.name,
-                                style: VbType.monoBody.copyWith(
+                                style: CsType.monoBody.copyWith(
                                   color: colors.text,
                                 ),
                               ),
                               Text(
                                 entry.isSecret ? 'Secreto' : 'Texto',
-                                style: VbType.secondary.copyWith(
+                                style: CsType.secondary.copyWith(
                                   color: colors.secondary,
                                 ),
                               ),
@@ -271,16 +271,16 @@ class _VaultViewState extends State<VaultView> {
                     ),
                   ),
                 ),
-            const SizedBox(height: VbSpace.s18),
-            VbCard(
+            const SizedBox(height: CsSpace.s18),
+            CsCard(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   Text(
                     'Agregar a la bóveda',
-                    style: VbType.cardTitle.copyWith(color: colors.text),
+                    style: CsType.cardTitle.copyWith(color: colors.text),
                   ),
-                  const SizedBox(height: VbSpace.s12),
+                  const SizedBox(height: CsSpace.s12),
                   TextField(
                     key: const ValueKey('vault-name'),
                     controller: _nameController,
@@ -295,12 +295,12 @@ class _VaultViewState extends State<VaultView> {
                       errorText: _nameError,
                     ),
                   ),
-                  const SizedBox(height: VbSpace.s14),
+                  const SizedBox(height: CsSpace.s14),
                   Text(
                     'Tipo',
-                    style: VbType.label.copyWith(color: colors.secondary),
+                    style: CsType.label.copyWith(color: colors.secondary),
                   ),
-                  const SizedBox(height: VbSpace.s6),
+                  const SizedBox(height: CsSpace.s6),
                   SegmentedButton<String>(
                     key: const ValueKey('vault-type'),
                     segments: const <ButtonSegment<String>>[
@@ -326,7 +326,7 @@ class _VaultViewState extends State<VaultView> {
                             }
                           },
                   ),
-                  const SizedBox(height: VbSpace.s14),
+                  const SizedBox(height: CsSpace.s14),
                   TextField(
                     key: const ValueKey('vault-value'),
                     controller: _valueController,
@@ -340,14 +340,14 @@ class _VaultViewState extends State<VaultView> {
                     ),
                   ),
                   if (_error != null) ...[
-                    const SizedBox(height: VbSpace.s10),
+                    const SizedBox(height: CsSpace.s10),
                     Text(
                       _error!,
                       key: const ValueKey('vault-error'),
-                      style: VbType.secondary.copyWith(color: colors.bad),
+                      style: CsType.secondary.copyWith(color: colors.bad),
                     ),
                   ],
-                  const SizedBox(height: VbSpace.s16),
+                  const SizedBox(height: CsSpace.s16),
                   FilledButton(
                     key: const ValueKey('vault-add'),
                     onPressed: _busy ? null : _add,

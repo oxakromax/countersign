@@ -1,7 +1,7 @@
 import type { Env } from "./mailbox";
 
 /** Ruta fija del APK vigente; el objeto real cambia de nombre en cada versión. */
-export const APK_PATH = "/vistobueno.apk";
+export const APK_PATH = "/countersign.apk";
 export const RELEASE_KEY = "publicado.json";
 
 const MAX_RELEASE_BYTES = 4096;
@@ -21,7 +21,7 @@ function isHex256(value: unknown): value is string {
 export function parseRelease(value: unknown): Release | null {
   if (typeof value !== "object" || value === null) return null;
   const { key, version, size, sha256, certSha256 } = value as Record<string, unknown>;
-  if (typeof key !== "string" || !/^vistobueno-[0-9A-Za-z.-]{1,80}\.apk$/.test(key)) return null;
+  if (typeof key !== "string" || !/^countersign-[0-9A-Za-z.-]{1,80}\.apk$/.test(key)) return null;
   if (typeof version !== "string" || !/^[0-9]+(\.[0-9]+){1,3}$/.test(version)) return null;
   if (typeof size !== "number" || !Number.isSafeInteger(size) || size <= 0) return null;
   if (!isHex256(sha256) || !isHex256(certSha256)) return null;
@@ -81,7 +81,7 @@ async function serveApk(
 ): Promise<Response> {
   const headers = new Headers(baseHeaders);
   headers.set("content-type", "application/vnd.android.package-archive");
-  headers.set("content-disposition", `attachment; filename="vistobueno-${release.version}.apk"`);
+  headers.set("content-disposition", `attachment; filename="countersign-${release.version}.apk"`);
   headers.set("accept-ranges", "bytes");
 
   if (request.method === "HEAD") {
@@ -184,19 +184,19 @@ function installPage(release: Release | null, origin: string): string {
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex">
-<title>Visto Bueno para Android</title>
+<title>Countersign para Android</title>
 <style>${STYLE}</style>
 </head>
 <body>
 <main>
 ${ICON}
-<h1>Visto Bueno</h1>
+<h1>Countersign</h1>
 <p>Tu agente pide un secreto o una aprobación desde el PC. Tú respondes en el celular con tu huella.</p>
 ${download}
 <h2>Instalar y emparejar</h2>
 <ol>
 <li>Abre el archivo descargado. Si Android lo pide, permite instalar apps desde tu navegador.</li>
-<li>En el PC, ejecuta:<pre>vb emparejar --url ${escapeHtml(origin)}</pre></li>
+<li>En el PC, ejecuta:<pre>csign emparejar --url ${escapeHtml(origin)}</pre></li>
 <li>En la app, escanea el código QR y escribe en el PC los 6 dígitos que muestra el celular.</li>
 </ol>
 <p class="s">Si ya la tienes instalada, se actualiza encima y conserva el emparejamiento y tus credenciales.</p>

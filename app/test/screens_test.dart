@@ -4,19 +4,19 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:vistobueno/app.dart';
-import 'package:vistobueno/protocol/protocol.dart';
-import 'package:vistobueno/services/push_service.dart';
-import 'package:vistobueno/services/security_service.dart';
-import 'package:vistobueno/services/worker_client.dart';
-import 'package:vistobueno/state/app_controller.dart';
-import 'package:vistobueno/state/stored_state.dart';
-import 'package:vistobueno/ui/credentials_screen.dart';
-import 'package:vistobueno/ui/home_screen.dart';
-import 'package:vistobueno/ui/pair_screen.dart';
-import 'package:vistobueno/ui/request_screen.dart';
-import 'package:vistobueno/ui/settings_screen.dart';
-import 'package:vistobueno/ui/theme.dart';
+import 'package:countersign/app.dart';
+import 'package:countersign/protocol/protocol.dart';
+import 'package:countersign/services/push_service.dart';
+import 'package:countersign/services/security_service.dart';
+import 'package:countersign/services/worker_client.dart';
+import 'package:countersign/state/app_controller.dart';
+import 'package:countersign/state/stored_state.dart';
+import 'package:countersign/ui/credentials_screen.dart';
+import 'package:countersign/ui/home_screen.dart';
+import 'package:countersign/ui/pair_screen.dart';
+import 'package:countersign/ui/request_screen.dart';
+import 'package:countersign/ui/settings_screen.dart';
+import 'package:countersign/ui/theme.dart';
 
 import 'support/fakes.dart';
 
@@ -58,7 +58,7 @@ Future<ScreenHarness> makeHarness({
   final push = FakePushService();
   final clock = FakeClock(clockFrom(nowSeconds));
   if (preload) {
-    security.storage['vb_state_v1'] = encodeStoredState(
+    security.storage['csign_state_v1'] = encodeStoredState(
       StoredState(
         pairings: pairings ?? <StoredPairing>[testStoredPairing()],
         pendingPairings: pendingPairings,
@@ -135,7 +135,7 @@ void setViewport(WidgetTester tester, Size size) {
 }
 
 Future<void> pumpApp(WidgetTester tester, AppController controller) async {
-  await tester.pumpWidget(VistobuenoApp(controller: controller));
+  await tester.pumpWidget(CountersignApp(controller: controller));
   await tester.pump();
   await tester.pumpAndSettle();
 }
@@ -148,7 +148,7 @@ Future<void> pumpScreen(
 }) async {
   await tester.pumpWidget(
     MaterialApp(
-      theme: buildVbTheme(brightness),
+      theme: buildCsTheme(brightness),
       locale: const Locale('es', 'CL'),
       supportedLocales: const [Locale('es', 'CL'), Locale('es')],
       localizationsDelegates: GlobalMaterialLocalizations.delegates,
@@ -1051,7 +1051,7 @@ void main() {
       var currentQr = makeQr();
       await tester.pumpWidget(
         MaterialApp(
-          theme: buildVbTheme(Brightness.light),
+          theme: buildCsTheme(Brightness.light),
           home: Builder(
             builder: (context) => Center(
               child: ElevatedButton(
@@ -1170,7 +1170,7 @@ void main() {
     var currentQr = 'no-es-un-qr';
     await tester.pumpWidget(
       MaterialApp(
-        theme: buildVbTheme(Brightness.light),
+        theme: buildCsTheme(Brightness.light),
         home: PairScreen(
           controller: h.controller,
           scannerBuilder: (context, onDetected) => ElevatedButton(
@@ -2147,7 +2147,7 @@ void main() {
       );
       expect(find.byKey(const ValueKey('retry-load-button')), findsOneWidget);
       expect(find.byKey(const ValueKey('reset-load-button')), findsOneWidget);
-      final storageBefore = h.security.storage['vb_state_v1'];
+      final storageBefore = h.security.storage['csign_state_v1'];
       expect(storageBefore, isNotNull);
 
       h.security.failRead = false;
@@ -2159,10 +2159,11 @@ void main() {
       );
       expect(h.controller.stateLoadFailed, isFalse);
       expect(h.controller.pairings, hasLength(1));
-      expect(h.security.storage['vb_state_v1'], storageBefore);
+      expect(h.security.storage['csign_state_v1'], storageBefore);
       await cleanup(tester, h.controller);
 
-      final security = FakeSecurityService()..storage['vb_state_v1'] = '{roto';
+      final security = FakeSecurityService()
+        ..storage['csign_state_v1'] = '{roto';
       final clock = FakeClock(clockFrom(baseNow));
       final corrupt = AppController(
         security: security,
@@ -3099,7 +3100,7 @@ void main() {
       );
       await scrollAndTap(tester, find.text('Cancelar'));
       expect(h.controller.stateLoadFailed, isTrue);
-      expect(h.security.storage.containsKey('vb_state_v1'), isTrue);
+      expect(h.security.storage.containsKey('csign_state_v1'), isTrue);
       await scrollAndTap(
         tester,
         find.byKey(const ValueKey('reset-load-button')),
@@ -3110,7 +3111,7 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(h.controller.stateLoadFailed, isFalse);
-      expect(h.security.storage.containsKey('vb_state_v1'), isFalse);
+      expect(h.security.storage.containsKey('csign_state_v1'), isFalse);
       expect(h.security.deleteKeyCalls, 1);
       await cleanup(tester, h.controller);
     },

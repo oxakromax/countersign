@@ -1,12 +1,12 @@
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:vistobueno/protocol/protocol.dart';
-import 'package:vistobueno/services/push_service.dart';
-import 'package:vistobueno/services/security_service.dart';
-import 'package:vistobueno/services/worker_client.dart';
-import 'package:vistobueno/state/app_controller.dart';
-import 'package:vistobueno/state/stored_state.dart';
+import 'package:countersign/protocol/protocol.dart';
+import 'package:countersign/services/push_service.dart';
+import 'package:countersign/services/security_service.dart';
+import 'package:countersign/services/worker_client.dart';
+import 'package:countersign/state/app_controller.dart';
+import 'package:countersign/state/stored_state.dart';
 
 import 'support/fakes.dart';
 
@@ -54,7 +54,7 @@ Future<V2Harness> makeV2Harness({List<StoredPairing>? pairings}) async {
   final worker = FakeWorkerClient();
   final push = FakePushService();
   final clock = FakeClock(clockFrom(baseNow));
-  security.storage['vb_state_v1'] = encodeStoredState(
+  security.storage['csign_state_v1'] = encodeStoredState(
     StoredState(
       pairings: pairings ?? <StoredPairing>[testStoredPairing()],
       answered: AnsweredIds(),
@@ -362,7 +362,7 @@ void main() {
         spkiB64,
       );
       final stored = StoredState.decode(
-        h.security.storage['vb_state_v1']!,
+        h.security.storage['csign_state_v1']!,
         nowSeconds: h.now,
       );
       expect(stored.pairings.single.deliveredAutoKey, spkiB64);
@@ -668,7 +668,7 @@ void main() {
     expect(h.security.autoKeys.containsKey(testMailbox), isFalse);
     expect(h.security.deleteAutoKeyCalls, 1);
     final stored = StoredState.decode(
-      h.security.storage['vb_state_v1']!,
+      h.security.storage['csign_state_v1']!,
       nowSeconds: h.now,
     );
     expect(stored.pairings.single.credentials.single.autoRule, isNull);
@@ -779,7 +779,7 @@ void main() {
       );
       expect(h.controller.autoRuleFor(testMailbox, 'npm-publicar'), isNotNull);
       expect(
-        h.security.storage['vb_state_v1']!.contains('valor-nunca-en-claro'),
+        h.security.storage['csign_state_v1']!.contains('valor-nunca-en-claro'),
         isFalse,
       );
       h.controller.dispose();
@@ -812,7 +812,7 @@ void main() {
           ),
         ],
       );
-      security.storage['vb_state_v1'] = encodeStoredState(
+      security.storage['csign_state_v1'] = encodeStoredState(
         StoredState(
           pairings: <StoredPairing>[pairing],
           answered: AnsweredIds(),
@@ -873,7 +873,7 @@ void main() {
       final push2 = FakePushService();
       final clock2 = FakeClock(clockFrom(baseNow));
       final spki2 = await security2.ensureAutoKey(mailbox: testMailbox);
-      security2.storage['vb_state_v1'] = encodeStoredState(
+      security2.storage['csign_state_v1'] = encodeStoredState(
         StoredState(
           pairings: <StoredPairing>[
             testStoredPairing(

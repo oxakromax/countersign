@@ -1,4 +1,4 @@
-// Package worker implements the HTTP client for the vistobueno Worker API.
+// Package worker implements the HTTP client for the countersign Worker API.
 // It enforces HTTPS (except loopback), refuses redirects, bounds timeouts and
 // response sizes, and retries with increasing backoff only safe GET requests.
 package worker
@@ -18,7 +18,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/oxakromax/vistobueno/cli/internal/protocol"
+	"github.com/oxakromax/countersign/cli/internal/protocol"
 )
 
 const (

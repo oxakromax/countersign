@@ -1,12 +1,12 @@
 [Unit]
-Description=Agente local de Visto Bueno
+Description=Agente local de Countersign
 # Vive con la sesión gráfica: al cerrarla se borra lo que recordaba.
 PartOf=graphical-session.target
 After=graphical-session.target
 
 [Service]
 Type=simple
-ExecStart=%h/.local/bin/vb agente iniciar
+ExecStart=%h/.local/bin/csign agente iniciar
 Restart=on-failure
 RestartSec=2
 

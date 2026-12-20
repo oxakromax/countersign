@@ -15,8 +15,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oxakromax/vistobueno/cli/internal/config"
-	"github.com/oxakromax/vistobueno/cli/internal/protocol"
+	"github.com/oxakromax/countersign/cli/internal/config"
+	"github.com/oxakromax/countersign/cli/internal/protocol"
 	"github.com/zalando/go-keyring"
 )
 
@@ -29,11 +29,11 @@ type helperKeyring struct {
 // TestCLIHelper is re-executed as a subprocess by signal tests. It uses a
 // mocked keyring so the real PC keyring is never touched.
 func TestCLIHelper(t *testing.T) {
-	if os.Getenv("VB_TEST_HELPER") != "1" {
+	if os.Getenv("CSIGN_TEST_HELPER") != "1" {
 		return
 	}
 	keyring.MockInit()
-	if raw := os.Getenv("VB_TEST_KEYRING"); raw != "" {
+	if raw := os.Getenv("CSIGN_TEST_KEYRING"); raw != "" {
 		var kr helperKeyring
 		if err := json.Unmarshal([]byte(raw), &kr); err != nil {
 			fmt.Fprintln(os.Stderr, "helper keyring json")
@@ -51,7 +51,7 @@ func TestCLIHelper(t *testing.T) {
 		}
 	}
 	var args []string
-	if err := json.Unmarshal([]byte(os.Getenv("VB_TEST_ARGS")), &args); err != nil {
+	if err := json.Unmarshal([]byte(os.Getenv("CSIGN_TEST_ARGS")), &args); err != nil {
 		fmt.Fprintln(os.Stderr, "helper args json")
 		os.Exit(99)
 	}
@@ -68,7 +68,7 @@ func helperEnv(home string, kr helperKeyring, args []string) []string {
 		if i := strings.IndexByte(kv, '='); i >= 0 {
 			key = kv[:i]
 		}
-		if key == "HOME" || strings.HasPrefix(key, "VB_TEST_") || key == "VB_ENROLL_TOKEN" || isSessionVar(key) {
+		if key == "HOME" || strings.HasPrefix(key, "CSIGN_TEST_") || key == "CSIGN_ENROLL_TOKEN" || isSessionVar(key) {
 			continue
 		}
 		env = append(env, kv)
@@ -76,9 +76,9 @@ func helperEnv(home string, kr helperKeyring, args []string) []string {
 	env = append(env, isolatedSessionEnv(home)...)
 	env = append(env,
 		"HOME="+home,
-		"VB_TEST_HELPER=1",
-		"VB_TEST_KEYRING="+string(krJSON),
-		"VB_TEST_ARGS="+string(argsJSON),
+		"CSIGN_TEST_HELPER=1",
+		"CSIGN_TEST_KEYRING="+string(krJSON),
+		"CSIGN_TEST_ARGS="+string(argsJSON),
 	)
 	return env
 }

@@ -45,8 +45,8 @@ func TestDetectKnownAgents(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			root := t.TempDir()
 			// pid 100 es el proceso actual; su padre 90 es un shell y el abuelo 80 es el agente.
-			writeProc(t, root, 100, 90, "vb", []string{"vb"})
-			writeProc(t, root, 90, 80, "bash", []string{"bash", "-c", "vb pedir"})
+			writeProc(t, root, 100, 90, "csign", []string{"csign"})
+			writeProc(t, root, 90, 80, "bash", []string{"bash", "-c", "csign pedir"})
 			writeProc(t, root, 80, 1, tc.mid, tc.argv)
 			writeProc(t, root, 1, 0, "init", []string{"init"})
 			if got := DetectRequester(root, 100); got != tc.want {
@@ -58,7 +58,7 @@ func TestDetectKnownAgents(t *testing.T) {
 
 func TestDetectFallbackAndStop(t *testing.T) {
 	root := t.TempDir()
-	writeProc(t, root, 100, 90, "vb", []string{"vb"})
+	writeProc(t, root, 100, 90, "csign", []string{"csign"})
 	writeProc(t, root, 90, 1, "bash", []string{"bash"})
 	writeProc(t, root, 1, 0, "init", []string{"init"})
 	if got := DetectRequester(root, 100); got != "bash" {
@@ -74,8 +74,8 @@ func TestDetectFallbackAndStop(t *testing.T) {
 
 func TestShellTextDoesNotNameTheRequester(t *testing.T) {
 	root := t.TempDir()
-	writeProc(t, root, 100, 90, "vb", []string{"vb"})
-	writeProc(t, root, 90, 80, "bash", []string{"bash", "-c", "cat /home/u/.config/opencode/x && vb pedir"})
+	writeProc(t, root, 100, 90, "csign", []string{"csign"})
+	writeProc(t, root, 90, 80, "bash", []string{"bash", "-c", "cat /home/u/.config/opencode/x && csign pedir"})
 	writeProc(t, root, 80, 1, "claude", []string{"claude"})
 	writeProc(t, root, 1, 0, "init", []string{"init"})
 	if got := DetectRequester(root, 100); got != "claude" {
@@ -96,8 +96,8 @@ func TestPathFoldersDoNotNameRequester(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			root := t.TempDir()
-			writeProc(t, root, 100, 90, "vb", []string{"vb"})
-			writeProc(t, root, 90, 80, "bash", []string{"bash", "-c", "vb pedir"})
+			writeProc(t, root, 100, 90, "csign", []string{"csign"})
+			writeProc(t, root, 90, 80, "bash", []string{"bash", "-c", "csign pedir"})
 			writeProc(t, root, 80, 1, tc.mid, tc.argv)
 			writeProc(t, root, 1, 0, "init", []string{"init"})
 			if got := DetectRequester(root, 100); got == "claude" {
@@ -110,8 +110,8 @@ func TestPathFoldersDoNotNameRequester(t *testing.T) {
 // The app runs commands from language_server, a child of the main process.
 func TestDetectAntigravityApp(t *testing.T) {
 	root := t.TempDir()
-	writeProc(t, root, 100, 90, "vb", []string{"vb"})
-	writeProc(t, root, 90, 80, "bash", []string{"bash", "-c", "vb pedir"})
+	writeProc(t, root, 100, 90, "csign", []string{"csign"})
+	writeProc(t, root, 90, 80, "bash", []string{"bash", "-c", "csign pedir"})
 	writeProc(t, root, 80, 70, "language_server", []string{"/opt/Antigravity/resources/bin/language_server", "--standalone"})
 	writeProc(t, root, 70, 1, "antigravity", []string{"/opt/Antigravity/antigravity"})
 	writeProc(t, root, 1, 0, "init", []string{"init"})

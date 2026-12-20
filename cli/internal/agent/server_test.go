@@ -14,7 +14,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"github.com/oxakromax/vistobueno/cli/internal/protocol"
+	"github.com/oxakromax/countersign/cli/internal/protocol"
 )
 
 type fakeSession struct {
@@ -43,8 +43,8 @@ func testEnv(t *testing.T) (string, Options, *fakeSession) {
 	t.Setenv("XDG_DATA_HOME", filepath.Join(base, "data"))
 	sess := newFakeSession()
 	opts := Options{
-		RuntimeDir: filepath.Join(base, "vistobueno"),
-		DataDir:    filepath.Join(base, "data", "vistobueno"),
+		RuntimeDir: filepath.Join(base, "countersign"),
+		DataDir:    filepath.Join(base, "data", "countersign"),
 		Session:    sess,
 	}
 	return base, opts, sess
@@ -137,7 +137,7 @@ func TestServerSocketPermissionsAndPaths(t *testing.T) {
 		cancel()
 		<-done
 	}()
-	sock := filepath.Join(base, "vistobueno", "agente.sock")
+	sock := filepath.Join(base, "countersign", "agente.sock")
 	info, err := os.Stat(sock)
 	if err != nil {
 		t.Fatal(err)
@@ -273,12 +273,12 @@ func TestSingleInstanceAndStaleSocket(t *testing.T) {
 	if err := <-done; err != nil {
 		t.Fatalf("primer agente cerró con error: %v", err)
 	}
-	if _, err := os.Stat(filepath.Join(base, "vistobueno", "agente.sock")); !errors.Is(err, os.ErrNotExist) {
+	if _, err := os.Stat(filepath.Join(base, "countersign", "agente.sock")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("el socket debió eliminarse al cerrar")
 	}
 
 	base2, opts2, _ := testEnv(t)
-	sock2 := filepath.Join(base2, "vistobueno", "agente.sock")
+	sock2 := filepath.Join(base2, "countersign", "agente.sock")
 	if err := os.MkdirAll(filepath.Dir(sock2), 0o700); err != nil {
 		t.Fatal(err)
 	}

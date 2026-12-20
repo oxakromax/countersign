@@ -1,8 +1,8 @@
 import 'package:flutter/material.dart';
 
 /// Colores, medidas y tipografía de la app en un solo lugar.
-class VbColors extends ThemeExtension<VbColors> {
-  const VbColors({
+class CsColors extends ThemeExtension<CsColors> {
+  const CsColors({
     required this.background,
     required this.surface,
     required this.text,
@@ -32,7 +32,7 @@ class VbColors extends ThemeExtension<VbColors> {
   final Color warningBorder;
   final Color bad;
 
-  static const VbColors light = VbColors(
+  static const CsColors light = CsColors(
     background: Color(0xFFF7F7F5),
     surface: Color(0xFFFFFFFF),
     text: Color(0xFF1B1D22),
@@ -48,7 +48,7 @@ class VbColors extends ThemeExtension<VbColors> {
     bad: Color(0xFF9C2B22),
   );
 
-  static const VbColors dark = VbColors(
+  static const CsColors dark = CsColors(
     background: Color(0xFF121317),
     surface: Color(0xFF1C1E24),
     text: Color(0xFFECEEF2),
@@ -64,8 +64,8 @@ class VbColors extends ThemeExtension<VbColors> {
     bad: Color(0xFFFFB4A9),
   );
 
-  static VbColors of(BuildContext context) {
-    final colors = Theme.of(context).extension<VbColors>();
+  static CsColors of(BuildContext context) {
+    final colors = Theme.of(context).extension<CsColors>();
     if (colors != null) {
       return colors;
     }
@@ -73,7 +73,7 @@ class VbColors extends ThemeExtension<VbColors> {
   }
 
   @override
-  VbColors copyWith({
+  CsColors copyWith({
     Color? background,
     Color? surface,
     Color? text,
@@ -88,7 +88,7 @@ class VbColors extends ThemeExtension<VbColors> {
     Color? warningBorder,
     Color? bad,
   }) {
-    return VbColors(
+    return CsColors(
       background: background ?? this.background,
       surface: surface ?? this.surface,
       text: text ?? this.text,
@@ -106,11 +106,11 @@ class VbColors extends ThemeExtension<VbColors> {
   }
 
   @override
-  VbColors lerp(ThemeExtension<VbColors>? other, double t) {
-    if (other is! VbColors) {
+  CsColors lerp(ThemeExtension<CsColors>? other, double t) {
+    if (other is! CsColors) {
       return this;
     }
-    return VbColors(
+    return CsColors(
       background: Color.lerp(background, other.background, t)!,
       surface: Color.lerp(surface, other.surface, t)!,
       text: Color.lerp(text, other.text, t)!,
@@ -132,7 +132,7 @@ class VbColors extends ThemeExtension<VbColors> {
   }
 }
 
-class VbSpace {
+class CsSpace {
   static const double zero = 0;
   static const double s2 = 2;
   static const double s4 = 4;
@@ -173,7 +173,7 @@ class VbSpace {
   static const double radioInner = 8;
 }
 
-class VbType {
+class CsType {
   static const String sans = 'Roboto';
   static const String mono = 'RobotoMono';
 
@@ -248,12 +248,12 @@ class VbType {
     fontSize: 44,
     height: 1.2,
     fontWeight: FontWeight.w600,
-    letterSpacing: VbSpace.sasLetterSpacing,
+    letterSpacing: CsSpace.sasLetterSpacing,
   );
 }
 
-ThemeData buildVbTheme(Brightness brightness) {
-  final colors = brightness == Brightness.dark ? VbColors.dark : VbColors.light;
+ThemeData buildCsTheme(Brightness brightness) {
+  final colors = brightness == Brightness.dark ? CsColors.dark : CsColors.light;
   final scheme =
       ColorScheme.fromSeed(
         seedColor: colors.primary,
@@ -277,19 +277,19 @@ ThemeData buildVbTheme(Brightness brightness) {
         surfaceTint: Colors.transparent,
       );
   final textTheme = TextTheme(
-    bodyLarge: VbType.body.copyWith(color: colors.text),
-    bodyMedium: VbType.secondary.copyWith(color: colors.secondary),
-    bodySmall: VbType.secondary.copyWith(color: colors.secondary),
-    labelLarge: VbType.label.copyWith(color: colors.text),
-    labelMedium: VbType.label.copyWith(color: colors.secondary),
-    titleLarge: VbType.title.copyWith(color: colors.text),
-    titleMedium: VbType.label.copyWith(color: colors.text, fontSize: 16),
-    headlineMedium: VbType.reason.copyWith(color: colors.text),
+    bodyLarge: CsType.body.copyWith(color: colors.text),
+    bodyMedium: CsType.secondary.copyWith(color: colors.secondary),
+    bodySmall: CsType.secondary.copyWith(color: colors.secondary),
+    labelLarge: CsType.label.copyWith(color: colors.text),
+    labelMedium: CsType.label.copyWith(color: colors.secondary),
+    titleLarge: CsType.title.copyWith(color: colors.text),
+    titleMedium: CsType.label.copyWith(color: colors.text, fontSize: 16),
+    headlineMedium: CsType.reason.copyWith(color: colors.text),
   );
   return ThemeData(
     useMaterial3: true,
     brightness: brightness,
-    fontFamily: VbType.sans,
+    fontFamily: CsType.sans,
     scaffoldBackgroundColor: colors.background,
     canvasColor: colors.background,
     colorScheme: scheme,
@@ -304,51 +304,51 @@ ThemeData buildVbTheme(Brightness brightness) {
       surfaceTintColor: Colors.transparent,
       elevation: 0,
       scrolledUnderElevation: 0,
-      toolbarHeight: VbSpace.buttonHeight,
-      titleTextStyle: VbType.title.copyWith(color: colors.text),
-      iconTheme: IconThemeData(color: colors.text, size: VbSpace.iconSize),
+      toolbarHeight: CsSpace.buttonHeight,
+      titleTextStyle: CsType.title.copyWith(color: colors.text),
+      iconTheme: IconThemeData(color: colors.text, size: CsSpace.iconSize),
     ),
-    iconTheme: IconThemeData(color: colors.text, size: VbSpace.iconSize),
+    iconTheme: IconThemeData(color: colors.text, size: CsSpace.iconSize),
     inputDecorationTheme: InputDecorationTheme(
       filled: true,
       fillColor: colors.surface,
       contentPadding: const EdgeInsets.symmetric(
-        horizontal: VbSpace.s14,
-        vertical: VbSpace.s16,
+        horizontal: CsSpace.s14,
+        vertical: CsSpace.s16,
       ),
-      labelStyle: VbType.secondary.copyWith(color: colors.secondary),
-      helperStyle: VbType.secondary.copyWith(color: colors.secondary),
+      labelStyle: CsType.secondary.copyWith(color: colors.secondary),
+      helperStyle: CsType.secondary.copyWith(color: colors.secondary),
       helperMaxLines: 4,
-      errorStyle: VbType.secondary.copyWith(color: colors.bad),
+      errorStyle: CsType.secondary.copyWith(color: colors.bad),
       errorMaxLines: 4,
       border: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(VbSpace.radiusField),
+        borderRadius: BorderRadius.circular(CsSpace.radiusField),
         borderSide: BorderSide(color: colors.controlBorder),
       ),
       enabledBorder: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(VbSpace.radiusField),
+        borderRadius: BorderRadius.circular(CsSpace.radiusField),
         borderSide: BorderSide(color: colors.controlBorder),
       ),
       focusedBorder: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(VbSpace.radiusField),
+        borderRadius: BorderRadius.circular(CsSpace.radiusField),
         borderSide: BorderSide(
           color: colors.primary,
-          width: VbSpace.borderSelected,
+          width: CsSpace.borderSelected,
         ),
       ),
       errorBorder: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(VbSpace.radiusField),
+        borderRadius: BorderRadius.circular(CsSpace.radiusField),
         borderSide: BorderSide(color: colors.bad),
       ),
     ),
     filledButtonTheme: FilledButtonThemeData(
       style: ButtonStyle(
         minimumSize: const WidgetStatePropertyAll(
-          Size(VbSpace.iconTarget, VbSpace.buttonHeight),
+          Size(CsSpace.iconTarget, CsSpace.buttonHeight),
         ),
         tapTargetSize: MaterialTapTargetSize.padded,
         padding: const WidgetStatePropertyAll(
-          EdgeInsets.symmetric(horizontal: VbSpace.s16, vertical: VbSpace.s12),
+          EdgeInsets.symmetric(horizontal: CsSpace.s16, vertical: CsSpace.s12),
         ),
         shape: const WidgetStatePropertyAll(StadiumBorder()),
         backgroundColor: WidgetStateProperty.resolveWith((states) {
@@ -369,18 +369,18 @@ ThemeData buildVbTheme(Brightness brightness) {
           }
           return BorderSide(color: colors.primary);
         }),
-        textStyle: const WidgetStatePropertyAll(VbType.button),
+        textStyle: const WidgetStatePropertyAll(CsType.button),
         elevation: const WidgetStatePropertyAll(0),
       ),
     ),
     outlinedButtonTheme: OutlinedButtonThemeData(
       style: ButtonStyle(
         minimumSize: const WidgetStatePropertyAll(
-          Size(VbSpace.iconTarget, VbSpace.buttonHeight),
+          Size(CsSpace.iconTarget, CsSpace.buttonHeight),
         ),
         tapTargetSize: MaterialTapTargetSize.padded,
         padding: const WidgetStatePropertyAll(
-          EdgeInsets.symmetric(horizontal: VbSpace.s16, vertical: VbSpace.s12),
+          EdgeInsets.symmetric(horizontal: CsSpace.s16, vertical: CsSpace.s12),
         ),
         shape: const WidgetStatePropertyAll(StadiumBorder()),
         backgroundColor: const WidgetStatePropertyAll(Colors.transparent),
@@ -396,17 +396,17 @@ ThemeData buildVbTheme(Brightness brightness) {
           }
           return BorderSide(color: colors.controlBorder);
         }),
-        textStyle: const WidgetStatePropertyAll(VbType.button),
+        textStyle: const WidgetStatePropertyAll(CsType.button),
       ),
     ),
     textButtonTheme: TextButtonThemeData(
       style: ButtonStyle(
         minimumSize: const WidgetStatePropertyAll(
-          Size(VbSpace.iconTarget, VbSpace.iconTarget),
+          Size(CsSpace.iconTarget, CsSpace.iconTarget),
         ),
         tapTargetSize: MaterialTapTargetSize.padded,
         foregroundColor: WidgetStatePropertyAll(colors.primary),
-        textStyle: const WidgetStatePropertyAll(VbType.button),
+        textStyle: const WidgetStatePropertyAll(CsType.button),
       ),
     ),
     navigationBarTheme: NavigationBarThemeData(
@@ -415,11 +415,11 @@ ThemeData buildVbTheme(Brightness brightness) {
       surfaceTintColor: Colors.transparent,
       indicatorColor: colors.selection,
       indicatorShape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(VbSpace.radiusCard),
+        borderRadius: BorderRadius.circular(CsSpace.radiusCard),
       ),
       labelTextStyle: WidgetStateProperty.resolveWith((states) {
         final selected = states.contains(WidgetState.selected);
-        return VbType.secondary.copyWith(
+        return CsType.secondary.copyWith(
           color: selected ? colors.text : colors.secondary,
           fontWeight: selected ? FontWeight.w700 : FontWeight.w400,
           fontSize: 13,
@@ -429,7 +429,7 @@ ThemeData buildVbTheme(Brightness brightness) {
         final selected = states.contains(WidgetState.selected);
         return IconThemeData(
           color: selected ? colors.text : colors.secondary,
-          size: VbSpace.iconSize,
+          size: CsSpace.iconSize,
         );
       }),
     ),
@@ -437,17 +437,17 @@ ThemeData buildVbTheme(Brightness brightness) {
       backgroundColor: colors.surface,
       surfaceTintColor: Colors.transparent,
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(VbSpace.radiusCard),
+        borderRadius: BorderRadius.circular(CsSpace.radiusCard),
       ),
-      titleTextStyle: VbType.title.copyWith(color: colors.text),
-      contentTextStyle: VbType.body.copyWith(color: colors.text),
+      titleTextStyle: CsType.title.copyWith(color: colors.text),
+      contentTextStyle: CsType.body.copyWith(color: colors.text),
     ),
     snackBarTheme: SnackBarThemeData(
       backgroundColor: colors.text,
-      contentTextStyle: VbType.body.copyWith(color: colors.background),
+      contentTextStyle: CsType.body.copyWith(color: colors.background),
       behavior: SnackBarBehavior.floating,
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(VbSpace.radiusField),
+        borderRadius: BorderRadius.circular(CsSpace.radiusField),
       ),
     ),
     progressIndicatorTheme: ProgressIndicatorThemeData(color: colors.primary),
@@ -477,9 +477,9 @@ ThemeData buildVbTheme(Brightness brightness) {
     tooltipTheme: TooltipThemeData(
       decoration: BoxDecoration(
         color: colors.text,
-        borderRadius: BorderRadius.circular(VbSpace.radiusSmall),
+        borderRadius: BorderRadius.circular(CsSpace.radiusSmall),
       ),
-      textStyle: VbType.secondary.copyWith(color: colors.background),
+      textStyle: CsType.secondary.copyWith(color: colors.background),
     ),
     textSelectionTheme: TextSelectionThemeData(
       cursorColor: colors.primary,

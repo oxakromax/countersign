@@ -3,7 +3,7 @@ import 'dart:typed_data';
 
 import 'package:cryptography/cryptography.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:vistobueno/protocol/protocol.dart';
+import 'package:countersign/protocol/protocol.dart';
 
 import 'support/fakes.dart';
 

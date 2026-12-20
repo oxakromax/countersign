@@ -35,7 +35,7 @@ func normalizeIO(stdin io.Reader, stdout, stderr io.Writer) (io.Reader, io.Write
 func commandError(stderr io.Writer, err error) int {
 	msg := err.Error()
 	if errors.Is(err, ErrUnavailable) {
-		msg = "la bóveda está cerrada; desbloquéala con 'vb agente desbloquear'"
+		msg = "la bóveda está cerrada; desbloquéala con 'csign agente desbloquear'"
 	}
 	fmt.Fprintf(stderr, "Error: %s\n", msg)
 	return exitError
@@ -105,7 +105,7 @@ func readVisiblePrompt(ctx context.Context, in io.Reader, errOut io.Writer, prom
 	}
 }
 
-// RunAgente implements `vb agente` with injectable streams and returns an exit
+// RunAgente implements `csign agente` with injectable streams and returns an exit
 // code.
 func RunAgente(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	stdin, stdout, stderr = normalizeIO(stdin, stdout, stderr)
@@ -119,7 +119,7 @@ func RunAgente(ctx context.Context, args []string, stdin io.Reader, stdout, stde
 		return exitOK
 	case "iniciar":
 		if len(args) != 1 {
-			fmt.Fprintln(stderr, "Error: 'vb agente iniciar' no acepta argumentos.")
+			fmt.Fprintln(stderr, "Error: 'csign agente iniciar' no acepta argumentos.")
 			return exitUsage
 		}
 		sigCtx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
@@ -135,14 +135,14 @@ func RunAgente(ctx context.Context, args []string, stdin io.Reader, stdout, stde
 		return exitOK
 	case "desbloquear":
 		if len(args) != 1 {
-			fmt.Fprintln(stderr, "Error: 'vb agente desbloquear' no acepta argumentos.")
+			fmt.Fprintln(stderr, "Error: 'csign agente desbloquear' no acepta argumentos.")
 			return exitUsage
 		}
 		c, err := Dial(ctx)
 		if err != nil {
 			return commandError(stderr, err)
 		}
-		pin, err := readSecretPrompt(ctx, stdin, stderr, "PIN de la bóveda: ", "Visto Bueno: PIN de la bóveda")
+		pin, err := readSecretPrompt(ctx, stdin, stderr, "PIN de la bóveda: ", "Countersign: PIN de la bóveda")
 		if err != nil {
 			return canceledOrError(stderr, err)
 		}
@@ -153,7 +153,7 @@ func RunAgente(ctx context.Context, args []string, stdin io.Reader, stdout, stde
 		return exitOK
 	case "bloquear":
 		if len(args) != 1 {
-			fmt.Fprintln(stderr, "Error: 'vb agente bloquear' no acepta argumentos.")
+			fmt.Fprintln(stderr, "Error: 'csign agente bloquear' no acepta argumentos.")
 			return exitUsage
 		}
 		c, err := Dial(ctx)
@@ -167,7 +167,7 @@ func RunAgente(ctx context.Context, args []string, stdin io.Reader, stdout, stde
 		return exitOK
 	case "estado":
 		if len(args) != 1 {
-			fmt.Fprintln(stderr, "Error: 'vb agente estado' no acepta argumentos.")
+			fmt.Fprintln(stderr, "Error: 'csign agente estado' no acepta argumentos.")
 			return exitUsage
 		}
 		c, err := Dial(ctx)
@@ -188,13 +188,13 @@ func RunAgente(ctx context.Context, args []string, stdin io.Reader, stdout, stde
 		}
 		return exitOK
 	default:
-		fmt.Fprintf(stderr, "Error: subcomando desconocido %q. Usa 'vb agente --help'.\n", args[0])
+		fmt.Fprintf(stderr, "Error: subcomando desconocido %q. Usa 'csign agente --help'.\n", args[0])
 		return exitUsage
 	}
 }
 
 func printAgenteHelp(w io.Writer) {
-	fmt.Fprint(w, `Uso: vb agente <subcomando>
+	fmt.Fprint(w, `Uso: csign agente <subcomando>
 
 Subcomandos:
   iniciar       Corre el agente en primer plano (socket local privado).
@@ -211,11 +211,11 @@ func RunOlvidar(ctx context.Context, args []string, stdin io.Reader, stdout, std
 	for i := 0; i < len(args); i++ {
 		switch {
 		case args[i] == "-h" || args[i] == "--help" || args[i] == "ayuda":
-			fmt.Fprintln(stdout, "Uso: vb olvidar [--buzon BUZON]")
+			fmt.Fprintln(stdout, "Uso: csign olvidar [--buzon BUZON]")
 			return exitOK
 		case args[i] == "--buzon":
 			if i+1 >= len(args) || args[i+1] == "" || mailbox != "" {
-				fmt.Fprintln(stderr, "Error: uso: vb olvidar [--buzon BUZON]")
+				fmt.Fprintln(stderr, "Error: uso: csign olvidar [--buzon BUZON]")
 				return exitUsage
 			}
 			mailbox = args[i+1]
@@ -223,12 +223,12 @@ func RunOlvidar(ctx context.Context, args []string, stdin io.Reader, stdout, std
 		case strings.HasPrefix(args[i], "--buzon="):
 			value := strings.TrimPrefix(args[i], "--buzon=")
 			if value == "" || mailbox != "" {
-				fmt.Fprintln(stderr, "Error: uso: vb olvidar [--buzon BUZON]")
+				fmt.Fprintln(stderr, "Error: uso: csign olvidar [--buzon BUZON]")
 				return exitUsage
 			}
 			mailbox = value
 		default:
-			fmt.Fprintln(stderr, "Error: uso: vb olvidar [--buzon BUZON]")
+			fmt.Fprintln(stderr, "Error: uso: csign olvidar [--buzon BUZON]")
 			return exitUsage
 		}
 	}
@@ -247,7 +247,7 @@ func RunOlvidar(ctx context.Context, args []string, stdin io.Reader, stdout, std
 	return exitOK
 }
 
-// RunBoveda implements `vb boveda`.
+// RunBoveda implements `csign boveda`.
 func RunBoveda(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	stdin, stdout, stderr = normalizeIO(stdin, stdout, stderr)
 	if len(args) == 0 {
@@ -260,18 +260,18 @@ func RunBoveda(ctx context.Context, args []string, stdin io.Reader, stdout, stde
 		return exitOK
 	case "crear":
 		if len(args) != 1 {
-			fmt.Fprintln(stderr, "Error: uso: vb boveda crear")
+			fmt.Fprintln(stderr, "Error: uso: csign boveda crear")
 			return exitUsage
 		}
 		c, err := Dial(ctx)
 		if err != nil {
 			return commandError(stderr, err)
 		}
-		pin1, err := readSecretPrompt(ctx, stdin, stderr, "Nuevo PIN: ", "Visto Bueno: nuevo PIN")
+		pin1, err := readSecretPrompt(ctx, stdin, stderr, "Nuevo PIN: ", "Countersign: nuevo PIN")
 		if err != nil {
 			return canceledOrError(stderr, err)
 		}
-		pin2, err := readSecretPrompt(ctx, stdin, stderr, "Repite el PIN: ", "Visto Bueno: repite el PIN")
+		pin2, err := readSecretPrompt(ctx, stdin, stderr, "Repite el PIN: ", "Countersign: repite el PIN")
 		if err != nil {
 			return canceledOrError(stderr, err)
 		}
@@ -285,13 +285,13 @@ func RunBoveda(ctx context.Context, args []string, stdin io.Reader, stdout, stde
 		if err := c.CreateVault(ctx, pin1); err != nil {
 			return commandError(stderr, err)
 		}
-		fmt.Fprintln(stdout, "Bóveda creada. Desbloquéala con: vb agente desbloquear")
+		fmt.Fprintln(stdout, "Bóveda creada. Desbloquéala con: csign agente desbloquear")
 		return exitOK
 	case "agregar":
 		return runBovedaAgregar(ctx, args[1:], stdin, stdout, stderr)
 	case "quitar":
 		if len(args) != 2 {
-			fmt.Fprintln(stderr, "Error: uso: vb boveda quitar NOMBRE")
+			fmt.Fprintln(stderr, "Error: uso: csign boveda quitar NOMBRE")
 			return exitUsage
 		}
 		name := args[1]
@@ -310,7 +310,7 @@ func RunBoveda(ctx context.Context, args []string, stdin io.Reader, stdout, stde
 		return exitOK
 	case "listar":
 		if len(args) != 1 {
-			fmt.Fprintln(stderr, "Error: uso: vb boveda listar")
+			fmt.Fprintln(stderr, "Error: uso: csign boveda listar")
 			return exitUsage
 		}
 		c, err := Dial(ctx)
@@ -334,7 +334,7 @@ func RunBoveda(ctx context.Context, args []string, stdin io.Reader, stdout, stde
 		}
 		return exitOK
 	default:
-		fmt.Fprintf(stderr, "Error: subcomando desconocido %q. Usa 'vb boveda --help'.\n", args[0])
+		fmt.Fprintf(stderr, "Error: subcomando desconocido %q. Usa 'csign boveda --help'.\n", args[0])
 		return exitUsage
 	}
 }
@@ -347,21 +347,21 @@ func runBovedaAgregar(ctx context.Context, args []string, stdin io.Reader, stdou
 		case arg == "--texto":
 			typ = typeText
 		case arg == "-h" || arg == "--help":
-			fmt.Fprintln(stdout, "Uso: vb boveda agregar NOMBRE [--texto]")
+			fmt.Fprintln(stdout, "Uso: csign boveda agregar NOMBRE [--texto]")
 			return exitOK
 		case strings.HasPrefix(arg, "-"):
-			fmt.Fprintln(stderr, "Error: uso: vb boveda agregar NOMBRE [--texto]")
+			fmt.Fprintln(stderr, "Error: uso: csign boveda agregar NOMBRE [--texto]")
 			return exitUsage
 		default:
 			if name != "" {
-				fmt.Fprintln(stderr, "Error: uso: vb boveda agregar NOMBRE [--texto]")
+				fmt.Fprintln(stderr, "Error: uso: csign boveda agregar NOMBRE [--texto]")
 				return exitUsage
 			}
 			name = arg
 		}
 	}
 	if name == "" || !savedNameRE.MatchString(name) {
-		fmt.Fprintln(stderr, "Error: uso: vb boveda agregar NOMBRE [--texto]")
+		fmt.Fprintln(stderr, "Error: uso: csign boveda agregar NOMBRE [--texto]")
 		return exitUsage
 	}
 	c, err := Dial(ctx)
@@ -370,9 +370,9 @@ func runBovedaAgregar(ctx context.Context, args []string, stdin io.Reader, stdou
 	}
 	var value string
 	if typ == typeText {
-		value, err = readVisiblePrompt(ctx, stdin, stderr, "Valor: ", "Visto Bueno: valor para "+name, "Escribe el valor para "+name)
+		value, err = readVisiblePrompt(ctx, stdin, stderr, "Valor: ", "Countersign: valor para "+name, "Escribe el valor para "+name)
 	} else {
-		value, err = readSecretPrompt(ctx, stdin, stderr, "Valor: ", "Visto Bueno: valor para "+name)
+		value, err = readSecretPrompt(ctx, stdin, stderr, "Valor: ", "Countersign: valor para "+name)
 	}
 	if err != nil {
 		return canceledOrError(stderr, err)
@@ -385,7 +385,7 @@ func runBovedaAgregar(ctx context.Context, args []string, stdin io.Reader, stdou
 }
 
 func printBovedaHelp(w io.Writer) {
-	fmt.Fprint(w, `Uso: vb boveda <subcomando>
+	fmt.Fprint(w, `Uso: csign boveda <subcomando>
 
 Subcomandos:
   crear                      Crea la bóveda cifrada con un PIN (se pide dos veces).

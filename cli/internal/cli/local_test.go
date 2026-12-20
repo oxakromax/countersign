@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oxakromax/vistobueno/cli/internal/agent"
+	"github.com/oxakromax/countersign/cli/internal/agent"
 )
 
 type fakeLocal struct {

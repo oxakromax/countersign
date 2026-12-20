@@ -19,8 +19,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oxakromax/vistobueno/cli/internal/fakeworker"
-	"github.com/oxakromax/vistobueno/cli/internal/protocol"
+	"github.com/oxakromax/countersign/cli/internal/fakeworker"
+	"github.com/oxakromax/countersign/cli/internal/protocol"
 	"golang.org/x/sys/unix"
 )
 
@@ -55,7 +55,7 @@ func ptyEnv(home string, args []string) []string {
 		if i := strings.IndexByte(kv, '='); i >= 0 {
 			key = kv[:i]
 		}
-		if key == "HOME" || strings.HasPrefix(key, "VB_TEST_") || key == "VB_ENROLL_TOKEN" || isSessionVar(key) {
+		if key == "HOME" || strings.HasPrefix(key, "CSIGN_TEST_") || key == "CSIGN_ENROLL_TOKEN" || isSessionVar(key) {
 			continue
 		}
 		env = append(env, kv)
@@ -63,8 +63,8 @@ func ptyEnv(home string, args []string) []string {
 	env = append(env, isolatedSessionEnv(home)...)
 	return append(env,
 		"HOME="+home,
-		"VB_TEST_HELPER=1",
-		"VB_TEST_ARGS="+string(argsJSON),
+		"CSIGN_TEST_HELPER=1",
+		"CSIGN_TEST_ARGS="+string(argsJSON),
 	)
 }
 
@@ -322,7 +322,7 @@ func TestPairingQRClearedOnTerminal(t *testing.T) {
 	for _, mode := range []string{"exito", "fallo", "interrupcion"} {
 		t.Run(mode, func(t *testing.T) {
 			fake, deps, term, qrCh := pairingSetup(t)
-			t.Setenv("VB_ENROLL_TOKEN", testEnrollToken)
+			t.Setenv("CSIGN_ENROLL_TOKEN", testEnrollToken)
 			master, slave := openPTY(t)
 			defer master.Close()
 			defer slave.Close()

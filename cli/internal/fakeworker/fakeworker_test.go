@@ -7,7 +7,7 @@ import (
 	"net/http"
 	"testing"
 
-	"github.com/oxakromax/vistobueno/cli/internal/protocol"
+	"github.com/oxakromax/countersign/cli/internal/protocol"
 )
 
 func TestPairingAPIOrderAndSecondOffer(t *testing.T) {

@@ -1,15 +1,15 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:vb_escritorio/desktop/single_instance.dart';
+import 'package:countersign_desktop/desktop/single_instance.dart';
 
 void main() {
   late Directory dir;
   late String path;
 
   setUp(() {
-    dir = Directory.systemTemp.createTempSync('vb-instancia-');
-    path = '${dir.path}/vistobueno/escritorio.sock';
+    dir = Directory.systemTemp.createTempSync('csign-instancia-');
+    path = '${dir.path}/countersign/escritorio.sock';
   });
 
   tearDown(() {

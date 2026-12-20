@@ -18,7 +18,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oxakromax/vistobueno/cli/internal/protocol"
+	"github.com/oxakromax/countersign/cli/internal/protocol"
 	"github.com/zalando/go-keyring"
 )
 
@@ -94,13 +94,13 @@ func (e *e2ePhone) answer(r protocol.Request, res protocol.Response, err error) 
 }
 
 func TestE2E(t *testing.T) {
-	url := os.Getenv("VB_E2E_URL")
+	url := os.Getenv("CSIGN_E2E_URL")
 	if url == "" {
-		t.Skip("falta VB_E2E_URL")
+		t.Skip("falta CSIGN_E2E_URL")
 	}
 	keyring.MockInit()
 	t.Setenv("HOME", t.TempDir())
-	t.Setenv("VB_ENROLL_TOKEN", os.Getenv("VB_E2E_ENROLL"))
+	t.Setenv("CSIGN_ENROLL_TOKEN", os.Getenv("CSIGN_E2E_ENROLL"))
 
 	uris := make(chan string, 1)
 	codeCh := make(chan string, 1)

@@ -1,6 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:vb_escritorio/agent/models.dart';
-import 'package:vb_escritorio/state/vb_controller.dart';
+import 'package:countersign_desktop/agent/models.dart';
+import 'package:countersign_desktop/state/csign_controller.dart';
 
 import 'support/fake_api.dart';
 
@@ -23,7 +23,7 @@ PendingRequest makeRequest(
 void main() {
   test('eventos watch mantienen estado, orden y resultado', () {
     final api = FakeAgentApi();
-    final controller = VbController(api: api);
+    final controller = CsignController(api: api);
     addTearDown(controller.dispose);
 
     controller.handleWatchMessage(const WatchConnectedEvent());
@@ -90,7 +90,7 @@ void main() {
     () {
       final api = FakeAgentApi();
       final arrived = <String>[];
-      final controller = VbController(
+      final controller = CsignController(
         api: api,
         onPendingArrived: (r) => arrived.add(r.id),
       );
@@ -113,7 +113,7 @@ void main() {
 
   test('avisa cuando todo terminó en otro lado, no si se decidió aquí', () {
     final api = FakeAgentApi();
-    final controller = VbController(api: api);
+    final controller = CsignController(api: api);
     addTearDown(controller.dispose);
     final calls = <String>[];
     controller.onAllResolvedElsewhere = calls.add;
@@ -151,7 +151,7 @@ void main() {
 
   test('expireLocal marca vencidas las solicitudes que ya pasaron', () {
     final api = FakeAgentApi();
-    final controller = VbController(api: api);
+    final controller = CsignController(api: api);
     addTearDown(controller.dispose);
     final expired = makeRequest(
       'vieja',
@@ -175,7 +175,7 @@ void main() {
     api.entries = <VaultEntry>[
       const VaultEntry(name: 'npm-token', type: inputTypeSecret),
     ];
-    final controller = VbController(api: api);
+    final controller = CsignController(api: api);
     addTearDown(controller.dispose);
 
     api.unlockError = const AgentException('wrong_pin');
@@ -229,7 +229,7 @@ void main() {
     api.entries = <VaultEntry>[
       const VaultEntry(name: 'inicial', type: inputTypeText),
     ];
-    final controller = VbController(api: api);
+    final controller = CsignController(api: api);
     addTearDown(controller.dispose);
 
     await controller.createVault('654321');
@@ -242,7 +242,7 @@ void main() {
 
   test('decide envía valores y resuelve; un error no resuelve', () async {
     final api = FakeAgentApi();
-    final controller = VbController(api: api);
+    final controller = CsignController(api: api);
     addTearDown(controller.dispose);
     final request = makeRequest('sol');
     controller.handleWatchMessage(WatchPendingEvent(request));

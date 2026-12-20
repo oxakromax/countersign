@@ -74,7 +74,7 @@ class _PairScreenState extends State<PairScreen> {
         _result = result;
       });
     } on ProtocolException {
-      _setError('El código QR no es válido o no es de vistobueno.');
+      _setError('El código QR no es válido o no es de countersign.');
     } on PairingException catch (error) {
       _setError(_messageForCode(error.code));
     } catch (_) {
@@ -120,7 +120,7 @@ class _PairScreenState extends State<PairScreen> {
       'offline' =>
         'No hay conexión con el servidor del PC. Revisa la red e inténtalo '
             'de nuevo.',
-      'invalidQr' => 'El código QR no es válido o no es de vistobueno.',
+      'invalidQr' => 'El código QR no es válido o no es de countersign.',
       'secureStore' =>
         'No se pudieron guardar los datos cifrados del emparejamiento.',
       'stateUnavailable' => 'No se pudieron leer los datos guardados. Reintenta antes de emparejar.',
@@ -256,11 +256,11 @@ class _PairScreenState extends State<PairScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final colors = VbColors.of(context);
+    final colors = CsColors.of(context);
     final result = _result;
     return Scaffold(
       appBar: AppBar(
-        leading: VbIconButton(
+        leading: CsIconButton(
           icon: Icons.arrow_back,
           label: 'Volver',
           onPressed: () => Navigator.of(context).maybePop(),
@@ -271,7 +271,7 @@ class _PairScreenState extends State<PairScreen> {
       body: result != null
           ? _buildSuccess(context, result)
           : SingleChildScrollView(
-              padding: const EdgeInsets.all(VbSpace.screenPadding),
+              padding: const EdgeInsets.all(CsSpace.screenPadding),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
@@ -281,7 +281,7 @@ class _PairScreenState extends State<PairScreen> {
                       title: 'Vuelve a emparejar',
                       message: widget.requiresRepairMessage!,
                     ),
-                    const SizedBox(height: VbSpace.s12),
+                    const SizedBox(height: CsSpace.s12),
                   ],
                   if (_infoMessage != null) ...[
                     if (_infoWarning)
@@ -293,13 +293,13 @@ class _PairScreenState extends State<PairScreen> {
                         liveRegion: true,
                       )
                     else
-                      VbCard(
+                      CsCard(
                         child: Text(
                           _infoMessage!,
-                          style: VbType.body.copyWith(color: colors.text),
+                          style: CsType.body.copyWith(color: colors.text),
                         ),
                       ),
-                    const SizedBox(height: VbSpace.s12),
+                    const SizedBox(height: CsSpace.s12),
                   ],
                   if (_errorMessage != null) ...[
                     WarningNotice(
@@ -309,22 +309,22 @@ class _PairScreenState extends State<PairScreen> {
                       message: _errorMessage!,
                       liveRegion: true,
                     ),
-                    const SizedBox(height: VbSpace.s12),
+                    const SizedBox(height: CsSpace.s12),
                   ],
                   Text(
                     'Apunta la cámara al código QR que muestra tu PC.',
-                    style: VbType.body.copyWith(color: colors.text),
+                    style: CsType.body.copyWith(color: colors.text),
                   ),
-                  const SizedBox(height: VbSpace.s12),
+                  const SizedBox(height: CsSpace.s12),
                   if (_busy)
                     Semantics(
                       label: 'Conectando con el PC',
                       child: const Padding(
-                        padding: EdgeInsets.symmetric(vertical: VbSpace.s24),
+                        padding: EdgeInsets.symmetric(vertical: CsSpace.s24),
                         child: Column(
                           children: [
                             CircularProgressIndicator(),
-                            SizedBox(height: VbSpace.s12),
+                            SizedBox(height: CsSpace.s12),
                             Text('Emparejando con el PC…'),
                           ],
                         ),
@@ -334,7 +334,7 @@ class _PairScreenState extends State<PairScreen> {
                     Container(
                       clipBehavior: Clip.antiAlias,
                       decoration: BoxDecoration(
-                        borderRadius: BorderRadius.circular(VbSpace.radiusCard),
+                        borderRadius: BorderRadius.circular(CsSpace.radiusCard),
                         border: Border.all(color: colors.line),
                       ),
                       child: AspectRatio(
@@ -358,7 +358,7 @@ class _PairScreenState extends State<PairScreen> {
   }
 
   Widget _buildSuccess(BuildContext context, PairingResult result) {
-    final colors = VbColors.of(context);
+    final colors = CsColors.of(context);
     final spacedDigits = result.sas.split('').join(' ');
     final spacedCode = result.sas.length == 6
         ? '${result.sas.substring(0, 3)} ${result.sas.substring(3)}'
@@ -370,46 +370,46 @@ class _PairScreenState extends State<PairScreen> {
         Expanded(
           child: SingleChildScrollView(
             padding: const EdgeInsets.symmetric(
-              horizontal: VbSpace.s28,
-              vertical: VbSpace.s16,
+              horizontal: CsSpace.s28,
+              vertical: CsSpace.s16,
             ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                const SizedBox(height: VbSpace.s24),
+                const SizedBox(height: CsSpace.s24),
                 Semantics(
                   header: true,
                   child: Text(
                     'Escribe este código en el PC',
-                    style: VbType.reason.copyWith(color: colors.text),
+                    style: CsType.reason.copyWith(color: colors.text),
                   ),
                 ),
-                const SizedBox(height: VbSpace.s16),
+                const SizedBox(height: CsSpace.s16),
                 Semantics(
                   label: 'Código de emparejamiento: $spacedDigits',
                   child: ExcludeSemantics(
                     child: Text(
                       spacedCode,
                       key: const ValueKey('pairing-sas'),
-                      style: VbType.sas.copyWith(color: colors.text),
+                      style: CsType.sas.copyWith(color: colors.text),
                       textDirection: TextDirection.ltr,
                     ),
                   ),
                 ),
-                const SizedBox(height: VbSpace.s20),
+                const SizedBox(height: CsSpace.s20),
                 Text(
                   'Escríbelo en $pcName para confirmar. Si el PC no lo acepta, '
                   'revisa que los números coincidan.',
-                  style: VbType.body.copyWith(color: colors.secondary),
+                  style: CsType.body.copyWith(color: colors.secondary),
                 ),
-                const SizedBox(height: VbSpace.s12),
+                const SizedBox(height: CsSpace.s12),
                 Text(
                   'El emparejamiento queda sin confirmar hasta que el PC lo '
                   'acepte.',
-                  style: VbType.secondary.copyWith(color: colors.secondary),
+                  style: CsType.secondary.copyWith(color: colors.secondary),
                 ),
                 if (_checkMessage != null) ...[
-                  const SizedBox(height: VbSpace.s16),
+                  const SizedBox(height: CsSpace.s16),
                   Semantics(
                     liveRegion: true,
                     child: WarningNotice(
@@ -421,7 +421,7 @@ class _PairScreenState extends State<PairScreen> {
                   ),
                 ],
                 if (_busy) ...[
-                  const SizedBox(height: VbSpace.s16),
+                  const SizedBox(height: CsSpace.s16),
                   const Center(child: CircularProgressIndicator()),
                 ],
               ],
@@ -434,10 +434,10 @@ class _PairScreenState extends State<PairScreen> {
             border: Border(top: BorderSide(color: colors.line)),
           ),
           padding: const EdgeInsets.fromLTRB(
-            VbSpace.screenPadding,
-            VbSpace.s12,
-            VbSpace.screenPadding,
-            VbSpace.s28,
+            CsSpace.screenPadding,
+            CsSpace.s12,
+            CsSpace.screenPadding,
+            CsSpace.s28,
           ),
           child: SafeArea(
             top: false,
@@ -448,8 +448,8 @@ class _PairScreenState extends State<PairScreen> {
                     key: const ValueKey('pair-no-match-button'),
                     style: OutlinedButton.styleFrom(
                       padding: const EdgeInsets.symmetric(
-                        horizontal: VbSpace.s8,
-                        vertical: VbSpace.s12,
+                        horizontal: CsSpace.s8,
+                        vertical: CsSpace.s12,
                       ),
                     ),
                     onPressed: _busy ? null : () => unawaited(_cancelPairing()),
@@ -460,14 +460,14 @@ class _PairScreenState extends State<PairScreen> {
                     ),
                   ),
                 ),
-                const SizedBox(width: VbSpace.s12),
+                const SizedBox(width: CsSpace.s12),
                 Expanded(
                   child: FilledButton(
                     key: const ValueKey('pair-confirmed-button'),
                     style: FilledButton.styleFrom(
                       padding: const EdgeInsets.symmetric(
-                        horizontal: VbSpace.s8,
-                        vertical: VbSpace.s12,
+                        horizontal: CsSpace.s8,
+                        vertical: CsSpace.s12,
                       ),
                     ),
                     onPressed: _busy
@@ -540,7 +540,7 @@ class _CameraQrScannerState extends State<_CameraQrScanner> {
           color: Colors.black,
           child: Center(
             child: Padding(
-              padding: EdgeInsets.all(VbSpace.s16),
+              padding: EdgeInsets.all(CsSpace.s16),
               child: Text(
                 'No se pudo abrir la cámara. Revisa el permiso de cámara.',
                 textAlign: TextAlign.center,

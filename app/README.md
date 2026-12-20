@@ -1,6 +1,6 @@
-# vistobueno (Android)
+# countersign (Android)
 
-Celular de [vistobueno](../docs/PROTOCOLO.md): escanea el QR del PC, recibe solicitudes con
+Celular de [countersign](../docs/PROTOCOLO.md): escanea el QR del PC, recibe solicitudes con
 campos (`secret` o `text`, de 0 a 8) o aprobaciones simples y las responde con huella. El
 diseño aprobado está en [../docs/DISENO.md](../docs/DISENO.md); la app usa Material 3 con los
 colores y medidas de `lib/ui/theme.dart`, claro y oscuro según el sistema.
@@ -151,10 +151,10 @@ compilación:
 
 ```sh
 flutter build apk --release \
-  --dart-define=VB_FCM_API_KEY=valor-falso \
-  --dart-define=VB_FCM_APP_ID=valor-falso \
-  --dart-define=VB_FCM_SENDER_ID=valor-falso \
-  --dart-define=VB_FCM_PROJECT_ID=valor-falso
+  --dart-define=CSIGN_FCM_API_KEY=valor-falso \
+  --dart-define=CSIGN_FCM_APP_ID=valor-falso \
+  --dart-define=CSIGN_FCM_SENDER_ID=valor-falso \
+  --dart-define=CSIGN_FCM_PROJECT_ID=valor-falso
 ```
 
 Si falta alguno, la app compila y funciona sin push (`NoopPushService`). El mensaje de datos
@@ -170,7 +170,7 @@ pendiente» y al tocarla abre la solicitud.
   y `AppController`.
 - `lib/ui/`: tema único (`theme.dart`), navegación (`shell.dart`) y pantallas Solicitudes,
   Solicitud, Credenciales, PC y Emparejar, más estados reutilizables.
-- `android/app/src/main/kotlin/dev/oxakromax/vistobueno/`: `HardwareKeyStore.kt`
+- `android/app/src/main/kotlin/dev/slimes/countersign/`: `HardwareKeyStore.kt`
   (`phSig` y clave de credenciales), `SecureStore.kt`, `SecurityChannel.kt`, `MainActivity.kt`.
 - `test/`: vectores de `../protocolo/vectores.json` (incluido `pairing`), rechazos, texto
   no confiable, controlador con credenciales y emparejamiento pendiente, pantallas con

@@ -36,11 +36,11 @@ class UntrustedText extends StatelessWidget {
   }
 }
 
-class VbCard extends StatelessWidget {
-  const VbCard({
+class CsCard extends StatelessWidget {
+  const CsCard({
     super.key,
     required this.child,
-    this.padding = const EdgeInsets.all(VbSpace.cardPadding),
+    this.padding = const EdgeInsets.all(CsSpace.cardPadding),
   });
 
   final Widget child;
@@ -48,14 +48,14 @@ class VbCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colors = VbColors.of(context);
+    final colors = CsColors.of(context);
     return Container(
       width: double.infinity,
       padding: padding,
       decoration: BoxDecoration(
         color: colors.surface,
         border: Border.all(color: colors.line),
-        borderRadius: BorderRadius.circular(VbSpace.radiusCard),
+        borderRadius: BorderRadius.circular(CsSpace.radiusCard),
       ),
       child: child,
     );

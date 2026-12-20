@@ -234,7 +234,7 @@ class AppController extends ChangeNotifier {
        _fcmConfigured = fcmConfigured ?? FcmConfig.isConfigured,
        _allowLocalHttp = allowLocalHttp ?? kDebugMode;
 
-  static const String _stateKey = 'vb_state_v1';
+  static const String _stateKey = 'csign_state_v1';
 
   final SecurityService security;
   final WorkerClient worker;
@@ -2697,7 +2697,7 @@ class AppController extends ChangeNotifier {
   /// entregó sola una solicitud; nunca nombres, valores ni identificadores.
   bool _autoSkip(String reason) {
     if (kDebugMode) {
-      debugPrint('vistobueno auto: $reason');
+      debugPrint('countersign auto: $reason');
     }
     return false;
   }

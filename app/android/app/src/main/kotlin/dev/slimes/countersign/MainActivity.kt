@@ -1,4 +1,4 @@
-package dev.oxakromax.vistobueno
+package dev.slimes.countersign
 
 import android.os.Bundle
 import android.view.WindowManager
@@ -17,7 +17,7 @@ class MainActivity : FlutterFragmentActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
-        // El canal de seguridad lo registra el plugin local vistobueno_security
+        // El canal de seguridad lo registra el plugin local countersign_security
         // mediante GeneratedPluginRegistrant, también en el motor de fondo.
     }
 }

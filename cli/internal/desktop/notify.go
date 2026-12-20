@@ -14,7 +14,7 @@ import (
 const (
 	busName    = "org.freedesktop.Notifications"
 	objectPath = "/org/freedesktop/Notifications"
-	appName    = "Visto Bueno"
+	appName    = "Countersign"
 	callLimit  = 2 * time.Second
 )
 
@@ -35,8 +35,8 @@ func Notify(n Notice) (closeFn func()) {
 	obj := conn.Object(busName, objectPath)
 	hints := map[string]dbus.Variant{
 		"urgency":       dbus.MakeVariant(byte(2)), // crítico: queda en pantalla
-		"category":      dbus.MakeVariant("x-vistobueno.request"),
-		"desktop-entry": dbus.MakeVariant("vistobueno"),
+		"category":      dbus.MakeVariant("x-countersign.request"),
+		"desktop-entry": dbus.MakeVariant("countersign"),
 		"sound-name":    dbus.MakeVariant("message-new-instant"),
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), callLimit)

@@ -1,6 +1,6 @@
-# Visto Bueno para escritorio (Linux)
+# Countersign para escritorio (Linux)
 
-Cara de escritorio de `vb agente`: muestra el estado del agente local, abre la
+Cara de escritorio de `csign agente`: muestra el estado del agente local, abre la
 bóveda con PIN, lista y administra sus entradas y permite aprobar o rechazar
 solicitudes de este PC. Vive en la bandeja del sistema; cerrar la ventana la
 esconde y «Salir» termina la app.
@@ -19,7 +19,7 @@ esconde y «Salir» termina la app.
 ./instalar.sh
 ```
 
-Compila en release, copia el paquete a `~/.local/share/vistobueno/escritorio/`
+Compila en release, copia el paquete a `~/.local/share/countersign/escritorio/`
 e instala el acceso en el menú y el inicio automático (`--oculta`).
 
 ## Pruebas
@@ -30,4 +30,4 @@ e instala el acceso en el menú y el inicio automático (`--oculta`).
 ```
 
 La app no guarda PIN ni valores en disco; solo habla con el socket Unix de
-`vb agente` (`$XDG_RUNTIME_DIR/vistobueno/agente.sock`).
+`csign agente` (`$XDG_RUNTIME_DIR/countersign/agente.sock`).

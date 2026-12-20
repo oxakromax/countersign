@@ -1,7 +1,7 @@
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:vistobueno/protocol/protocol.dart';
+import 'package:countersign/protocol/protocol.dart';
 
 void main() {
   test('zeroBytes borra una copia propia', () {

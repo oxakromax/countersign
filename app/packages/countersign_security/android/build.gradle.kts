@@ -1,4 +1,4 @@
-group = "dev.oxakromax.vistobueno"
+group = "dev.slimes.countersign"
 version = "1.0-SNAPSHOT"
 
 buildscript {
@@ -25,7 +25,7 @@ plugins {
 }
 
 android {
-    namespace = "dev.oxakromax.vistobueno.security"
+    namespace = "dev.slimes.countersign.security"
     compileSdk = 36
 
     compileOptions {

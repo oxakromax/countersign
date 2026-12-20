@@ -3,16 +3,16 @@
 # ~/.agents/skills es la carpeta común; Claude Code la lee por un enlace.
 set -euo pipefail
 
-origen="$(cd "$(dirname "${BASH_SOURCE[0]}")/../skills/vistobueno" && pwd)"
-comun="$HOME/.agents/skills/vistobueno"
-claude="$HOME/.claude/skills/vistobueno"
+origen="$(cd "$(dirname "${BASH_SOURCE[0]}")/../skills/countersign" && pwd)"
+comun="$HOME/.agents/skills/countersign"
+claude="$HOME/.claude/skills/countersign"
 
-if ! command -v vb >/dev/null; then
-  echo "Falta instalar vb: sin él, la skill haría fallar a los agentes." >&2
+if ! command -v csign >/dev/null; then
+  echo "Falta instalar csign: sin él, la skill haría fallar a los agentes." >&2
   exit 1
 fi
-if ! vb estado >/dev/null 2>&1; then
-  echo "vb no está listo. Ejecuta 'vb estado' para ver el motivo." >&2
+if ! csign estado >/dev/null 2>&1; then
+  echo "csign no está listo. Ejecuta 'csign estado' para ver el motivo." >&2
   exit 1
 fi
 if [ -e "$claude" ] && [ ! -L "$claude" ]; then
@@ -22,5 +22,5 @@ fi
 
 mkdir -p "$comun" "$(dirname "$claude")"
 install -m 0644 "$origen/SKILL.md" "$comun/SKILL.md"
-ln -sfn ../../.agents/skills/vistobueno "$claude"
+ln -sfn ../../.agents/skills/countersign "$claude"
 echo "Skill instalada en $comun, con enlace en $claude"

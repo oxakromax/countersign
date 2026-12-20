@@ -18,14 +18,14 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/oxakromax/vistobueno/cli/internal/agent"
-	"github.com/oxakromax/vistobueno/cli/internal/config"
-	"github.com/oxakromax/vistobueno/cli/internal/desktop"
-	"github.com/oxakromax/vistobueno/cli/internal/proc"
-	"github.com/oxakromax/vistobueno/cli/internal/protocol"
-	"github.com/oxakromax/vistobueno/cli/internal/runner"
-	"github.com/oxakromax/vistobueno/cli/internal/sigwatch"
-	"github.com/oxakromax/vistobueno/cli/internal/worker"
+	"github.com/oxakromax/countersign/cli/internal/agent"
+	"github.com/oxakromax/countersign/cli/internal/config"
+	"github.com/oxakromax/countersign/cli/internal/desktop"
+	"github.com/oxakromax/countersign/cli/internal/proc"
+	"github.com/oxakromax/countersign/cli/internal/protocol"
+	"github.com/oxakromax/countersign/cli/internal/runner"
+	"github.com/oxakromax/countersign/cli/internal/sigwatch"
+	"github.com/oxakromax/countersign/cli/internal/worker"
 )
 
 type requestMode int
@@ -403,7 +403,7 @@ func parsePreguntarArgs(args []string) (requestOptions, bool, error) {
 }
 
 func (a *app) printPedirHelp(w io.Writer) {
-	fmt.Fprint(w, `Uso: vb pedir --motivo TEXTO [--env NOMBRE[=@credencial]]... [--texto NOMBRE[=@credencial]]...
+	fmt.Fprint(w, `Uso: csign pedir --motivo TEXTO [--env NOMBRE[=@credencial]]... [--texto NOMBRE[=@credencial]]...
               [--stdin[=@credencial]] [--etiqueta NOMBRE=descripción]... [--vence 5m] -- comando args...
 
 Pide de 1 a 8 campos y, solo si se aprueba, ejecuta el comando.
@@ -423,7 +423,7 @@ con los nombres.
 }
 
 func (a *app) printAprobarHelp(w io.Writer) {
-	fmt.Fprint(w, `Uso: vb aprobar --motivo TEXTO [--vence 5m] [--comprobante] [-- comando args...]
+	fmt.Fprint(w, `Uso: csign aprobar --motivo TEXTO [--vence 5m] [--comprobante] [-- comando args...]
 
 Pide una aprobación sin campos. Si se indica un comando, lo ejecuta al aprobar;
 sin comando, sale con 0 si se aprueba y 120 si se rechaza. El comando recibe
@@ -438,7 +438,7 @@ verifique la firma por su cuenta. Solo se puede aprobar desde el celular.
 }
 
 func (a *app) printPreguntarHelp(w io.Writer) {
-	fmt.Fprint(w, `Uso: vb preguntar --motivo TEXTO --texto NOMBRE[=@credencial]... [--etiqueta NOMBRE=descripción]... [--vence 5m]
+	fmt.Fprint(w, `Uso: csign preguntar --motivo TEXTO --texto NOMBRE[=@credencial]... [--etiqueta NOMBRE=descripción]... [--vence 5m]
 
 Sin comando: pide de 1 a 8 campos de texto y, si se aprueba, imprime por stdout
 un objeto JSON {"NOMBRE":"valor"} solo con esos campos. No acepta campos secretos
@@ -507,7 +507,7 @@ func stdinIsPipeOrFile(in io.Reader) bool {
 
 func (a *app) warnStdinDiscarded() {
 	if stdinIsPipeOrFile(a.streams.In) {
-		fmt.Fprintln(a.streams.Err, "Aviso: sin --stdin, el comando no recibirá la entrada estándar de vb (se usará /dev/null); lo que entra por stdin no se ve en el celular.")
+		fmt.Fprintln(a.streams.Err, "Aviso: sin --stdin, el comando no recibirá la entrada estándar de csign (se usará /dev/null); lo que entra por stdin no se ve en el celular.")
 	}
 }
 
@@ -602,7 +602,7 @@ func (a *app) executeRequest(opts requestOptions) int {
 	cfg, err := config.LoadConfig()
 	if err != nil {
 		if errors.Is(err, config.ErrNotPaired) {
-			return a.fail(ExitUnpaired, "No hay ningún emparejamiento. Ejecuta 'vb emparejar'.")
+			return a.fail(ExitUnpaired, "No hay ningún emparejamiento. Ejecuta 'csign emparejar'.")
 		}
 		if errors.Is(err, config.ErrInvalidIdentity) {
 			return a.fail(ExitVerification, "La configuración local no es válida.")
@@ -985,7 +985,7 @@ func (a *app) executeRequest(opts requestOptions) int {
 		if result.Alg == protocol.AlgES256 && result.Remember > 0 && a.deps.Agent != nil {
 			expires := time.Unix(result.DecidedAt+result.Remember, 0)
 			if err := a.deps.Agent.Remember(ctx, cfg.Mailbox, pending.Inputs, result.Values, expires); errors.Is(err, agent.ErrNotRunning) {
-				fmt.Fprintln(a.streams.Err, "Aviso: 'vb agente' no está en ejecución; no se recordaron los valores en este PC.")
+				fmt.Fprintln(a.streams.Err, "Aviso: 'csign agente' no está en ejecución; no se recordaron los valores en este PC.")
 			} else if err != nil {
 				fmt.Fprintln(a.streams.Err, "Aviso: no se pudieron guardar los valores recordados en este PC.")
 			}
@@ -999,7 +999,7 @@ func (a *app) executeRequest(opts requestOptions) int {
 }
 
 // approvalProof es lo que necesita otro programa para verificar la aprobación
-// sin confiar en vb: los bytes exactos de la solicitud y la respuesta firmada.
+// sin confiar en csign: los bytes exactos de la solicitud y la respuesta firmada.
 type approvalProof struct {
 	Request  string            `json:"request"`
 	Response protocol.Response `json:"response"`
@@ -1092,7 +1092,7 @@ func pendingNotice(req protocol.Request, expires int64) desktop.Notice {
 	b.WriteString("\nVence a las ")
 	b.WriteString(time.Unix(expires, 0).Format("15:04"))
 	return desktop.Notice{
-		Summary: "Visto Bueno: revisa tu celular",
+		Summary: "Countersign: revisa tu celular",
 		Body:    b.String(),
 	}
 }

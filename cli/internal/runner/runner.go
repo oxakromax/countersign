@@ -13,13 +13,13 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/oxakromax/vistobueno/cli/internal/envrules"
-	"github.com/oxakromax/vistobueno/cli/internal/redact"
-	"github.com/oxakromax/vistobueno/cli/internal/sigwatch"
+	"github.com/oxakromax/countersign/cli/internal/envrules"
+	"github.com/oxakromax/countersign/cli/internal/redact"
+	"github.com/oxakromax/countersign/cli/internal/sigwatch"
 )
 
 // outputGrace is how long Run keeps reading after the command exits. Without
-// it, a background process that inherited the output would keep vb waiting.
+// it, a background process that inherited the output would keep csign waiting.
 const outputGrace = 2 * time.Second
 
 // EnvVar is one environment variable delivered to the child.

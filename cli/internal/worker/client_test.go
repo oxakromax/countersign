@@ -17,7 +17,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oxakromax/vistobueno/cli/internal/protocol"
+	"github.com/oxakromax/countersign/cli/internal/protocol"
 )
 
 func TestNormalizeURL(t *testing.T) {
@@ -330,19 +330,19 @@ func TestHTTP2DisabledAndNoTokenWithGODEBUG(t *testing.T) {
 		if i := strings.IndexByte(kv, '='); i >= 0 {
 			key = kv[:i]
 		}
-		if strings.HasPrefix(key, "VB_TEST_") || key == "GODEBUG" {
+		if strings.HasPrefix(key, "CSIGN_TEST_") || key == "GODEBUG" {
 			continue
 		}
 		env = append(env, kv)
 	}
 	cmd.Env = append(env,
 		"GODEBUG=http2debug=1",
-		"VB_H2_HELPER=1",
-		"VB_TEST_URL="+srv.URL,
-		"VB_TEST_ENROLL="+enrollToken,
-		"VB_TEST_TOKEN="+pcToken,
-		"VB_TEST_CERT="+certFile,
-		"VB_TEST_SERVERNAME="+serverName,
+		"CSIGN_H2_HELPER=1",
+		"CSIGN_TEST_URL="+srv.URL,
+		"CSIGN_TEST_ENROLL="+enrollToken,
+		"CSIGN_TEST_TOKEN="+pcToken,
+		"CSIGN_TEST_CERT="+certFile,
+		"CSIGN_TEST_SERVERNAME="+serverName,
 	)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
@@ -357,10 +357,10 @@ func TestHTTP2DisabledAndNoTokenWithGODEBUG(t *testing.T) {
 }
 
 func TestHTTP2HelperProcess(t *testing.T) {
-	if os.Getenv("VB_H2_HELPER") != "1" {
+	if os.Getenv("CSIGN_H2_HELPER") != "1" {
 		return
 	}
-	certFile := os.Getenv("VB_TEST_CERT")
+	certFile := os.Getenv("CSIGN_TEST_CERT")
 	pemBytes, err := os.ReadFile(certFile)
 	if err != nil {
 		os.Exit(3)
@@ -369,18 +369,18 @@ func TestHTTP2HelperProcess(t *testing.T) {
 	if !pool.AppendCertsFromPEM(pemBytes) {
 		os.Exit(3)
 	}
-	c, err := NewClient(os.Getenv("VB_TEST_URL"), Options{RetryBase: time.Millisecond, Sleep: noSleep})
+	c, err := NewClient(os.Getenv("CSIGN_TEST_URL"), Options{RetryBase: time.Millisecond, Sleep: noSleep})
 	if err != nil {
 		os.Exit(4)
 	}
 	tr := c.http.Transport.(*http.Transport)
-	tr.TLSClientConfig = &tls.Config{RootCAs: pool, ServerName: os.Getenv("VB_TEST_SERVERNAME")}
+	tr.TLSClientConfig = &tls.Config{RootCAs: pool, ServerName: os.Getenv("CSIGN_TEST_SERVERNAME")}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	if _, err := c.CreateMailbox(ctx, os.Getenv("VB_TEST_ENROLL"), "mb-helper", "pc-hash", "pair-hash"); err != nil {
+	if _, err := c.CreateMailbox(ctx, os.Getenv("CSIGN_TEST_ENROLL"), "mb-helper", "pc-hash", "pair-hash"); err != nil {
 		os.Exit(5)
 	}
-	if _, _, err := c.GetPairing(ctx, os.Getenv("VB_TEST_TOKEN"), "mb-helper"); err != nil {
+	if _, _, err := c.GetPairing(ctx, os.Getenv("CSIGN_TEST_TOKEN"), "mb-helper"); err != nil {
 		os.Exit(6)
 	}
 	os.Exit(0)

@@ -1,4 +1,4 @@
-# Diseño de la app vistobueno
+# Diseño de la app countersign
 
 Dirección aprobada el 17 de diciembre de 2026. Maqueta: [`diseno/pantallas.html`](diseno/pantallas.html) (tema claro y oscuro,
 texto al 100, 150 y 200 %). Si la maqueta y `PROTOCOLO.md` difieren, manda el protocolo; si la maqueta y las reglas de abajo difieren, mandan las reglas.

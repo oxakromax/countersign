@@ -5,11 +5,11 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
-import 'package:vistobueno/protocol/protocol.dart';
-import 'package:vistobueno/services/push_service.dart';
-import 'package:vistobueno/services/security_service.dart';
-import 'package:vistobueno/services/worker_client.dart';
-import 'package:vistobueno/state/stored_state.dart';
+import 'package:countersign/protocol/protocol.dart';
+import 'package:countersign/services/push_service.dart';
+import 'package:countersign/services/security_service.dart';
+import 'package:countersign/services/worker_client.dart';
+import 'package:countersign/state/stored_state.dart';
 
 import 'support/fakes.dart';
 
@@ -69,7 +69,7 @@ void main() {
       () async {
         TestWidgetsFlutterBinding.ensureInitialized();
         final calls = <MethodCall>[];
-        const channel = MethodChannel('dev.oxakromax.vistobueno/security');
+        const channel = MethodChannel('dev.slimes.countersign/security');
         final messenger =
             TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
         messenger.setMockMethodCallHandler(channel, (call) async {
@@ -121,7 +121,7 @@ void main() {
           'createIfMissing': false,
         });
         await expectLater(
-          service.readSecure('vb_state_v1'),
+          service.readSecure('csign_state_v1'),
           throwsA(
             isA<SecurityException>().having(
               (e) => e.code,

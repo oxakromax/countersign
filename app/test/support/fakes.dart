@@ -7,12 +7,12 @@ import 'package:pointycastle/digests/sha256.dart';
 import 'package:pointycastle/ecc/api.dart';
 import 'package:pointycastle/ecc/curves/prime256v1.dart';
 import 'package:pointycastle/signers/ecdsa_signer.dart';
-import 'package:vistobueno/protocol/protocol.dart';
-import 'package:vistobueno/services/push_service.dart';
-import 'package:vistobueno/services/security_service.dart';
-import 'package:vistobueno/services/worker_client.dart';
-import 'package:vistobueno/state/app_controller.dart';
-import 'package:vistobueno/state/stored_state.dart';
+import 'package:countersign/protocol/protocol.dart';
+import 'package:countersign/services/push_service.dart';
+import 'package:countersign/services/security_service.dart';
+import 'package:countersign/services/worker_client.dart';
+import 'package:countersign/state/app_controller.dart';
+import 'package:countersign/state/stored_state.dart';
 
 const String testMailbox = 'EBESExQVFhcYGRobHB0eHw';
 const String testPairSecret = 'ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8';

@@ -7,14 +7,14 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/oxakromax/vistobueno/cli/internal/config"
-	"github.com/oxakromax/vistobueno/cli/internal/worker"
+	"github.com/oxakromax/countersign/cli/internal/config"
+	"github.com/oxakromax/countersign/cli/internal/worker"
 )
 
 func (a *app) runStatus(args []string) int {
 	for _, arg := range args {
 		if arg == "--help" || arg == "-h" {
-			fmt.Fprint(a.streams.Out, "Uso: vb estado\n\nMuestra el estado del emparejamiento local.\n")
+			fmt.Fprint(a.streams.Out, "Uso: csign estado\n\nMuestra el estado del emparejamiento local.\n")
 			return ExitOK
 		}
 	}
@@ -59,7 +59,7 @@ func (a *app) runUnpair(args []string) int {
 	for _, arg := range args {
 		switch arg {
 		case "--help", "-h":
-			fmt.Fprint(a.streams.Out, `Uso: vb desemparejar [--solo-local]
+			fmt.Fprint(a.streams.Out, `Uso: csign desemparejar [--solo-local]
 
 Borra el buzón en el Worker y el emparejamiento local. Con --solo-local borra
 solo lo local aunque el Worker no responda, avisando que el buzón remoto puede
@@ -108,7 +108,7 @@ seguir vivo.
 	defer clear([]byte(ident.PCSig))
 	client, err := workerClient(cfg.URL, a.deps)
 	if err != nil {
-		return a.fail(ExitUnpaired, "La URL configurada del Worker no es válida; usa 'vb desemparejar --solo-local' para borrar solo lo local.")
+		return a.fail(ExitUnpaired, "La URL configurada del Worker no es válida; usa 'csign desemparejar --solo-local' para borrar solo lo local.")
 	}
 	defer client.CloseIdleConnections()
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
@@ -116,7 +116,7 @@ seguir vivo.
 	if err := client.DeleteMailbox(ctx, ident.PCToken, cfg.Mailbox); err != nil {
 		var apiErr *worker.APIError
 		if !(errors.As(err, &apiErr) && apiErr.Status == http.StatusUnauthorized) {
-			return a.fail(ExitNetwork, "No se pudo borrar el buzón en el Worker; el buzón remoto puede seguir vivo. Usa 'vb desemparejar --solo-local' para borrar solo lo local.")
+			return a.fail(ExitNetwork, "No se pudo borrar el buzón en el Worker; el buzón remoto puede seguir vivo. Usa 'csign desemparejar --solo-local' para borrar solo lo local.")
 		}
 	}
 	if err := config.DeleteSecrets(); err != nil {

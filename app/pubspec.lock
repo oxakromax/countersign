@@ -81,6 +81,13 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "3.1.2"
+  countersign_security:
+    dependency: "direct main"
+    description:
+      path: "packages/countersign_security"
+      relative: true
+    source: path
+    version: "0.1.0"
   crypto:
     dependency: transitive
     description:
@@ -442,13 +449,6 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "2.4.0"
-  vistobueno_security:
-    dependency: "direct main"
-    description:
-      path: "packages/vistobueno_security"
-      relative: true
-    source: path
-    version: "0.1.0"
   vm_service:
     dependency: transitive
     description:

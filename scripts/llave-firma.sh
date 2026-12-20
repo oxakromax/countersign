@@ -14,7 +14,7 @@ ALIAS="vistobueno"
 raiz="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 props="$raiz/app/android/key.properties"
 flutter_bin="${FLUTTER_BIN:-$HOME/development/flutter/bin/flutter}"
-fcm_env="${VB_FCM_ENV:-$HOME/.config/vistobueno/fcm-app.env}"
+fcm_env="${CSIGN_FCM_ENV:-$HOME/.config/countersign/fcm-app.env}"
 
 uso() { sed -n 2,8p "$0" | sed 's/^# \{0,1\}//'; exit 2; }
 
@@ -35,7 +35,7 @@ desbloquear() {
 }
 
 temporal() {
-  tmp="$(mktemp -d "/run/user/$(id -u)/vb-firma.XXXXXX")"
+  tmp="$(mktemp -d "/run/user/$(id -u)/csign-firma.XXXXXX")"
   chmod 700 "$tmp"
   trap limpiar EXIT INT TERM
 }
@@ -61,17 +61,17 @@ crear() {
     exit 1
   fi
   temporal
-  VB_PASS="$(openssl rand -base64 36 | tr -d '\n/+=')"; export VB_PASS
+  CSIGN_PASS="$(openssl rand -base64 36 | tr -d '\n/+=')"; export CSIGN_PASS
   keytool -genkeypair -storetype PKCS12 -keystore "$tmp/$ADJUNTO" -alias "$ALIAS" \
-    -keyalg RSA -keysize 4096 -validity 10000 -dname "CN=Visto Bueno" \
-    -storepass:env VB_PASS -keypass:env VB_PASS 2>/dev/null
+    -keyalg RSA -keysize 4096 -validity 10000 -dname "CN=Countersign" \
+    -storepass:env CSIGN_PASS -keypass:env CSIGN_PASS 2>/dev/null
 
   local id
   id="$(json 'import json,os,sys
 t=dict(organizationId=None, collectionIds=None, folderId=None, favorite=False, reprompt=0)
 t.update(type=2, name=sys.argv[1], secureNote={"type":0},
-  notes="Llave de firma del APK de Visto Bueno (dev.oxakromax.vistobueno). Si se pierde, la app instalada no se puede actualizar: hay que desinstalarla. Úsala con scripts/llave-firma.sh compilar.",
-  fields=[{"name":"storePassword","value":os.environ["VB_PASS"],"type":1},
+  notes="Llave de firma del APK de Countersign (dev.slimes.countersign). Si se pierde, la app instalada no se puede actualizar: hay que desinstalarla. Úsala con scripts/llave-firma.sh compilar.",
+  fields=[{"name":"storePassword","value":os.environ["CSIGN_PASS"],"type":1},
           {"name":"keyAlias","value":sys.argv[2],"type":0}])
 print(json.dumps(t))' "$ITEM" "$ALIAS" | bw encode | bw create item |
     json 'import json,sys;print(json.load(sys.stdin)["id"])')"
@@ -80,12 +80,12 @@ print(json.dumps(t))' "$ITEM" "$ALIAS" | bw encode | bw create item |
   # Comprueba que lo guardado se puede recuperar tal cual y que la contraseña abre la llave.
   bw get attachment "$ADJUNTO" --itemid "$id" --output "$tmp/copia.p12" >/dev/null
   cmp -s "$tmp/$ADJUNTO" "$tmp/copia.p12" || { echo "La copia en Bitwarden no coincide." >&2; exit 1; }
-  VB_PASS="$(bw get item "$id" | json 'import json,sys
+  CSIGN_PASS="$(bw get item "$id" | json 'import json,sys
 print([f["value"] for f in json.load(sys.stdin)["fields"] if f["name"]=="storePassword"][0])')"
   echo "Llave guardada en Bitwarden: \"$ITEM\"."
   echo "Huella SHA-256 del certificado:"
-  keytool -list -v -keystore "$tmp/copia.p12" -storepass:env VB_PASS | grep -m1 "SHA256"
-  unset VB_PASS
+  keytool -list -v -keystore "$tmp/copia.p12" -storepass:env CSIGN_PASS | grep -m1 "SHA256"
+  unset CSIGN_PASS
 }
 
 compilar() {

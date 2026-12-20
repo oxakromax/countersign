@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/oxakromax/vistobueno/cli/internal/protocol"
+	"github.com/oxakromax/countersign/cli/internal/protocol"
 )
 
 func escapeZenityMarkup(s string) string {
@@ -106,7 +106,7 @@ func (s *Server) askQuestion(ctx context.Context, text string) (bool, error) {
 	args := []string{
 		"--question",
 		"--no-markup",
-		"--title=Visto Bueno: aprobar solicitud",
+		"--title=Countersign: aprobar solicitud",
 		"--width=640",
 		"--ok-label=Aprobar",
 		"--cancel-label=Rechazar",
@@ -131,9 +131,9 @@ func (s *Server) askValue(ctx context.Context, in protocol.Input) (string, bool,
 	if label == "" {
 		label = in.Name
 	}
-	title := "Visto Bueno: " + singleLine(in.Name)
+	title := "Countersign: " + singleLine(in.Name)
 	if label != "" {
-		title = "Visto Bueno: " + singleLine(label) + " (" + singleLine(in.Name) + ")"
+		title = "Countersign: " + singleLine(label) + " (" + singleLine(in.Name) + ")"
 	}
 	var args []string
 	if in.Type == typeSecret {

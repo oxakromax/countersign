@@ -15,9 +15,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oxakromax/vistobueno/cli/internal/config"
-	"github.com/oxakromax/vistobueno/cli/internal/fakeworker"
-	"github.com/oxakromax/vistobueno/cli/internal/protocol"
+	"github.com/oxakromax/countersign/cli/internal/config"
+	"github.com/oxakromax/countersign/cli/internal/fakeworker"
+	"github.com/oxakromax/countersign/cli/internal/protocol"
 	"github.com/zalando/go-keyring"
 )
 
@@ -47,7 +47,7 @@ func awaitQR(t *testing.T, ch <-chan string) string {
 
 func parsePairingURI(t *testing.T, uri string) pairPayload {
 	t.Helper()
-	const prefix = "vistobueno://pair?d="
+	const prefix = "countersign://pair?d="
 	if !strings.HasPrefix(uri, prefix) {
 		t.Fatalf("URI inesperada: %q", uri)
 	}
@@ -132,7 +132,7 @@ func TestPairingSuccess(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			fake, deps, term, qrCh := pairingSetup(t)
 			if useEnv {
-				t.Setenv("VB_ENROLL_TOKEN", testEnrollToken)
+				t.Setenv("CSIGN_ENROLL_TOKEN", testEnrollToken)
 			} else {
 				deps.Getenv = func(string) string { return "" }
 				term.passwords = []string{testEnrollToken}
@@ -145,7 +145,7 @@ func TestPairingSuccess(t *testing.T) {
 			if p.V != 1 || p.U != fake.URL() || p.M == "" || p.K == "" || p.C == "" {
 				t.Fatalf("payload QR inesperado: %+v", p)
 			}
-			rawPayload, _ := protocol.UnB64(strings.TrimPrefix(uri, "vistobueno://pair?d="))
+			rawPayload, _ := protocol.UnB64(strings.TrimPrefix(uri, "countersign://pair?d="))
 			var keysMap map[string]any
 			if err := json.Unmarshal(rawPayload, &keysMap); err != nil || len(keysMap) != 5 {
 				t.Fatalf("payload QR debe tener v,u,m,k,c: %v %v", keysMap, err)
@@ -204,19 +204,19 @@ func TestPairingSuccess(t *testing.T) {
 					t.Fatal("secreto guardado en config.json")
 				}
 			}
-			rootInKeyring, err := keyring.Get("vistobueno", "root")
+			rootInKeyring, err := keyring.Get("countersign", "root")
 			if err != nil || rootInKeyring != protocol.B64(phonePaired.Root) {
 				t.Fatalf("Root no está en el llavero: %q %v", rootInKeyring, err)
 			}
-			if _, err := keyring.Get("vistobueno", "pair-secret"); !errors.Is(err, keyring.ErrNotFound) {
+			if _, err := keyring.Get("countersign", "pair-secret"); !errors.Is(err, keyring.ErrNotFound) {
 				t.Fatalf("se guardó el secreto del QR en el llavero: %v", err)
 			}
-			users, err := keyring.ListUsers("vistobueno")
+			users, err := keyring.ListUsers("countersign")
 			if err != nil {
 				t.Fatal(err)
 			}
 			for _, user := range users {
-				val, err := keyring.Get("vistobueno", user)
+				val, err := keyring.Get("countersign", user)
 				if err == nil && strings.Contains(val, protocol.B64(secret)) {
 					t.Fatalf("el secreto del QR quedó guardado en el llavero (%s)", user)
 				}
@@ -227,7 +227,7 @@ func TestPairingSuccess(t *testing.T) {
 
 func TestPairingWrongCodeThreeTimes(t *testing.T) {
 	fake, deps, term, qrCh := pairingSetup(t)
-	t.Setenv("VB_ENROLL_TOKEN", testEnrollToken)
+	t.Setenv("CSIGN_ENROLL_TOKEN", testEnrollToken)
 	codeCh := make(chan string, 3)
 	codeLineTerminal(term, codeCh)
 	done, _, _ := startCLI(t, []string{"emparejar", "--url", fake.URL()}, term, deps)
@@ -263,7 +263,7 @@ func TestPairingWrongCodeThreeTimes(t *testing.T) {
 
 func TestPairingOfferChangedByWorker(t *testing.T) {
 	fake, deps, term, qrCh := pairingSetup(t)
-	t.Setenv("VB_ENROLL_TOKEN", testEnrollToken)
+	t.Setenv("CSIGN_ENROLL_TOKEN", testEnrollToken)
 	done, _, _ := startCLI(t, []string{"emparejar", "--url", fake.URL()}, term, deps)
 	uri := awaitQR(t, qrCh)
 	p := parsePairingURI(t, uri)
@@ -298,7 +298,7 @@ func TestPairingOfferChangedByWorker(t *testing.T) {
 
 func TestPairingMalformedResponseDeletesMailbox(t *testing.T) {
 	fake, deps, term, qrCh := pairingSetup(t)
-	t.Setenv("VB_ENROLL_TOKEN", testEnrollToken)
+	t.Setenv("CSIGN_ENROLL_TOKEN", testEnrollToken)
 	fake.SetHook(func(w http.ResponseWriter, r *http.Request) bool {
 		if r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/pairing") {
 			w.WriteHeader(http.StatusOK)
@@ -322,7 +322,7 @@ func TestPairingMalformedResponseDeletesMailbox(t *testing.T) {
 func TestPairingRequiresInteractiveTerminal(t *testing.T) {
 	fake, deps, term, _ := pairingSetup(t)
 	term.interactive = false
-	t.Setenv("VB_ENROLL_TOKEN", testEnrollToken)
+	t.Setenv("CSIGN_ENROLL_TOKEN", testEnrollToken)
 	res := runCLI(t, []string{"emparejar", "--url", fake.URL()}, term, deps)
 	if res.code != ExitUsage {
 		t.Fatalf("código %d, quiero %d", res.code, ExitUsage)
@@ -339,7 +339,7 @@ func TestPairingKeyringUnavailable(t *testing.T) {
 	defer fake.Close()
 	deps := defaultTestDeps()
 	term := &mockTerminal{interactive: true}
-	t.Setenv("VB_ENROLL_TOKEN", testEnrollToken)
+	t.Setenv("CSIGN_ENROLL_TOKEN", testEnrollToken)
 	res := runCLI(t, []string{"emparejar", "--url", fake.URL()}, term, deps)
 	if res.code != ExitUnpaired {
 		t.Fatalf("código %d, quiero %d", res.code, ExitUnpaired)
@@ -350,7 +350,7 @@ func TestPairingKeyringUnavailable(t *testing.T) {
 	if _, err := config.LoadConfig(); !errors.Is(err, config.ErrNotPaired) {
 		t.Fatalf("config con llavero ausente: %v", err)
 	}
-	entries, _ := os.ReadDir(filepath.Join(os.Getenv("HOME"), ".config", "vistobueno"))
+	entries, _ := os.ReadDir(filepath.Join(os.Getenv("HOME"), ".config", "countersign"))
 	if len(entries) != 0 {
 		t.Fatalf("archivos locales creados con llavero ausente: %v", entries)
 	}
@@ -398,7 +398,7 @@ func TestDefaultPollIntervalIsTwoSeconds(t *testing.T) {
 
 func TestPairingRespects429RetryAfter(t *testing.T) {
 	fake, deps, term, qrCh := pairingSetup(t)
-	t.Setenv("VB_ENROLL_TOKEN", testEnrollToken)
+	t.Setenv("CSIGN_ENROLL_TOKEN", testEnrollToken)
 	codeCh := make(chan string, 1)
 	codeLineTerminal(term, codeCh)
 	var calls atomic.Int32

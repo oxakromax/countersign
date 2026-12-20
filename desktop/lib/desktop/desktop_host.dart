@@ -5,14 +5,14 @@ import 'dart:ui' show Size;
 import 'package:tray_manager/tray_manager.dart' as tray;
 import 'package:window_manager/window_manager.dart' as wm;
 
-import '../state/vb_controller.dart';
+import '../state/csign_controller.dart';
 
 /// Ventana principal y bandeja del sistema. La ventana se esconde al
 /// cerrarla; solo "Salir" en la bandeja termina la app.
 class DesktopHost {
   DesktopHost({required this.controller});
 
-  final VbController controller;
+  final CsignController controller;
 
   wm.Window? _window;
   tray.TrayIcon? _trayIcon;
@@ -29,7 +29,7 @@ class DesktopHost {
     _window = await _findWindow();
     final window = _window;
     if (window != null) {
-      window.title = 'Visto Bueno';
+      window.title = 'Countersign';
       window.minimumSize = const Size(420, 600).toNative();
       window.center();
       window.addListener((event) {
@@ -73,7 +73,7 @@ class DesktopHost {
       }
       _trayIcon = icon;
       icon.icon = tray.ImageAsset.fromAsset('assets/icons/tray_icon.png');
-      icon.setTooltip('Visto Bueno');
+      icon.setTooltip('Countersign');
       icon.addListener((event) {
         if (event is tray.TrayIconClickedEvent) {
           unawaited(showWindow());
@@ -87,7 +87,7 @@ class DesktopHost {
       _menu = menu;
 
       final openItem = tray.MenuItem.createWithLabelAndType(
-        'Abrir Visto Bueno',
+        'Abrir Countersign',
         tray.MenuItemType.normal,
       );
       final lockItem = tray.MenuItem.createWithLabelAndType(
@@ -162,10 +162,10 @@ class DesktopHost {
         );
         icon.setTooltip(
           pending == 0
-              ? 'Visto Bueno'
+              ? 'Countersign'
               : pending == 1
-              ? 'Visto Bueno — 1 solicitud pendiente'
-              : 'Visto Bueno — $pending solicitudes pendientes',
+              ? 'Countersign — 1 solicitud pendiente'
+              : 'Countersign — $pending solicitudes pendientes',
         );
       } on Object {
         // Mantener el ícono anterior si falla.

@@ -1,4 +1,4 @@
-package dev.oxakromax.vistobueno.security
+package dev.slimes.countersign.security
 
 import androidx.fragment.app.FragmentActivity
 import io.flutter.embedding.engine.plugins.FlutterPlugin
@@ -11,7 +11,7 @@ import io.flutter.embedding.engine.plugins.activity.ActivityPluginBinding
  * disponibles cuando hay una actividad enlazada; las de fondo (almacén,
  * reglas automáticas y phAuto) funcionan sin actividad.
  */
-class VistobuenoSecurityPlugin : FlutterPlugin, ActivityAware {
+class CountersignSecurityPlugin : FlutterPlugin, ActivityAware {
     private var channel: SecurityChannel? = null
     private var activity: FragmentActivity? = null
 

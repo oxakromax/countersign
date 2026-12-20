@@ -5,7 +5,7 @@ import 'dart:typed_data';
 import 'package:cryptography/cryptography.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pointycastle/ecc/curves/prime256v1.dart';
-import 'package:vistobueno/protocol/protocol.dart';
+import 'package:countersign/protocol/protocol.dart';
 
 Uint8List seq(int start, int length) {
   return Uint8List.fromList(

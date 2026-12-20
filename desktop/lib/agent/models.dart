@@ -1,4 +1,4 @@
-/// Modelos y validación estricta del protocolo local con `vb agente`.
+/// Modelos y validación estricta del protocolo local con `csign agente`.
 ///
 /// Nunca se muestra ni se registra el contenido crudo de una respuesta que no
 /// cumpla el formato: se convierte en [AgentException] con el código

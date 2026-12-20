@@ -210,7 +210,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     return ListenableBuilder(
       listenable: controller,
       builder: (context, _) {
-        final colors = VbColors.of(context);
+        final colors = CsColors.of(context);
         final now = controller.nowSeconds();
         final visiblePending = controller.pending
             .where((pending) {
@@ -242,10 +242,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                     if (controller.offline)
                       Padding(
                         padding: const EdgeInsets.fromLTRB(
-                          VbSpace.screenPadding,
+                          CsSpace.screenPadding,
                           0,
-                          VbSpace.screenPadding,
-                          VbSpace.s8,
+                          CsSpace.screenPadding,
+                          CsSpace.s8,
                         ),
                         child: WarningNotice(
                           icon: Icons.cloud_off,
@@ -257,10 +257,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                     else if (controller.hasSyncError)
                       const Padding(
                         padding: EdgeInsets.fromLTRB(
-                          VbSpace.screenPadding,
+                          CsSpace.screenPadding,
                           0,
-                          VbSpace.screenPadding,
-                          VbSpace.s8,
+                          CsSpace.screenPadding,
+                          CsSpace.s8,
                         ),
                         child: WarningNotice(
                           icon: Icons.error_outline,
@@ -274,10 +274,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                     if (controller.biometricUnavailable)
                       const Padding(
                         padding: EdgeInsets.fromLTRB(
-                          VbSpace.screenPadding,
+                          CsSpace.screenPadding,
                           0,
-                          VbSpace.screenPadding,
-                          VbSpace.s8,
+                          CsSpace.screenPadding,
+                          CsSpace.s8,
                         ),
                         child: WarningNotice(
                           icon: Icons.fingerprint,
@@ -290,10 +290,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                     if (controller.pendingPairings.isNotEmpty)
                       Padding(
                         padding: const EdgeInsets.fromLTRB(
-                          VbSpace.screenPadding,
+                          CsSpace.screenPadding,
                           0,
-                          VbSpace.screenPadding,
-                          VbSpace.s8,
+                          CsSpace.screenPadding,
+                          CsSpace.s8,
                         ),
                         child: WarningNotice(
                           key: const ValueKey('home-pending-pairing'),
@@ -320,10 +320,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                         child: ListView(
                           physics: const AlwaysScrollableScrollPhysics(),
                           padding: const EdgeInsets.fromLTRB(
-                            VbSpace.screenPadding,
-                            VbSpace.s4,
-                            VbSpace.screenPadding,
-                            VbSpace.s24,
+                            CsSpace.screenPadding,
+                            CsSpace.s4,
+                            CsSpace.screenPadding,
+                            CsSpace.s24,
                           ),
                           children: [
                             if (controller.pairings.isNotEmpty)
@@ -399,15 +399,15 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                                       RequestFinalState.unconfirmed,
                                   onTap: () => _openRequest(pending),
                                 ),
-                                const SizedBox(height: VbSpace.s12),
+                                const SizedBox(height: CsSpace.s12),
                               ],
                             if (controller.pairings.isNotEmpty &&
                                 visiblePending.isEmpty) ...[
-                              const SizedBox(height: VbSpace.s20),
+                              const SizedBox(height: CsSpace.s20),
                               Center(
                                 child: Text(
                                   'Desliza hacia abajo para actualizar',
-                                  style: VbType.secondary.copyWith(
+                                  style: CsType.secondary.copyWith(
                                     color: colors.secondary,
                                   ),
                                 ),
@@ -442,34 +442,34 @@ class _EmptyHome extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colors = VbColors.of(context);
+    final colors = CsColors.of(context);
     return Padding(
       padding: const EdgeInsets.symmetric(
-        horizontal: VbSpace.s8,
-        vertical: VbSpace.s32,
+        horizontal: CsSpace.s8,
+        vertical: CsSpace.s32,
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Icon(icon, size: VbSpace.s40, color: colors.text),
-          const SizedBox(height: VbSpace.s16),
+          Icon(icon, size: CsSpace.s40, color: colors.text),
+          const SizedBox(height: CsSpace.s16),
           Semantics(
             header: true,
             child: Text(
               title,
-              style: VbType.reason.copyWith(color: colors.text),
+              style: CsType.reason.copyWith(color: colors.text),
             ),
           ),
-          const SizedBox(height: VbSpace.s8),
-          Text(message, style: VbType.body.copyWith(color: colors.secondary)),
+          const SizedBox(height: CsSpace.s8),
+          Text(message, style: CsType.body.copyWith(color: colors.secondary)),
           if (footer != null) ...[
-            const SizedBox(height: VbSpace.s12),
+            const SizedBox(height: CsSpace.s12),
             Text(
               footer!,
-              style: VbType.secondary.copyWith(color: colors.secondary),
+              style: CsType.secondary.copyWith(color: colors.secondary),
             ),
           ],
-          if (action != null) ...[const SizedBox(height: VbSpace.s20), action!],
+          if (action != null) ...[const SizedBox(height: CsSpace.s20), action!],
         ],
       ),
     );
@@ -493,11 +493,11 @@ class _PendingCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colors = VbColors.of(context);
+    final colors = CsColors.of(context);
     final payload = pending.payload;
     final remaining = pending.expiresAt - nowSeconds;
     final command = payload.command.map(escapeUntrusted).join(' ');
-    return VbCard(
+    return CsCard(
       onTap: onTap,
       semanticLabel: unconfirmed
           ? 'Solicitud sin confirmar de '
@@ -510,8 +510,8 @@ class _PendingCard extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Wrap(
-            spacing: VbSpace.s8,
-            runSpacing: VbSpace.s4,
+            spacing: CsSpace.s8,
+            runSpacing: CsSpace.s4,
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
               Text.rich(
@@ -519,18 +519,18 @@ class _PendingCard extends StatelessWidget {
                   children: [
                     TextSpan(
                       text: escapeUntrusted(pending.pairing.pcName),
-                      style: VbType.secondary.copyWith(
+                      style: CsType.secondary.copyWith(
                         color: colors.text,
                         fontWeight: FontWeight.w500,
                       ),
                     ),
                     TextSpan(
                       text: ' · dice ser ',
-                      style: VbType.secondary.copyWith(color: colors.secondary),
+                      style: CsType.secondary.copyWith(color: colors.secondary),
                     ),
                     TextSpan(
                       text: escapeUntrusted(payload.requester),
-                      style: VbType.secondary.copyWith(
+                      style: CsType.secondary.copyWith(
                         color: colors.text,
                         fontWeight: FontWeight.w500,
                       ),
@@ -542,7 +542,7 @@ class _PendingCard extends StatelessWidget {
                 Text(
                   'Sin confirmar',
                   key: ValueKey('unconfirmed-${pending.id}'),
-                  style: VbType.secondary.copyWith(
+                  style: CsType.secondary.copyWith(
                     color: colors.warningText,
                     fontWeight: FontWeight.w700,
                   ),
@@ -553,43 +553,43 @@ class _PendingCard extends StatelessWidget {
                   child: Text(
                     'Vence en ${formatRemaining(remaining)}',
                     key: ValueKey('countdown-${pending.id}'),
-                    style: VbType.secondary.copyWith(
+                    style: CsType.secondary.copyWith(
                       color: colors.secondary,
-                      fontFamily: VbType.mono,
+                      fontFamily: CsType.mono,
                       fontWeight: FontWeight.w500,
                     ),
                   ),
                 ),
             ],
           ),
-          const SizedBox(height: VbSpace.s4),
+          const SizedBox(height: CsSpace.s4),
           Text(
             payload.reason.isEmpty
                 ? '(sin motivo)'
                 : escapeUntrustedReason(payload.reason),
             textDirection: TextDirection.ltr,
-            style: VbType.cardTitle.copyWith(color: colors.text),
+            style: CsType.cardTitle.copyWith(color: colors.text),
           ),
           if (payload.command.isNotEmpty) ...[
-            const SizedBox(height: VbSpace.s4),
+            const SizedBox(height: CsSpace.s4),
             UntrustedText(
               command,
-              style: VbType.monoBody.copyWith(color: colors.secondary),
+              style: CsType.monoBody.copyWith(color: colors.secondary),
             ),
           ],
           if (payload.host != pending.pairing.pcName) ...[
-            const SizedBox(height: VbSpace.s6),
+            const SizedBox(height: CsSpace.s6),
             Text(
               'Dice venir de ${escapeUntrusted(payload.host)}, pero llegó de '
               '${escapeUntrusted(pending.pairing.pcName)}.',
               key: ValueKey('card-host-mismatch-${pending.id}'),
-              style: VbType.secondary.copyWith(color: colors.warningText),
+              style: CsType.secondary.copyWith(color: colors.warningText),
             ),
           ],
-          const SizedBox(height: VbSpace.s8),
+          const SizedBox(height: CsSpace.s8),
           Text(
             unconfirmed ? 'No sabemos si llegó tu respuesta.' : summary,
-            style: VbType.secondary.copyWith(color: colors.secondary),
+            style: CsType.secondary.copyWith(color: colors.secondary),
           ),
         ],
       ),

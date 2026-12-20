@@ -1,4 +1,4 @@
-package dev.oxakromax.vistobueno.security
+package dev.slimes.countersign.security
 
 import android.content.Context
 import android.content.pm.PackageManager
@@ -1123,10 +1123,10 @@ class HardwareKeyStore(private val context: Context) {
 
     companion object {
         private const val ANDROID_KEYSTORE = "AndroidKeyStore"
-        private const val ALIAS = "vistobueno_phSig_v1"
-        private const val CREDENTIAL_ALIAS = "vistobueno_credentials_v1"
-        private const val AUTO_RULE_ALIAS = "vistobueno_auto_rules_v1"
-        private const val AUTO_KEY_PREFIX = "vistobueno_phAuto_v1_"
+        private const val ALIAS = "countersign_phSig_v1"
+        private const val CREDENTIAL_ALIAS = "countersign_credentials_v1"
+        private const val AUTO_RULE_ALIAS = "countersign_auto_rules_v1"
+        private const val AUTO_KEY_PREFIX = "countersign_phAuto_v1_"
         private const val SIGNATURE_ALGORITHM = "SHA256withECDSA"
         private const val AES_TRANSFORMATION = "AES/GCM/NoPadding"
     }

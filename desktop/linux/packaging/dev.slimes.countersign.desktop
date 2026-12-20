@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Countersign
+Comment=Bóveda y aprobaciones del agente local de Countersign
+Exec=@HOME@/.local/share/countersign/escritorio/countersign_desktop
+Icon=@HOME@/.local/share/countersign/escritorio/data/flutter_assets/assets/icons/app_icon.png
+Terminal=false
+Categories=Utility;Security;
+StartupNotify=false
+StartupWMClass=dev.slimes.countersign

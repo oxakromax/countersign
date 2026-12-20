@@ -1,4 +1,4 @@
-# Protocolo vistobueno v1 y v2
+# Protocolo countersign v1 y v2
 
 Contrato único entre `cli/` (PC), `worker/` (intermediario) y `app/` (celular). Si el código y este
 documento difieren, manda este documento. La implementación de referencia es `cli/internal/protocol`
@@ -42,7 +42,7 @@ emparejamiento, incluso con el Worker bajo control ajeno, hace que los códigos 
 El PC prepara `S`, un par X25519 efímero (`ePc`), un nonce `N` de 32 bytes y el compromiso
 `C = SHA-256(LP("vistobueno/v1/pair-commit", pcSigPub, ePcPub, N, nombrePC))`.
 
-QR: `vistobueno://pair?d=` + b64 de `{"v":1,"u":urlWorker,"m":mailbox,"k":b64(S),"c":b64(C)}`.
+QR: `countersign://pair?d=` + b64 de `{"v":1,"u":urlWorker,"m":mailbox,"k":b64(S),"c":b64(C)}`.
 
 1. El PC crea el buzón con el hash de `pairToken` y muestra el QR (válido 5 minutos). No muestra ni publica `N`.
 2. El celular crea `phSig` y un par X25519 efímero (`ePh`). Calcula
@@ -109,7 +109,7 @@ Autenticación sobre `LP("vistobueno/v1/response", mailbox, id, requestHash, B)`
 
 ## Ejecución en el PC
 
-- `vb` resuelve el ejecutable a ruta absoluta y la carpeta a su ruta real (sin enlaces ni `$PWD`) **antes** de pedir, y usa
+- `csign` resuelve el ejecutable a ruta absoluta y la carpeta a su ruta real (sin enlaces ni `$PWD`) **antes** de pedir, y usa
   exactamente esas dos. Rechaza motivo, comando o carpeta que no sean UTF-8 válido.
 - Calcula el SHA-256 del ejecutable al pedir y otra vez justo antes de ejecutar. Si cambió, no ejecuta (código 123).
 - Quita del entorno heredado las variables que hacen cargar código ajeno (`LD_PRELOAD`, `BASH_ENV`, `NODE_OPTIONS` y las demás
@@ -171,15 +171,15 @@ guardadas" siguen igual), el emparejamiento tiene "clave entregada" y la solicit
 Si falta algo, sigue el flujo normal con huella. Nunca hay respuesta automática sin campos. Cada entrega automática deja
 una notificación en el celular con la credencial y el PC, y queda en el registro de uso de la credencial.
 
-**Recordar en el PC.** Si `remember` > 0, `vb` entrega a `vb agente` (proceso local del mismo usuario) los valores de los
+**Recordar en el PC.** Si `remember` > 0, `csign` entrega a `csign agente` (proceso local del mismo usuario) los valores de los
 campos con `saved`, con su tipo y vencimiento `decidedAt + remember`. El agente los guarda solo en memoria y los borra al
-vencer, al bloquear la sesión, al cerrar sesión o con `vb olvidar`. Una solicitud cuyos campos tengan todos `saved`
-recordados y de tipo compatible se responde desde el agente sin contactar al celular. `vb` lo dice en stderr y con un aviso de
+vencer, al bloquear la sesión, al cerrar sesión o con `csign olvidar`. Una solicitud cuyos campos tengan todos `saved`
+recordados y de tipo compatible se responde desde el agente sin contactar al celular. `csign` lo dice en stderr y con un aviso de
 escritorio. Una credencial `secret` recordada nunca llena un campo `text`.
 
 ## Aprobación en el escritorio (local, fuera del protocolo)
 
-`vb agente` puede abrir una bóveda local cifrada con una clave derivada de un PIN (Argon2id) que se escribe una vez por sesión.
+`csign agente` puede abrir una bóveda local cifrada con una clave derivada de un PIN (Argon2id) que se escribe una vez por sesión.
 Una solicitud de **este mismo PC** también puede responderse desde el escritorio: con la bóveda abierta, una ventana local
 (zenity) o una app de escritorio conectada al agente permiten aprobar o rechazar con los valores de la bóveda o escritos
 ahí. Gana la primera respuesta, del celular o del escritorio; la otra se cancela. No pasa por el Worker ni sirve para otros
@@ -187,7 +187,7 @@ PC. Bloquear la sesión cierra la bóveda.
 
 ### Conexión `watch` de la app de escritorio
 
-La app mantiene una conexión larga al socket del agente (`$XDG_RUNTIME_DIR/vistobueno/agente.sock`, 0600, mismo UID
+La app mantiene una conexión larga al socket del agente (`$XDG_RUNTIME_DIR/countersign/agente.sock`, 0600, mismo UID
 verificado por `SO_PEERCRED`) y envía una línea JSON:
 
 ```json
@@ -211,7 +211,7 @@ Los eventos posibles son:
   Tras cada `status` (abrir o cerrar la bóveda, agregar o quitar entradas…), el agente vuelve a enviar `pending` de
   cada solicitud en curso con `fromVault` recalculado; la app reemplaza la que tenga el mismo `id`.
 - `{"event":"resolved","id":"…","outcome":"approved"|"denied"|"cancelled"|"expired"}` — una solicitud terminó.
-  `cancelled` es cuando `vb` canceló la espera (por ejemplo, porque ganó el celular o se cortó la conexión).
+  `cancelled` es cuando `csign` canceló la espera (por ejemplo, porque ganó el celular o se cortó la conexión).
 
 ### Decisión de la app: `gui_decide`
 
@@ -233,7 +233,7 @@ La app responde con una conexión normal (una línea JSON):
 ### Cuándo usa la app y cuándo usa zenity
 
 - Si hay al menos una conexión `watch` al llegar `approve_local`, el agente registra la solicitud aunque la bóveda esté
-  cerrada, emite `pending` y espera `gui_decide`, la cancelación del contexto de `vb` (`cancelled`) o el vencimiento
+  cerrada, emite `pending` y espera `gui_decide`, la cancelación del contexto de `csign` (`cancelled`) o el vencimiento
   (`expired`). No lanza zenity. La app puede ofrecer abrir la bóveda con el PIN para aprobar; aprobar con la bóveda
   cerrada nunca pasa.
 - Si no hay ninguna conexión `watch`, se mantiene el comportamiento anterior: zenity con la bóveda abierta y
@@ -243,7 +243,7 @@ La app responde con una conexión normal (una línea JSON):
 - Bloquear la bóveda o la sesión no cancela las solicitudes pendientes de la app, pero emite `status`. Mientras la
   bóveda esté cerrada, `gui_decide` con `approved:true` responde `unavailable`.
 
-Los valores viajan solo en `gui_decide` y en la respuesta a `vb`; nunca aparecen en eventos, errores ni registros. El
+Los valores viajan solo en `gui_decide` y en la respuesta a `csign`; nunca aparecen en eventos, errores ni registros. El
 agente los borra de memoria en cuanto puede y aplica la misma verificación de UID a todas las conexiones, incluidas
 `watch`.
 

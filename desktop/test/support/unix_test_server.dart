@@ -5,7 +5,7 @@ import 'dart:io';
 /// Servidor Unix falso para probar [AgentClient] y [AgentWatch].
 class UnixTestServer {
   UnixTestServer()
-    : _dir = Directory.systemTemp.createTempSync('vb_unix_test_') {
+    : _dir = Directory.systemTemp.createTempSync('csign_unix_test_') {
     path = '${_dir.path}/agente.sock';
   }
 

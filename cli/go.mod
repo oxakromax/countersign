@@ -1,4 +1,4 @@
-module github.com/oxakromax/vistobueno/cli
+module github.com/oxakromax/countersign/cli
 
 go 1.27
 

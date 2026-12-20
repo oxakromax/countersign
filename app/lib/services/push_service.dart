@@ -18,13 +18,13 @@ import 'worker_client.dart';
 /// ni identificadores visibles.
 const String pendingNotificationText = 'Tienes una solicitud pendiente';
 
-const String _channelId = 'vb_requests';
+const String _channelId = 'csign_requests';
 const String _channelName = 'Solicitudes';
-const String _channelDescription = 'Solicitudes pendientes de vistobueno';
-const String _autoChannelId = 'vb_auto_delivered';
+const String _channelDescription = 'Solicitudes pendientes de countersign';
+const String _autoChannelId = 'csign_auto_delivered';
 const String _autoChannelName = 'Entregas automáticas';
 const String _autoChannelDescription =
-    'Credenciales entregadas automáticamente por vistobueno';
+    'Credenciales entregadas automáticamente por countersign';
 
 String autoDeliveredNotificationText(
   List<String> credentialNames,
@@ -97,10 +97,12 @@ PushTarget? pushTargetFromData(Map<String, dynamic> data) {
 }
 
 class FcmConfig {
-  static const String apiKey = String.fromEnvironment('VB_FCM_API_KEY');
-  static const String appId = String.fromEnvironment('VB_FCM_APP_ID');
-  static const String senderId = String.fromEnvironment('VB_FCM_SENDER_ID');
-  static const String projectId = String.fromEnvironment('VB_FCM_PROJECT_ID');
+  static const String apiKey = String.fromEnvironment('CSIGN_FCM_API_KEY');
+  static const String appId = String.fromEnvironment('CSIGN_FCM_APP_ID');
+  static const String senderId = String.fromEnvironment('CSIGN_FCM_SENDER_ID');
+  static const String projectId = String.fromEnvironment(
+    'CSIGN_FCM_PROJECT_ID',
+  );
 
   static bool get isConfigured =>
       apiKey.isNotEmpty &&
@@ -186,7 +188,7 @@ class NoopPushService implements PushService {
 }
 
 const AndroidInitializationSettings _androidInitSettings =
-    AndroidInitializationSettings('@drawable/ic_stat_vistobueno');
+    AndroidInitializationSettings('@drawable/ic_stat_countersign');
 const InitializationSettings _initSettings = InitializationSettings(
   android: _androidInitSettings,
 );
@@ -367,7 +369,7 @@ Future<bool> runBackgroundAutoDelivery(
 }
 
 @pragma('vm:entry-point')
-Future<void> vistobuenoFcmBackgroundHandler(RemoteMessage message) async {
+Future<void> countersignFcmBackgroundHandler(RemoteMessage message) async {
   PushTarget? target;
   try {
     if (!FcmConfig.isConfigured) {
@@ -393,7 +395,7 @@ Future<void> vistobuenoFcmBackgroundHandler(RemoteMessage message) async {
     }
   } catch (error) {
     if (kDebugMode) {
-      debugPrint('vistobueno auto: bg ${error.runtimeType}');
+      debugPrint('countersign auto: bg ${error.runtimeType}');
     }
     // Un fallo de push nunca muestra detalles ni rompe la app. Si el aviso
     // tiene destino, se deja la notificación genérica para abrir la app.
@@ -534,7 +536,7 @@ class FcmPushService implements PushService {
   }
 
   static const MethodChannel _securityChannel = MethodChannel(
-    'dev.oxakromax.vistobueno/security',
+    'dev.slimes.countersign/security',
   );
 
   @override

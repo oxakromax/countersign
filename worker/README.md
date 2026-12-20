@@ -1,6 +1,6 @@
-# vistobueno Worker
+# countersign Worker
 
-Intermediario de vistobueno v1, implementado como Cloudflare Worker en TypeScript estricto. Expone la sección
+Intermediario de countersign v1, implementado como Cloudflare Worker en TypeScript estricto. Expone la sección
 «API del Worker» de [`../docs/PROTOCOLO.md`](../docs/PROTOCOLO.md) sobre un Durable Object SQLite por buzón
 (`idFromName(mailbox)`), con un limitador global para la creación de buzones y un binding de rate limiting por IP.
 

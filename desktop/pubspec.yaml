@@ -1,5 +1,5 @@
-name: vb_escritorio
-description: "Escritorio de Visto Bueno: bóveda y aprobaciones del agente local."
+name: countersign_desktop
+description: "Escritorio de Countersign: bóveda y aprobaciones del agente local."
 publish_to: 'none'
 version: 1.0.0+1
 

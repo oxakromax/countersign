@@ -148,7 +148,7 @@ class _CredentialsScreenState extends State<CredentialsScreen> {
       builder: (dialogContext) => SimpleDialog(
         title: UntrustedText(
           entry.credential.name,
-          style: VbType.title.copyWith(color: VbColors.of(context).text),
+          style: CsType.title.copyWith(color: CsColors.of(context).text),
         ),
         children: [
           SimpleDialogOption(
@@ -158,7 +158,7 @@ class _CredentialsScreenState extends State<CredentialsScreen> {
               _openRename(entry);
             },
             child: ConstrainedBox(
-              constraints: const BoxConstraints(minHeight: VbSpace.iconTarget),
+              constraints: const BoxConstraints(minHeight: CsSpace.iconTarget),
               child: Align(
                 alignment: Alignment.centerLeft,
                 child: Text('Renombrar'),
@@ -172,7 +172,7 @@ class _CredentialsScreenState extends State<CredentialsScreen> {
               _openDetail(entry);
             },
             child: ConstrainedBox(
-              constraints: const BoxConstraints(minHeight: VbSpace.iconTarget),
+              constraints: const BoxConstraints(minHeight: CsSpace.iconTarget),
               child: Align(
                 alignment: Alignment.centerLeft,
                 child: Text('Entregar sin preguntar'),
@@ -186,7 +186,7 @@ class _CredentialsScreenState extends State<CredentialsScreen> {
               _openReplace(entry);
             },
             child: ConstrainedBox(
-              constraints: const BoxConstraints(minHeight: VbSpace.iconTarget),
+              constraints: const BoxConstraints(minHeight: CsSpace.iconTarget),
               child: Align(
                 alignment: Alignment.centerLeft,
                 child: Text('Reemplazar valor'),
@@ -200,7 +200,7 @@ class _CredentialsScreenState extends State<CredentialsScreen> {
               _openDelete(entry);
             },
             child: ConstrainedBox(
-              constraints: const BoxConstraints(minHeight: VbSpace.iconTarget),
+              constraints: const BoxConstraints(minHeight: CsSpace.iconTarget),
               child: Align(
                 alignment: Alignment.centerLeft,
                 child: Text('Borrar'),
@@ -217,7 +217,7 @@ class _CredentialsScreenState extends State<CredentialsScreen> {
     return ListenableBuilder(
       listenable: controller,
       builder: (context, _) {
-        final colors = VbColors.of(context);
+        final colors = CsColors.of(context);
         final entries = _entries();
         final now = controller.nowSeconds();
         return Scaffold(
@@ -226,18 +226,18 @@ class _CredentialsScreenState extends State<CredentialsScreen> {
               ? RepairView(controller: controller)
               : ListView(
                   padding: const EdgeInsets.fromLTRB(
-                    VbSpace.screenPadding,
-                    VbSpace.s8,
-                    VbSpace.screenPadding,
-                    VbSpace.s24,
+                    CsSpace.screenPadding,
+                    CsSpace.s8,
+                    CsSpace.screenPadding,
+                    CsSpace.s24,
                   ),
                   children: [
                     Text(
                       'Solo en este celular. Cada uso pide tu huella.',
-                      style: VbType.secondary.copyWith(color: colors.secondary),
+                      style: CsType.secondary.copyWith(color: colors.secondary),
                     ),
                     if (controller.biometricUnavailable) ...[
-                      const SizedBox(height: VbSpace.s12),
+                      const SizedBox(height: CsSpace.s12),
                       const WarningNotice(
                         icon: Icons.fingerprint,
                         title: 'Huella no disponible',
@@ -246,37 +246,37 @@ class _CredentialsScreenState extends State<CredentialsScreen> {
                             'configurar una huella en el teléfono.',
                       ),
                     ],
-                    const SizedBox(height: VbSpace.s12),
+                    const SizedBox(height: CsSpace.s12),
                     if (entries.isEmpty)
                       Padding(
                         padding: const EdgeInsets.symmetric(
-                          vertical: VbSpace.s32,
+                          vertical: CsSpace.s32,
                         ),
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Icon(
                               Icons.key,
-                              size: VbSpace.s40,
+                              size: CsSpace.s40,
                               color: colors.text,
                             ),
-                            const SizedBox(height: VbSpace.s16),
+                            const SizedBox(height: CsSpace.s16),
                             Semantics(
                               header: true,
                               child: Text(
                                 'No hay credenciales guardadas',
-                                style: VbType.reason.copyWith(
+                                style: CsType.reason.copyWith(
                                   color: colors.text,
                                 ),
                               ),
                             ),
-                            const SizedBox(height: VbSpace.s8),
+                            const SizedBox(height: CsSpace.s8),
                             Text(
                               controller.pairings.isEmpty
                                   ? 'Empareja un PC para poder guardar credenciales.'
                                   : 'Cuando elijas «Guardar en este celular» '
                                         'al responder una solicitud, aparecerá aquí.',
-                              style: VbType.body.copyWith(
+                              style: CsType.body.copyWith(
                                 color: colors.secondary,
                               ),
                             ),
@@ -292,7 +292,7 @@ class _CredentialsScreenState extends State<CredentialsScreen> {
                           onMenu: () => _openMenu(entry),
                         ),
                     if (controller.pairings.isNotEmpty) ...[
-                      const SizedBox(height: VbSpace.s20),
+                      const SizedBox(height: CsSpace.s20),
                       SizedBox(
                         width: double.infinity,
                         child: OutlinedButton.icon(
@@ -326,10 +326,10 @@ class _CredentialRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colors = VbColors.of(context);
+    final colors = CsColors.of(context);
     final credential = entry.credential;
     return Container(
-      constraints: const BoxConstraints(minHeight: VbSpace.rowMinHeight),
+      constraints: const BoxConstraints(minHeight: CsSpace.rowMinHeight),
       decoration: BoxDecoration(
         border: Border(bottom: BorderSide(color: colors.line)),
       ),
@@ -341,7 +341,7 @@ class _CredentialRow extends StatelessWidget {
           ),
           onTap: onTap,
           child: Padding(
-            padding: const EdgeInsets.symmetric(vertical: VbSpace.s12),
+            padding: const EdgeInsets.symmetric(vertical: CsSpace.s12),
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.center,
               children: [
@@ -351,19 +351,19 @@ class _CredentialRow extends StatelessWidget {
                     children: [
                       UntrustedText(
                         credential.name,
-                        style: VbType.body.copyWith(
+                        style: CsType.body.copyWith(
                           color: colors.text,
                           fontWeight: FontWeight.w700,
                         ),
                       ),
-                      const SizedBox(height: VbSpace.s2),
+                      const SizedBox(height: CsSpace.s2),
                       Text(
                         lastUse,
-                        style: VbType.secondary.copyWith(
+                        style: CsType.secondary.copyWith(
                           color: colors.secondary,
                         ),
                       ),
-                      const SizedBox(height: VbSpace.s2),
+                      const SizedBox(height: CsSpace.s2),
                       Text(
                         credential.type == inputTypeText
                             ? 'Tipo: dato visible'
@@ -371,30 +371,30 @@ class _CredentialRow extends StatelessWidget {
                         key: ValueKey(
                           'credential-type-${entry.pairing.mailbox}-${credential.name}',
                         ),
-                        style: VbType.secondary.copyWith(
+                        style: CsType.secondary.copyWith(
                           color: colors.secondary,
                         ),
                       ),
-                      const SizedBox(height: VbSpace.s2),
+                      const SizedBox(height: CsSpace.s2),
                       Text(
                         'Guardada el ${formatShortDate(credential.savedAt)}',
-                        style: VbType.secondary.copyWith(
+                        style: CsType.secondary.copyWith(
                           color: colors.secondary,
                         ),
                       ),
                       if (_autoRuleLabel(credential) case final label?) ...[
-                        const SizedBox(height: VbSpace.s4),
+                        const SizedBox(height: CsSpace.s4),
                         Row(
                           key: ValueKey(
                             'credential-auto-${entry.pairing.mailbox}-${credential.name}',
                           ),
                           children: [
                             Icon(Icons.bolt, size: 18, color: colors.primary),
-                            const SizedBox(width: VbSpace.s4),
+                            const SizedBox(width: CsSpace.s4),
                             Flexible(
                               child: Text(
                                 label,
-                                style: VbType.secondary.copyWith(
+                                style: CsType.secondary.copyWith(
                                   color: colors.text,
                                   fontWeight: FontWeight.w600,
                                 ),
@@ -406,7 +406,7 @@ class _CredentialRow extends StatelessWidget {
                     ],
                   ),
                 ),
-                VbIconButton(
+                CsIconButton(
                   key: ValueKey(
                     'credential-menu-${entry.pairing.mailbox}-${credential.name}',
                   ),
@@ -582,7 +582,7 @@ class _CredentialValueDialogState extends State<_CredentialValueDialog> {
 
   @override
   Widget build(BuildContext context) {
-    final colors = VbColors.of(context);
+    final colors = CsColors.of(context);
     return AlertDialog(
       scrollable: true,
       title: Text(_replace ? 'Reemplazar valor' : 'Agregar credencial'),
@@ -611,12 +611,12 @@ class _CredentialValueDialogState extends State<_CredentialValueDialog> {
                       }
                     },
             ),
-            const SizedBox(height: VbSpace.s12),
+            const SizedBox(height: CsSpace.s12),
           ],
           if (_replace)
             Text(
               'Credencial: ${escapeUntrusted(widget.existing!.name)}',
-              style: VbType.secondary.copyWith(color: colors.secondary),
+              style: CsType.secondary.copyWith(color: colors.secondary),
             )
           else
             TextField(
@@ -630,7 +630,7 @@ class _CredentialValueDialogState extends State<_CredentialValueDialog> {
                 helperText: 'Minúsculas, números, punto, guion o guion bajo.',
               ),
             ),
-          const SizedBox(height: VbSpace.s12),
+          const SizedBox(height: CsSpace.s12),
           TextField(
             key: const ValueKey('credential-value-field'),
             controller: _valueController,
@@ -648,22 +648,22 @@ class _CredentialValueDialogState extends State<_CredentialValueDialog> {
               helperText: 'No se mostrará después de guardarlo.',
             ),
           ),
-          const SizedBox(height: VbSpace.s8),
+          const SizedBox(height: CsSpace.s8),
           Text(
             _visible ? 'Tipo: dato visible' : 'Tipo: secreto (oculto)',
             key: const ValueKey('credential-type-label'),
-            style: VbType.secondary.copyWith(
+            style: CsType.secondary.copyWith(
               color: colors.secondary,
               fontWeight: FontWeight.w500,
             ),
           ),
-          const SizedBox(height: VbSpace.s4),
+          const SizedBox(height: CsSpace.s4),
           Semantics(
             toggled: _visible,
             label: 'Dato visible, como un correo',
             child: InkWell(
               key: const ValueKey('credential-visible-toggle'),
-              borderRadius: BorderRadius.circular(VbSpace.radiusField),
+              borderRadius: BorderRadius.circular(CsSpace.radiusField),
               onTap: _busy
                   ? null
                   : () {
@@ -673,14 +673,14 @@ class _CredentialValueDialogState extends State<_CredentialValueDialog> {
                     },
               child: ConstrainedBox(
                 constraints: const BoxConstraints(
-                  minHeight: VbSpace.iconTarget,
+                  minHeight: CsSpace.iconTarget,
                 ),
                 child: Row(
                   children: [
                     Expanded(
                       child: Text(
                         'Dato visible, como un correo',
-                        style: VbType.body.copyWith(color: colors.text),
+                        style: CsType.body.copyWith(color: colors.text),
                       ),
                     ),
                     Switch(
@@ -701,19 +701,19 @@ class _CredentialValueDialogState extends State<_CredentialValueDialog> {
           if (_replace &&
               widget.existing!.type != inputTypeText &&
               _visible) ...[
-            const SizedBox(height: VbSpace.s4),
+            const SizedBox(height: CsSpace.s4),
             Text(
               'Escribe un valor nuevo para guardarlo como visible.',
-              style: VbType.secondary.copyWith(color: colors.secondary),
+              style: CsType.secondary.copyWith(color: colors.secondary),
             ),
           ],
           if (_error != null) ...[
-            const SizedBox(height: VbSpace.s10),
+            const SizedBox(height: CsSpace.s10),
             Semantics(
               liveRegion: true,
               child: Text(
                 _error!,
-                style: VbType.secondary.copyWith(color: colors.bad),
+                style: CsType.secondary.copyWith(color: colors.bad),
               ),
             ),
           ],
@@ -810,7 +810,7 @@ class _RenameCredentialDialogState extends State<_RenameCredentialDialog> {
 
   @override
   Widget build(BuildContext context) {
-    final colors = VbColors.of(context);
+    final colors = CsColors.of(context);
     return AlertDialog(
       scrollable: true,
       title: const Text('Renombrar credencial'),
@@ -827,12 +827,12 @@ class _RenameCredentialDialogState extends State<_RenameCredentialDialog> {
             decoration: const InputDecoration(labelText: 'Nuevo nombre'),
           ),
           if (_error != null) ...[
-            const SizedBox(height: VbSpace.s10),
+            const SizedBox(height: CsSpace.s10),
             Semantics(
               liveRegion: true,
               child: Text(
                 _error!,
-                style: VbType.secondary.copyWith(color: colors.bad),
+                style: CsType.secondary.copyWith(color: colors.bad),
               ),
             ),
           ],

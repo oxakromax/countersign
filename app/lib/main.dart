@@ -10,12 +10,12 @@ import 'state/app_controller.dart';
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   if (FcmConfig.isConfigured) {
-    FirebaseMessaging.onBackgroundMessage(vistobuenoFcmBackgroundHandler);
+    FirebaseMessaging.onBackgroundMessage(countersignFcmBackgroundHandler);
   }
   final controller = AppController(
     security: MethodChannelSecurityService(),
     worker: HttpWorkerClient(),
     push: createPushService(),
   );
-  runApp(VistobuenoApp(controller: controller));
+  runApp(CountersignApp(controller: controller));
 }

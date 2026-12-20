@@ -11,7 +11,7 @@ import (
 )
 
 func TestHardenHelper(t *testing.T) {
-	if os.Getenv("VB_HARDEN_HELPER") != "1" {
+	if os.Getenv("CSIGN_HARDEN_HELPER") != "1" {
 		return
 	}
 	Harden()
@@ -47,7 +47,7 @@ func TestHardenDisablesDumps(t *testing.T) {
 		t.Fatal(err)
 	}
 	cmd := exec.Command(exe, "-test.run=^TestHardenHelper$")
-	cmd.Env = append(os.Environ(), "VB_HARDEN_HELPER=1")
+	cmd.Env = append(os.Environ(), "CSIGN_HARDEN_HELPER=1")
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("helper: %v: %s", err, out)

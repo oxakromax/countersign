@@ -545,7 +545,7 @@ String buildPairingQrPayload({
     'k': b64Encode(pairSecret),
     'c': b64Encode(commit),
   };
-  return 'vistobueno://pair?d=${b64Encode(utf8Bytes(jsonEncode(data)))}';
+  return 'countersign://pair?d=${b64Encode(utf8Bytes(jsonEncode(data)))}';
 }
 
 Future<PairingInvite> parsePairingQr(
@@ -557,7 +557,7 @@ Future<PairingInvite> parsePairingQr(
   }
   final uri = Uri.tryParse(raw);
   if (uri == null ||
-      uri.scheme != 'vistobueno' ||
+      uri.scheme != 'countersign' ||
       uri.host != 'pair' ||
       uri.userInfo.isNotEmpty ||
       uri.hasPort ||

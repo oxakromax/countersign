@@ -12,12 +12,12 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/oxakromax/vistobueno/cli/internal/protocol"
+	"github.com/oxakromax/countersign/cli/internal/protocol"
 	"github.com/zalando/go-keyring"
 )
 
 const (
-	service       = "vistobueno"
+	service       = "countersign"
 	userRoot      = "root"
 	userPCSigSeed = "pc-sig-seed"
 	userPCToken   = "pc-token"
@@ -33,7 +33,7 @@ var (
 )
 
 // Config is the non-secret part of a pairing, stored in
-// ~/.config/vistobueno/config.json with mode 0600.
+// ~/.config/countersign/config.json with mode 0600.
 type Config struct {
 	Version   int    `json:"version"`
 	URL       string `json:"url"`
@@ -57,7 +57,7 @@ type Identity struct {
 	PhoneSPKI []byte
 }
 
-// Path returns ~/.config/vistobueno/config.json.
+// Path returns ~/.config/countersign/config.json.
 func Path() (string, error) {
 	home, err := os.UserHomeDir()
 	if err != nil || home == "" {
@@ -66,7 +66,7 @@ func Path() (string, error) {
 		}
 		return "", fmt.Errorf("no se pudo ubicar el directorio personal: %w", err)
 	}
-	return filepath.Join(home, ".config", "vistobueno", "config.json"), nil
+	return filepath.Join(home, ".config", "countersign", "config.json"), nil
 }
 
 // LoadConfig reads the non-secret configuration.

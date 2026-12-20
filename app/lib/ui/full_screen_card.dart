@@ -64,28 +64,28 @@ class _FullScreenNoticeCardState extends State<FullScreenNoticeCard>
     if (_allowed) {
       return const SizedBox.shrink();
     }
-    final colors = VbColors.of(context);
+    final colors = CsColors.of(context);
     return Padding(
-      padding: const EdgeInsets.only(bottom: VbSpace.s16),
-      child: VbCard(
+      padding: const EdgeInsets.only(bottom: CsSpace.s16),
+      child: CsCard(
         key: const ValueKey('full-screen-card'),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
               'Avisos a pantalla completa',
-              style: VbType.label.copyWith(
+              style: CsType.label.copyWith(
                 color: colors.text,
                 fontWeight: FontWeight.w700,
               ),
             ),
-            const SizedBox(height: VbSpace.s8),
+            const SizedBox(height: CsSpace.s8),
             Text(
               'Con el celular bloqueado, una solicitud nueva enciende la '
               'pantalla y se abre sola. Android pide que lo permitas aparte.',
-              style: VbType.secondary.copyWith(color: colors.secondary),
+              style: CsType.secondary.copyWith(color: colors.secondary),
             ),
-            const SizedBox(height: VbSpace.s12),
+            const SizedBox(height: CsSpace.s12),
             FilledButton.tonal(
               onPressed: _busy ? null : _request,
               child: const Text('Permitir'),

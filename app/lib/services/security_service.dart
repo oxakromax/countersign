@@ -118,7 +118,7 @@ abstract class SecurityService {
 class MethodChannelSecurityService implements SecurityService {
   MethodChannelSecurityService({MethodChannel? channel})
     : _channel =
-          channel ?? const MethodChannel('dev.oxakromax.vistobueno/security');
+          channel ?? const MethodChannel('dev.slimes.countersign/security');
 
   final MethodChannel _channel;
 

@@ -4,7 +4,7 @@ Pedir secretos y aprobaciones desde el PC y responderlos en el celular con huell
 
 ## Piezas
 - `worker/`: TypeScript, Cloudflare Workers, un Durable Object con SQLite por buzón.
-- `cli/`: Go, binario `vb`.
+- `cli/`: Go, binario `csign`.
 - `app/`: Flutter para Android, con un canal Kotlin para Keystore y biometría.
 - `protocolo/vectores.json`: vectores que las tres piezas respetan.
 
@@ -15,13 +15,13 @@ Pedir secretos y aprobaciones desde el PC y responderlos en el celular con huell
 3. **Revisión de seguridad** independiente y correcciones.
 4. **Prueba en el celular** con valores falsos contra el Worker local.
 5. **Publicación** del Worker y activación de FCM. Requiere confirmación de la persona dueña.
-6. **`sudo`:** aprobación firmada en `root-lease`, verificada como root. Hecho: `vb aprobar --comprobante` + `root-lease link-phone`.
+6. **`sudo`:** aprobación firmada en `root-lease`, verificada como root. Hecho: `csign aprobar --comprobante` + `root-lease link-phone`.
 
 ## Listo cuando
-- El secreto nunca aparece en la salida de `vb`, en sus registros, en argumentos ni en el Worker.
+- El secreto nunca aparece en la salida de `csign`, en sus registros, en argumentos ni en el Worker.
 - Alterar, repetir o vencer un mensaje hace fallar la solicitud sin ejecutar el comando.
 - Sin huella no hay aprobación posible.
 
 ## Pendientes
 - iOS: pospuesto (sin cuenta de desarrollador de Apple).
-- CLI en Windows: compila (`GOOS=windows go build ./...`); falta probarlo en un Windows real. El agente del PC (`vb agente`) es solo para Linux.
+- CLI en Windows: compila (`GOOS=windows go build ./...`); falta probarlo en un Windows real. El agente del PC (`csign agente`) es solo para Linux.

@@ -56,30 +56,30 @@ class _StateLoadFailedViewState extends State<StateLoadFailedView> {
 
   @override
   Widget build(BuildContext context) {
-    final colors = VbColors.of(context);
+    final colors = CsColors.of(context);
     final permanent = controller.stateLoadPermanent;
     return Scaffold(
       body: SafeArea(
         child: Center(
           child: SingleChildScrollView(
-            padding: const EdgeInsets.all(VbSpace.screenPadding),
+            padding: const EdgeInsets.all(CsSpace.screenPadding),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 Icon(
                   Icons.error_outline,
-                  size: VbSpace.s40,
+                  size: CsSpace.s40,
                   color: colors.text,
                 ),
-                const SizedBox(height: VbSpace.s16),
+                const SizedBox(height: CsSpace.s16),
                 Semantics(
                   header: true,
                   child: Text(
                     'No se pudieron leer los datos guardados',
-                    style: VbType.reason.copyWith(color: colors.text),
+                    style: CsType.reason.copyWith(color: colors.text),
                   ),
                 ),
-                const SizedBox(height: VbSpace.s12),
+                const SizedBox(height: CsSpace.s12),
                 Text(
                   permanent
                       ? 'No se cambió nada en este teléfono. La llave del '
@@ -88,9 +88,9 @@ class _StateLoadFailedViewState extends State<StateLoadFailedView> {
                             'nuevo.'
                       : 'No se cambió nada en este teléfono. Inténtalo de '
                             'nuevo. Si sigue igual, reinicia el celular.',
-                  style: VbType.body.copyWith(color: colors.secondary),
+                  style: CsType.body.copyWith(color: colors.secondary),
                 ),
-                const SizedBox(height: VbSpace.s24),
+                const SizedBox(height: CsSpace.s24),
                 FilledButton(
                   key: const ValueKey('retry-load-button'),
                   onPressed: controller.isLoading
@@ -98,7 +98,7 @@ class _StateLoadFailedViewState extends State<StateLoadFailedView> {
                       : () => controller.retryLoadState(),
                   child: const Text('Reintentar'),
                 ),
-                const SizedBox(height: VbSpace.s12),
+                const SizedBox(height: CsSpace.s12),
                 OutlinedButton(
                   key: const ValueKey('reset-load-button'),
                   onPressed: controller.isLoading
@@ -161,35 +161,35 @@ class CorruptStateView extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colors = VbColors.of(context);
+    final colors = CsColors.of(context);
     return Scaffold(
       body: SafeArea(
         child: Center(
           child: SingleChildScrollView(
-            padding: const EdgeInsets.all(VbSpace.screenPadding),
+            padding: const EdgeInsets.all(CsSpace.screenPadding),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 Icon(
                   Icons.warning_amber_rounded,
-                  size: VbSpace.s40,
+                  size: CsSpace.s40,
                   color: colors.text,
                 ),
-                const SizedBox(height: VbSpace.s16),
+                const SizedBox(height: CsSpace.s16),
                 Semantics(
                   header: true,
                   child: Text(
                     'Los datos guardados están dañados',
-                    style: VbType.reason.copyWith(color: colors.text),
+                    style: CsType.reason.copyWith(color: colors.text),
                   ),
                 ),
-                const SizedBox(height: VbSpace.s12),
+                const SizedBox(height: CsSpace.s12),
                 Text(
                   'No se pueden leer los emparejamientos ni las credenciales '
                   'guardadas en este teléfono.',
-                  style: VbType.body.copyWith(color: colors.secondary),
+                  style: CsType.body.copyWith(color: colors.secondary),
                 ),
-                const SizedBox(height: VbSpace.s24),
+                const SizedBox(height: CsSpace.s24),
                 FilledButton(
                   key: const ValueKey('reset-corrupt-button'),
                   onPressed: () => _confirmReset(context),

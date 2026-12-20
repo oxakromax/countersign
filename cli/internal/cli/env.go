@@ -4,7 +4,7 @@ import (
 	"errors"
 	"regexp"
 
-	"github.com/oxakromax/vistobueno/cli/internal/envrules"
+	"github.com/oxakromax/countersign/cli/internal/envrules"
 )
 
 var (

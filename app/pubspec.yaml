@@ -1,5 +1,5 @@
-name: vistobueno
-description: "Celular de vistobueno: aprueba solicitudes del PC con tu huella."
+name: countersign
+description: "Celular de countersign: aprueba solicitudes del PC con tu huella."
 publish_to: 'none'
 version: 1.0.1+2
 
@@ -19,8 +19,8 @@ dependencies:
   http: ^1.7.0
   mobile_scanner: ^7.5.1
   pointycastle: ^4.0.0
-  vistobueno_security:
-    path: packages/vistobueno_security
+  countersign_security:
+    path: packages/countersign_security
 
 dev_dependencies:
   flutter_test:

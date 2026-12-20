@@ -8,8 +8,8 @@ import '../agent/models.dart';
 
 /// Estado de la app: refleja lo que dice el agente y guarda solo en memoria
 /// las solicitudes pendientes y sus resultados recientes.
-class VbController extends ChangeNotifier {
-  VbController({required this.api, this.watch, this.onPendingArrived}) {
+class CsignController extends ChangeNotifier {
+  CsignController({required this.api, this.watch, this.onPendingArrived}) {
     _watchSubscription = watch?.messages.listen(handleWatchMessage);
   }
 

@@ -1,5 +1,6 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
+  // Nombre heredado: cambiarlo crearía otro Worker, sin los buzones ni los secretos.
   "name": "vistobueno-worker",
   "account_id": "cde82f7d9f577b9ca95db2906cfc5b57",
   "main": "src/index.ts",
@@ -7,7 +8,7 @@
   "compatibility_flags": ["enable_request_signal"],
   // La dirección workers.dev sigue activa para emparejamientos anteriores al dominio propio.
   "workers_dev": true,
-  "routes": [{ "pattern": "vistobueno.slimes.dev", "custom_domain": true }],
+  "routes": [{ "pattern": "countersign.slimes.dev", "custom_domain": true }],
   "preview_urls": false,
   "observability": {
     "enabled": true,
@@ -34,7 +35,7 @@
   "r2_buckets": [
     {
       "binding": "DOWNLOADS",
-      "bucket_name": "vistobueno-descargas"
+      "bucket_name": "countersign-downloads"
     }
   ],
   "durable_objects": {

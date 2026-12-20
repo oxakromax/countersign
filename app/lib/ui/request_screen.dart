@@ -393,7 +393,7 @@ class _RequestScreenState extends State<RequestScreen>
     final viewportBottom = viewportBox
         .localToGlobal(Offset(0, viewportBox.size.height))
         .dy;
-    if (commandBottom <= viewportBottom + VbSpace.s2) {
+    if (commandBottom <= viewportBottom + CsSpace.s2) {
       setState(() {
         _commandSeen = true;
       });
@@ -792,7 +792,7 @@ class _RequestScreenState extends State<RequestScreen>
     return ListenableBuilder(
       listenable: controller,
       builder: (context, _) {
-        final colors = VbColors.of(context);
+        final colors = CsColors.of(context);
         if (controller.requiresRepair) {
           return Scaffold(
             appBar: AppBar(title: const Text('Solicitud')),
@@ -845,9 +845,9 @@ class _RequestScreenState extends State<RequestScreen>
           child: Text(
             'Vence en ${formatRemaining(remaining)}',
             key: const ValueKey('request-countdown'),
-            style: VbType.secondary.copyWith(
+            style: CsType.secondary.copyWith(
               color: colors.secondary,
-              fontFamily: VbType.mono,
+              fontFamily: CsType.mono,
               fontWeight: FontWeight.w500,
             ),
           ),
@@ -857,7 +857,7 @@ class _RequestScreenState extends State<RequestScreen>
         }
         return Scaffold(
           appBar: AppBar(
-            leading: VbIconButton(
+            leading: CsIconButton(
               icon: Icons.arrow_back,
               label: 'Volver',
               onPressed: () => Navigator.of(context).maybePop(),
@@ -867,7 +867,7 @@ class _RequestScreenState extends State<RequestScreen>
             actions: [
               if (!largeText)
                 Padding(
-                  padding: const EdgeInsets.only(right: VbSpace.s20),
+                  padding: const EdgeInsets.only(right: CsSpace.s20),
                   child: Center(child: countdown),
                 ),
             ],
@@ -876,7 +876,7 @@ class _RequestScreenState extends State<RequestScreen>
             children: [
               if (offline)
                 Padding(
-                  padding: const EdgeInsets.only(bottom: VbSpace.s4),
+                  padding: const EdgeInsets.only(bottom: CsSpace.s4),
                   child: WarningNotice(
                     icon: Icons.cloud_off,
                     message: 'Sin conexión. Reintentando.',
@@ -887,10 +887,10 @@ class _RequestScreenState extends State<RequestScreen>
               if (unavailable && !offline)
                 Padding(
                   padding: const EdgeInsets.fromLTRB(
-                    VbSpace.screenPadding,
+                    CsSpace.screenPadding,
                     0,
-                    VbSpace.screenPadding,
-                    VbSpace.s8,
+                    CsSpace.screenPadding,
+                    CsSpace.s8,
                   ),
                   child: const WarningNotice(
                     icon: Icons.fingerprint,
@@ -906,17 +906,17 @@ class _RequestScreenState extends State<RequestScreen>
                   key: _scrollViewportKey,
                   controller: _scrollController,
                   padding: const EdgeInsets.fromLTRB(
-                    VbSpace.screenPadding,
-                    VbSpace.s4,
-                    VbSpace.screenPadding,
-                    VbSpace.s24,
+                    CsSpace.screenPadding,
+                    CsSpace.s4,
+                    CsSpace.screenPadding,
+                    CsSpace.s24,
                   ),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
                       if (largeText)
                         Padding(
-                          padding: const EdgeInsets.only(bottom: VbSpace.s8),
+                          padding: const EdgeInsets.only(bottom: CsSpace.s8),
                           child: Align(
                             alignment: Alignment.centerRight,
                             child: countdown,
@@ -933,7 +933,7 @@ class _RequestScreenState extends State<RequestScreen>
                               'PC emparejado '
                               '${escapeUntrusted(request.pairing.pcName)}.',
                         ),
-                        const SizedBox(height: VbSpace.s12),
+                        const SizedBox(height: CsSpace.s12),
                       ],
                       _buildWhoAndReason(context),
                       if (payload.command.isEmpty)
@@ -950,7 +950,7 @@ class _RequestScreenState extends State<RequestScreen>
                               List<String>.of(invisibleLabels),
                             ),
                           ),
-                          const SizedBox(height: VbSpace.s12),
+                          const SizedBox(height: CsSpace.s12),
                         ],
                         if (nonLatin.isNotEmpty) ...[
                           WarningNotice(
@@ -959,31 +959,31 @@ class _RequestScreenState extends State<RequestScreen>
                             title: 'Hay letras poco comunes',
                             message: _nonLatinMessage(nonLatin),
                           ),
-                          const SizedBox(height: VbSpace.s12),
+                          const SizedBox(height: CsSpace.s12),
                         ],
-                        const VbSectionLabel('Si apruebas, se ejecuta'),
+                        const CsSectionLabel('Si apruebas, se ejecuta'),
                         _buildCommand(context),
-                        const SizedBox(height: VbSpace.s20),
+                        const SizedBox(height: CsSpace.s20),
                       ],
                       for (final entry in _entries) ...[
                         _buildInputSection(context, entry),
-                        const SizedBox(height: VbSpace.s20),
+                        const SizedBox(height: CsSpace.s20),
                       ],
                       if (_showRememberInPc) ...[
                         _buildRememberSection(
                           context,
                           locked: _busy || responsePending || offline,
                         ),
-                        const SizedBox(height: VbSpace.s20),
+                        const SizedBox(height: CsSpace.s20),
                       ],
                       if (_message != null && _state == _RequestState.active)
                         Padding(
-                          padding: const EdgeInsets.only(bottom: VbSpace.s8),
+                          padding: const EdgeInsets.only(bottom: CsSpace.s8),
                           child: Semantics(
                             liveRegion: true,
                             child: Text(
                               _message!,
-                              style: VbType.secondary.copyWith(
+                              style: CsType.secondary.copyWith(
                                 color: _messageIsError
                                     ? colors.bad
                                     : colors.primary,
@@ -1009,7 +1009,7 @@ class _RequestScreenState extends State<RequestScreen>
   }
 
   Widget _buildTerminal(BuildContext context) {
-    final colors = VbColors.of(context);
+    final colors = CsColors.of(context);
     final requester = escapeUntrusted(payload.requester);
     final pcName = escapeUntrusted(request.pairing.pcName);
     Widget body;
@@ -1098,7 +1098,7 @@ class _RequestScreenState extends State<RequestScreen>
     }
     return Scaffold(
       appBar: AppBar(
-        leading: VbIconButton(
+        leading: CsIconButton(
           icon: Icons.arrow_back,
           label: 'Volver',
           onPressed: () => Navigator.of(context).maybePop(),
@@ -1114,7 +1114,7 @@ class _RequestScreenState extends State<RequestScreen>
   }
 
   Widget _buildWhoAndReason(BuildContext context) {
-    final colors = VbColors.of(context);
+    final colors = CsColors.of(context);
     final requester = payload.requester;
     final pcName = request.pairing.pcName;
     return Column(
@@ -1125,69 +1125,69 @@ class _RequestScreenState extends State<RequestScreen>
             children: [
               TextSpan(
                 text: escapeUntrusted(pcName),
-                style: VbType.secondary.copyWith(
+                style: CsType.secondary.copyWith(
                   color: colors.text,
                   fontWeight: FontWeight.w500,
                 ),
               ),
               TextSpan(
                 text: ' · dice ser ',
-                style: VbType.secondary.copyWith(color: colors.secondary),
+                style: CsType.secondary.copyWith(color: colors.secondary),
               ),
               TextSpan(
                 text: escapeUntrusted(requester),
-                style: VbType.secondary.copyWith(
+                style: CsType.secondary.copyWith(
                   color: colors.text,
                   fontWeight: FontWeight.w500,
                 ),
               ),
               TextSpan(
                 text: ' · ${_inputModeLabel(request)}',
-                style: VbType.secondary.copyWith(color: colors.secondary),
+                style: CsType.secondary.copyWith(color: colors.secondary),
               ),
             ],
           ),
         ),
-        const SizedBox(height: VbSpace.s4),
+        const SizedBox(height: CsSpace.s4),
         Text(
           payload.reason.isEmpty
               ? '(sin motivo)'
               : escapeUntrustedReason(payload.reason),
           textDirection: TextDirection.ltr,
-          style: VbType.reason.copyWith(color: colors.text),
+          style: CsType.reason.copyWith(color: colors.text),
         ),
-        const SizedBox(height: VbSpace.s4),
+        const SizedBox(height: CsSpace.s4),
         Text(
           'Motivo escrito por ${escapeUntrusted(requester)}, sin verificar',
-          style: VbType.secondary.copyWith(color: colors.secondary),
+          style: CsType.secondary.copyWith(color: colors.secondary),
         ),
-        const SizedBox(height: VbSpace.s20),
+        const SizedBox(height: CsSpace.s20),
       ],
     );
   }
 
   Widget _buildNoCommand(BuildContext context) {
-    final colors = VbColors.of(context);
+    final colors = CsColors.of(context);
     final requester = escapeUntrusted(payload.requester);
     return Padding(
-      padding: const EdgeInsets.only(bottom: VbSpace.s20),
-      child: VbCard(
+      padding: const EdgeInsets.only(bottom: CsSpace.s20),
+      child: CsCard(
         key: const ValueKey('no-command-note'),
         child: Text(
           'Esta solicitud no incluye un comando. Apruebas solo la pregunta: '
           'la app no puede comprobar qué hará quien dice ser $requester después.',
-          style: VbType.body.copyWith(color: colors.text),
+          style: CsType.body.copyWith(color: colors.text),
         ),
       ),
     );
   }
 
   Widget _buildCommand(BuildContext context) {
-    final colors = VbColors.of(context);
+    final colors = CsColors.of(context);
     final command = payload.command;
     final executable = command.isEmpty ? '' : command.first;
     final args = command.length > 1 ? command.sublist(1) : const <String>[];
-    return VbCard(
+    return CsCard(
       key: _commandKey,
       padding: EdgeInsets.zero,
       child: Column(
@@ -1195,10 +1195,10 @@ class _RequestScreenState extends State<RequestScreen>
         children: [
           Padding(
             padding: const EdgeInsets.fromLTRB(
-              VbSpace.s14,
-              VbSpace.s12,
-              VbSpace.s14,
-              VbSpace.s12,
+              CsSpace.s14,
+              CsSpace.s12,
+              CsSpace.s14,
+              CsSpace.s12,
             ),
             child: Semantics(
               label:
@@ -1208,33 +1208,33 @@ class _RequestScreenState extends State<RequestScreen>
                 child: UntrustedText(
                   executable.isEmpty ? '(vacío)' : executable,
                   key: const ValueKey('command-executable'),
-                  style: VbType.monoBold.copyWith(color: colors.text),
+                  style: CsType.monoBold.copyWith(color: colors.text),
                 ),
               ),
             ),
           ),
           if (args.isNotEmpty)
             Padding(
-              padding: const EdgeInsets.symmetric(horizontal: VbSpace.s14),
+              padding: const EdgeInsets.symmetric(horizontal: CsSpace.s14),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   for (var i = 0; i < args.length; i++)
                     Padding(
-                      padding: const EdgeInsets.only(bottom: VbSpace.s6),
+                      padding: const EdgeInsets.only(bottom: CsSpace.s6),
                       child: Container(
                         key: ValueKey('command-arg-${i + 1}'),
                         padding: const EdgeInsets.fromLTRB(
-                          VbSpace.s12,
-                          VbSpace.s4,
-                          VbSpace.s4,
-                          VbSpace.s4,
+                          CsSpace.s12,
+                          CsSpace.s4,
+                          CsSpace.s4,
+                          CsSpace.s4,
                         ),
                         decoration: BoxDecoration(
                           border: Border(
                             left: BorderSide(
                               color: colors.line,
-                              width: VbSpace.borderSelected,
+                              width: CsSpace.borderSelected,
                             ),
                           ),
                         ),
@@ -1245,7 +1245,7 @@ class _RequestScreenState extends State<RequestScreen>
                           child: ExcludeSemantics(
                             child: UntrustedText(
                               args[i].isEmpty ? '(vacío)' : args[i],
-                              style: VbType.monoBody.copyWith(
+                              style: CsType.monoBody.copyWith(
                                 color: colors.text,
                               ),
                             ),
@@ -1258,17 +1258,17 @@ class _RequestScreenState extends State<RequestScreen>
             ),
           Container(
             padding: const EdgeInsets.fromLTRB(
-              VbSpace.s14,
-              VbSpace.s10,
-              VbSpace.s14,
-              VbSpace.s12,
+              CsSpace.s14,
+              CsSpace.s10,
+              CsSpace.s14,
+              CsSpace.s12,
             ),
             decoration: BoxDecoration(
               border: Border(top: BorderSide(color: colors.line)),
             ),
             child: UntrustedText(
               'en ${payload.cwd.isEmpty ? '(sin carpeta)' : payload.cwd}',
-              style: VbType.monoFooter.copyWith(color: colors.secondary),
+              style: CsType.monoFooter.copyWith(color: colors.secondary),
             ),
           ),
         ],
@@ -1277,7 +1277,7 @@ class _RequestScreenState extends State<RequestScreen>
   }
 
   Widget _buildRememberSection(BuildContext context, {required bool locked}) {
-    final colors = VbColors.of(context);
+    final colors = CsColors.of(context);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -1295,7 +1295,7 @@ class _RequestScreenState extends State<RequestScreen>
             });
           },
         ),
-        const SizedBox(height: VbSpace.s8),
+        const SizedBox(height: CsSpace.s8),
         _OptionRow(
           key: const ValueKey('remember-option-1h'),
           selected: _rememberInPc && _rememberSeconds == 3600,
@@ -1324,19 +1324,19 @@ class _RequestScreenState extends State<RequestScreen>
             });
           },
         ),
-        const SizedBox(height: VbSpace.s4),
+        const SizedBox(height: CsSpace.s4),
         Text(
           'El PC no volverá a preguntar por estas credenciales mientras '
           'dure. Se borran al bloquear el PC.',
           key: const ValueKey('remember-in-pc-help'),
-          style: VbType.secondary.copyWith(color: colors.secondary),
+          style: CsType.secondary.copyWith(color: colors.secondary),
         ),
       ],
     );
   }
 
   Widget _buildInputSection(BuildContext context, _InputEntry entry) {
-    final colors = VbColors.of(context);
+    final colors = CsColors.of(context);
     final input = entry.input;
     final credentials = controller.credentialsFor(request.mailbox);
     final rawRequested = _requestedCredential(
@@ -1392,12 +1392,12 @@ class _RequestScreenState extends State<RequestScreen>
       children: [
         Wrap(
           crossAxisAlignment: WrapCrossAlignment.center,
-          spacing: VbSpace.s8,
-          runSpacing: VbSpace.s2,
+          spacing: CsSpace.s8,
+          runSpacing: CsSpace.s2,
           children: [
             UntrustedText(
               input.label.isEmpty ? input.name : input.label,
-              style: VbType.label.copyWith(
+              style: CsType.label.copyWith(
                 color: colors.text,
                 fontWeight: FontWeight.w500,
               ),
@@ -1405,19 +1405,19 @@ class _RequestScreenState extends State<RequestScreen>
             if (input.label.isNotEmpty)
               UntrustedText(
                 input.name,
-                style: VbType.monoSmall.copyWith(color: colors.secondary),
+                style: CsType.monoSmall.copyWith(color: colors.secondary),
               ),
           ],
         ),
-        const SizedBox(height: VbSpace.s6),
+        const SizedBox(height: CsSpace.s6),
         if (hiddenForType) ...[
           Text(
             '${escapeUntrusted(input.saved)} es una credencial secreta y no se '
             'ofrece en un campo visible.',
             key: ValueKey('credential-type-note-${input.name}'),
-            style: VbType.secondary.copyWith(color: colors.secondary),
+            style: CsType.secondary.copyWith(color: colors.secondary),
           ),
-          const SizedBox(height: VbSpace.s10),
+          const SizedBox(height: CsSpace.s10),
         ],
         if (warningCredential != null) ...[
           WarningNotice(
@@ -1432,7 +1432,7 @@ class _RequestScreenState extends State<RequestScreen>
                       'con ${escapeUntrusted(program)}. Ese programa recibirá el '
                       'valor completo.',
           ),
-          const SizedBox(height: VbSpace.s10),
+          const SizedBox(height: CsSpace.s10),
         ],
         if (showOptions) ...[
           if (requested != null)
@@ -1472,7 +1472,7 @@ class _RequestScreenState extends State<RequestScreen>
                 : 'Escribir un valor',
             onTap: () => _selectOption(entry, null),
           ),
-          const SizedBox(height: VbSpace.s10),
+          const SizedBox(height: CsSpace.s10),
         ],
         if (entry.mode == _InputMode.typed) ...[
           TextField(
@@ -1496,8 +1496,8 @@ class _RequestScreenState extends State<RequestScreen>
                   ? 'Escribe o pega el secreto'
                   : 'Escribe o pega el valor',
               suffixIconConstraints: const BoxConstraints(
-                minWidth: VbSpace.iconTarget,
-                minHeight: VbSpace.iconTarget,
+                minWidth: CsSpace.iconTarget,
+                minHeight: CsSpace.iconTarget,
               ),
               suffixIcon: input.type == inputTypeSecret
                   ? Semantics(
@@ -1524,14 +1524,14 @@ class _RequestScreenState extends State<RequestScreen>
                           });
                         },
                         child: SizedBox(
-                          width: VbSpace.iconTarget,
-                          height: VbSpace.iconTarget,
+                          width: CsSpace.iconTarget,
+                          height: CsSpace.iconTarget,
                           child: Icon(
                             entry.revealed
                                 ? Icons.visibility_off
                                 : Icons.visibility,
                             color: colors.secondary,
-                            size: VbSpace.iconSize,
+                            size: CsSpace.iconSize,
                           ),
                         ),
                       ),
@@ -1540,7 +1540,7 @@ class _RequestScreenState extends State<RequestScreen>
             ),
           ),
           if (input.saved.isNotEmpty) ...[
-            const SizedBox(height: VbSpace.s4),
+            const SizedBox(height: CsSpace.s4),
             _SaveToggle(
               key: ValueKey('save-${input.name}'),
               label: saveLabel,
@@ -1556,13 +1556,13 @@ class _RequestScreenState extends State<RequestScreen>
               },
             ),
             if (_isDuplicateSave(entry)) ...[
-              const SizedBox(height: VbSpace.s4),
+              const SizedBox(height: CsSpace.s4),
               Text(
                 'Otro campo también guarda como '
                 '${escapeUntrusted(input.saved)}. Cambia el nombre o apaga '
                 '«Guardar».',
                 key: ValueKey('duplicate-save-${input.name}'),
-                style: VbType.secondary.copyWith(color: colors.bad),
+                style: CsType.secondary.copyWith(color: colors.bad),
               ),
             ],
           ],
@@ -1576,17 +1576,17 @@ class _RequestScreenState extends State<RequestScreen>
     required bool canApprove,
     required bool canDeny,
   }) {
-    final colors = VbColors.of(context);
+    final colors = CsColors.of(context);
     return Container(
       decoration: BoxDecoration(
         color: colors.background,
         border: Border(top: BorderSide(color: colors.line)),
       ),
       padding: const EdgeInsets.fromLTRB(
-        VbSpace.screenPadding,
-        VbSpace.s12,
-        VbSpace.screenPadding,
-        VbSpace.s28,
+        CsSpace.screenPadding,
+        CsSpace.s12,
+        CsSpace.screenPadding,
+        CsSpace.s28,
       ),
       child: SafeArea(
         top: false,
@@ -1596,18 +1596,18 @@ class _RequestScreenState extends State<RequestScreen>
           children: [
             if (hint != null)
               Padding(
-                padding: const EdgeInsets.only(bottom: VbSpace.s10),
+                padding: const EdgeInsets.only(bottom: CsSpace.s10),
                 child: Semantics(
                   liveRegion: true,
                   child: Text(
                     hint,
                     key: const ValueKey('approval-hint'),
-                    style: VbType.secondary.copyWith(color: colors.secondary),
+                    style: CsType.secondary.copyWith(color: colors.secondary),
                   ),
                 ),
               )
             else if (_busy)
-              const SizedBox(height: VbSpace.s10),
+              const SizedBox(height: CsSpace.s10),
             Row(
               crossAxisAlignment: CrossAxisAlignment.center,
               children: [
@@ -1616,8 +1616,8 @@ class _RequestScreenState extends State<RequestScreen>
                     key: const ValueKey('deny-button'),
                     style: OutlinedButton.styleFrom(
                       padding: const EdgeInsets.symmetric(
-                        horizontal: VbSpace.s8,
-                        vertical: VbSpace.s12,
+                        horizontal: CsSpace.s8,
+                        vertical: CsSpace.s12,
                       ),
                     ),
                     onPressed: canDeny ? () => unawaited(_deny()) : null,
@@ -1628,14 +1628,14 @@ class _RequestScreenState extends State<RequestScreen>
                     ),
                   ),
                 ),
-                const SizedBox(width: VbSpace.s12),
+                const SizedBox(width: CsSpace.s12),
                 Expanded(
                   child: FilledButton(
                     key: const ValueKey('approve-button'),
                     style: FilledButton.styleFrom(
                       padding: const EdgeInsets.symmetric(
-                        horizontal: VbSpace.s8,
-                        vertical: VbSpace.s12,
+                        horizontal: CsSpace.s8,
+                        vertical: CsSpace.s12,
                       ),
                     ),
                     onPressed: canApprove ? () => unawaited(_approve()) : null,
@@ -1645,12 +1645,12 @@ class _RequestScreenState extends State<RequestScreen>
                       children: [
                         Icon(
                           Icons.fingerprint,
-                          size: VbSpace.iconSize,
+                          size: CsSpace.iconSize,
                           color: canApprove
                               ? colors.onPrimary
                               : colors.secondary,
                         ),
-                        const SizedBox(width: VbSpace.s6),
+                        const SizedBox(width: CsSpace.s6),
                         Flexible(
                           child: Text(
                             'Aprobar',
@@ -1689,9 +1689,9 @@ class _OptionRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colors = VbColors.of(context);
+    final colors = CsColors.of(context);
     return Padding(
-      padding: const EdgeInsets.only(bottom: VbSpace.s8),
+      padding: const EdgeInsets.only(bottom: CsSpace.s8),
       child: Semantics(
         button: true,
         selected: selected,
@@ -1702,30 +1702,30 @@ class _OptionRow extends StatelessWidget {
           child: Material(
             color: selected ? colors.selection : colors.surface,
             shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(VbSpace.radiusField),
+              borderRadius: BorderRadius.circular(CsSpace.radiusField),
               side: BorderSide(
                 color: selected ? colors.primary : colors.controlBorder,
-                width: selected ? VbSpace.borderSelected : VbSpace.border,
+                width: selected ? CsSpace.borderSelected : CsSpace.border,
               ),
             ),
             child: InkWell(
-              borderRadius: BorderRadius.circular(VbSpace.radiusField),
+              borderRadius: BorderRadius.circular(CsSpace.radiusField),
               onTap: enabled ? onTap : null,
               child: ConstrainedBox(
                 constraints: const BoxConstraints(
-                  minHeight: VbSpace.optionMinHeight,
+                  minHeight: CsSpace.optionMinHeight,
                 ),
                 child: Padding(
                   padding: const EdgeInsets.symmetric(
-                    horizontal: VbSpace.s14,
-                    vertical: VbSpace.s8,
+                    horizontal: CsSpace.s14,
+                    vertical: CsSpace.s8,
                   ),
                   child: Row(
                     children: [
                       ExcludeSemantics(
                         child: Container(
-                          width: VbSpace.radioOuter,
-                          height: VbSpace.radioOuter,
+                          width: CsSpace.radioOuter,
+                          height: CsSpace.radioOuter,
                           decoration: BoxDecoration(
                             shape: BoxShape.circle,
                             color: selected
@@ -1735,14 +1735,14 @@ class _OptionRow extends StatelessWidget {
                               color: selected
                                   ? colors.primary
                                   : colors.controlBorder,
-                              width: VbSpace.borderSelected,
+                              width: CsSpace.borderSelected,
                             ),
                           ),
                           child: selected
                               ? Center(
                                   child: Container(
-                                    width: VbSpace.radioInner,
-                                    height: VbSpace.radioInner,
+                                    width: CsSpace.radioInner,
+                                    height: CsSpace.radioInner,
                                     decoration: BoxDecoration(
                                       shape: BoxShape.circle,
                                       color: colors.onPrimary,
@@ -1752,19 +1752,19 @@ class _OptionRow extends StatelessWidget {
                               : null,
                         ),
                       ),
-                      const SizedBox(width: VbSpace.s12),
+                      const SizedBox(width: CsSpace.s12),
                       Expanded(
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             UntrustedText(
                               label,
-                              style: VbType.body.copyWith(color: colors.text),
+                              style: CsType.body.copyWith(color: colors.text),
                             ),
                             if (subtitle != null)
                               UntrustedText(
                                 subtitle!,
-                                style: VbType.secondary.copyWith(
+                                style: CsType.secondary.copyWith(
                                   color: colors.secondary,
                                 ),
                               ),
@@ -1799,21 +1799,21 @@ class _SaveToggle extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colors = VbColors.of(context);
+    final colors = CsColors.of(context);
     return Semantics(
       toggled: value,
       label: label,
       child: InkWell(
-        borderRadius: BorderRadius.circular(VbSpace.radiusField),
+        borderRadius: BorderRadius.circular(CsSpace.radiusField),
         onTap: enabled ? () => onChanged(!value) : null,
         child: ConstrainedBox(
-          constraints: const BoxConstraints(minHeight: VbSpace.iconTarget),
+          constraints: const BoxConstraints(minHeight: CsSpace.iconTarget),
           child: Row(
             children: [
               Expanded(
                 child: Text(
                   label,
-                  style: VbType.body.copyWith(color: colors.text),
+                  style: CsType.body.copyWith(color: colors.text),
                 ),
               ),
               Switch(value: value, onChanged: enabled ? onChanged : null),

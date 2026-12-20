@@ -20,7 +20,7 @@ class _MainShellState extends State<MainShell> {
 
   @override
   Widget build(BuildContext context) {
-    final colors = VbColors.of(context);
+    final colors = CsColors.of(context);
     return Scaffold(
       backgroundColor: colors.background,
       body: switch (_index) {

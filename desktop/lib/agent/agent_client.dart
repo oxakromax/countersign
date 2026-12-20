@@ -10,12 +10,12 @@ import 'models.dart';
 String defaultAgentSocketPath() {
   final runtimeDir = Platform.environment['XDG_RUNTIME_DIR'];
   if (runtimeDir != null && runtimeDir.isNotEmpty) {
-    return '$runtimeDir/vistobueno/agente.sock';
+    return '$runtimeDir/countersign/agente.sock';
   }
-  return '/run/user/${Platform.environment['UID'] ?? '1000'}/vistobueno/agente.sock';
+  return '/run/user/${Platform.environment['UID'] ?? '1000'}/countersign/agente.sock';
 }
 
-/// Cliente del socket Unix de `vb agente`: JSON por líneas, una orden por
+/// Cliente del socket Unix de `csign agente`: JSON por líneas, una orden por
 /// conexión. Los errores solo llevan un código corto; nunca el cuerpo crudo.
 class AgentClient implements AgentApi {
   AgentClient({String? socketPath, this.timeout = const Duration(seconds: 10)})

@@ -1,4 +1,4 @@
-// Package agent implements the local, same-user process behind `vb agente`:
+// Package agent implements the local, same-user process behind `csign agente`:
 // a small in-memory store of remembered values, a PIN-protected desktop vault
 // and a local approval window. It only listens on a 0600 Unix socket and
 // verifies the peer UID.
@@ -11,7 +11,7 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/oxakromax/vistobueno/cli/internal/protocol"
+	"github.com/oxakromax/countersign/cli/internal/protocol"
 )
 
 // Sentinel errors returned locally and mapped from the socket protocol.
@@ -28,7 +28,7 @@ var (
 	// ErrRateLimited means five wrong PINs in a row block attempts for 30 s.
 	ErrRateLimited = errors.New("demasiados PIN incorrectos; espera 30 segundos")
 	// ErrNoVault means there is no vault file yet.
-	ErrNoVault = errors.New("no hay bóveda; créala con 'vb boveda crear'")
+	ErrNoVault = errors.New("no hay bóveda; créala con 'csign boveda crear'")
 	// ErrVaultExists means creating would overwrite an existing vault.
 	ErrVaultExists = errors.New("la bóveda ya existe")
 	// ErrNotFound means the requested vault entry does not exist.
@@ -44,7 +44,7 @@ var (
 	// ErrAlreadyRunning means another agent answers on the socket.
 	ErrAlreadyRunning = errors.New("el agente ya está en ejecución")
 	// ErrNotRunning means no agent answers on the socket.
-	ErrNotRunning = errors.New("el agente no está en ejecución; inicia 'vb agente iniciar'")
+	ErrNotRunning = errors.New("el agente no está en ejecución; inicia 'csign agente iniciar'")
 	// ErrTooMany means the agent already has the maximum number of watch
 	// connections from the desktop app.
 	ErrTooMany = errors.New("demasiadas conexiones de la app")
@@ -65,10 +65,10 @@ const (
 // system clock, zenity and session bus.
 type Options struct {
 	// RuntimeDir is the private directory that holds agente.sock. By default
-	// it is $XDG_RUNTIME_DIR/vistobueno.
+	// it is $XDG_RUNTIME_DIR/countersign.
 	RuntimeDir string
 	// DataDir is the private directory that holds the vault file "boveda". By
-	// default it is $XDG_DATA_HOME/vistobueno or ~/.local/share/vistobueno.
+	// default it is $XDG_DATA_HOME/countersign or ~/.local/share/countersign.
 	DataDir string
 	// Now returns the current time. Nil uses time.Now.
 	Now func() time.Time
@@ -158,7 +158,7 @@ func resolveRuntimeDir(opts Options) (string, error) {
 	if !filepath.IsAbs(xdg) {
 		return "", errors.New("XDG_RUNTIME_DIR debe ser una ruta absoluta")
 	}
-	return filepath.Join(xdg, "vistobueno"), nil
+	return filepath.Join(xdg, "countersign"), nil
 }
 
 func resolveDataDir(opts Options) (string, error) {
@@ -169,7 +169,7 @@ func resolveDataDir(opts Options) (string, error) {
 		if !filepath.IsAbs(xdg) {
 			return "", errors.New("XDG_DATA_HOME debe ser una ruta absoluta")
 		}
-		return filepath.Join(xdg, "vistobueno"), nil
+		return filepath.Join(xdg, "countersign"), nil
 	}
 	home, err := os.UserHomeDir()
 	if err != nil || home == "" {
@@ -178,7 +178,7 @@ func resolveDataDir(opts Options) (string, error) {
 		}
 		return "", errors.New("no se pudo ubicar el directorio personal: " + err.Error())
 	}
-	return filepath.Join(home, ".local", "share", "vistobueno"), nil
+	return filepath.Join(home, ".local", "share", "countersign"), nil
 }
 
 func defaultSocketPath() (string, error) {

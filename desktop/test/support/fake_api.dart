@@ -1,5 +1,5 @@
-import 'package:vb_escritorio/agent/agent_api.dart';
-import 'package:vb_escritorio/agent/models.dart';
+import 'package:countersign_desktop/agent/agent_api.dart';
+import 'package:countersign_desktop/agent/models.dart';
 
 class FakeAgentApi implements AgentApi {
   AgentStatus statusValue = const AgentStatus.empty();

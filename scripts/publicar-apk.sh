@@ -1,18 +1,18 @@
 #!/usr/bin/env bash
-# Publica el APK firmado en https://vistobueno.slimes.dev (bucket R2 del Worker).
+# Publica el APK firmado en https://countersign.slimes.dev (bucket R2 del Worker).
 #
 #   scripts/publicar-apk.sh [ruta.apk]
 #
 # Sin ruta usa el APK arm64 de `scripts/llave-firma.sh compilar`. No publica nada que
-# no esté firmado con la llave de Visto Bueno. Primero sube el APK y al final
+# no esté firmado con la llave de Countersign. Primero sube el APK y al final
 # `publicado.json`, que es lo que lo deja vigente.
 set -euo pipefail
 
-PAQUETE="dev.oxakromax.vistobueno"
+PAQUETE="dev.slimes.countersign"
 # Certificado de la llave guardada en Bitwarden (es público: va dentro de cada APK).
 CERT="6c61feb975e3610375847386bf5224e579db3d1b23643ef9bec4ac109919af5b"
-BUCKET="vistobueno-descargas"
-SITIO="https://vistobueno.slimes.dev"
+BUCKET="countersign-downloads"
+SITIO="https://countersign.slimes.dev"
 
 raiz="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 apk="$(realpath "${1:-$raiz/app/build/app/outputs/flutter-apk/app-arm64-v8a-release.apk}")"
@@ -24,7 +24,7 @@ herramientas="$(find "$sdk/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -
 
 certs="$("$herramientas/apksigner" verify --print-certs "$apk" 2>/dev/null |
   sed -n 's/^.*certificate SHA-256 digest: //p' | sort -u)"
-[ "$certs" = "$CERT" ] || { echo "El APK no está firmado con la llave de Visto Bueno; no lo publico." >&2; exit 1; }
+[ "$certs" = "$CERT" ] || { echo "El APK no está firmado con la llave de Countersign; no lo publico." >&2; exit 1; }
 
 datos="$("$herramientas/aapt2" dump badging "$apk")"
 campo() { sed -n "s/^package:.* $1='\([^']*\)'.*/\1/p" <<<"$datos"; }
@@ -37,7 +37,7 @@ version="$(campo versionName)"
 codigo="$(campo versionCode)"
 sha="$(sha256sum "$apk" | cut -d' ' -f1)"
 tamano="$(stat -c %s "$apk")"
-clave="vistobueno-$version-$codigo-${sha:0:8}.apk"
+clave="countersign-$version-$codigo-${sha:0:8}.apk"
 
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
@@ -53,6 +53,6 @@ npx wrangler r2 object put "$BUCKET/$clave" --remote --file "$apk" \
 npx wrangler r2 object put "$BUCKET/publicado.json" --remote --file "$tmp/publicado.json" \
   --content-type application/json
 
-bajado="$(curl -fsS "$SITIO/vistobueno.apk" | sha256sum | cut -d' ' -f1)"
+bajado="$(curl -fsS "$SITIO/countersign.apk" | sha256sum | cut -d' ' -f1)"
 [ "$bajado" = "$sha" ] || { echo "Lo que entrega $SITIO no coincide con el APK subido." >&2; exit 1; }
 echo "Publicada la versión $version ($codigo) en $SITIO"

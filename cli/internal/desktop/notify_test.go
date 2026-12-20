@@ -10,7 +10,7 @@ func TestEscapeMarkup(t *testing.T) {
 }
 
 func TestNotifyWithoutSessionBusIsNoop(t *testing.T) {
-	t.Setenv("DBUS_SESSION_BUS_ADDRESS", "unix:path=/nonexistent/vistobueno-test")
+	t.Setenv("DBUS_SESSION_BUS_ADDRESS", "unix:path=/nonexistent/countersign-test")
 	closeFn := Notify(Notice{Summary: "x", Body: "y"})
 	closeFn()
 	closeFn()

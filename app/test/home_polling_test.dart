@@ -2,12 +2,12 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:vistobueno/protocol/protocol.dart';
-import 'package:vistobueno/services/connectivity_service.dart';
-import 'package:vistobueno/state/app_controller.dart';
-import 'package:vistobueno/state/stored_state.dart';
-import 'package:vistobueno/ui/home_screen.dart';
-import 'package:vistobueno/ui/theme.dart';
+import 'package:countersign/protocol/protocol.dart';
+import 'package:countersign/services/connectivity_service.dart';
+import 'package:countersign/state/app_controller.dart';
+import 'package:countersign/state/stored_state.dart';
+import 'package:countersign/ui/home_screen.dart';
+import 'package:countersign/ui/theme.dart';
 
 import 'support/fakes.dart';
 
@@ -79,7 +79,7 @@ Future<PollHarness> makePollHarness({
   final worker = FakeWorkerClient();
   final push = FakePushService()..token = pushToken;
   final clock = FakeClock(clockFrom(baseNow));
-  security.storage['vb_state_v1'] = encodeStoredState(
+  security.storage['csign_state_v1'] = encodeStoredState(
     StoredState(
       pairings: <StoredPairing>[testStoredPairing()],
       answered: AnsweredIds(),
@@ -127,7 +127,7 @@ Future<void> pumpHome(
 }) async {
   await tester.pumpWidget(
     MaterialApp(
-      theme: buildVbTheme(Brightness.light),
+      theme: buildCsTheme(Brightness.light),
       home: HomeScreen(controller: h.controller, connectivity: connectivity),
     ),
   );

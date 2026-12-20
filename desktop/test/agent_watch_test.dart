@@ -1,6 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:vb_escritorio/agent/agent_watch.dart';
-import 'package:vb_escritorio/agent/models.dart';
+import 'package:countersign_desktop/agent/agent_watch.dart';
+import 'package:countersign_desktop/agent/models.dart';
 
 import 'support/unix_test_server.dart';
 

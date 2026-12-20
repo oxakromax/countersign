@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oxakromax/vistobueno/cli/internal/config"
+	"github.com/oxakromax/countersign/cli/internal/config"
 )
 
 func writeExecutableScript(t *testing.T, path, body string) {

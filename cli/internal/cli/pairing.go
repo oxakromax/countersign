@@ -17,10 +17,10 @@ import (
 	"unicode"
 
 	"github.com/mdp/qrterminal/v3"
-	"github.com/oxakromax/vistobueno/cli/internal/config"
-	"github.com/oxakromax/vistobueno/cli/internal/protocol"
-	"github.com/oxakromax/vistobueno/cli/internal/sigwatch"
-	"github.com/oxakromax/vistobueno/cli/internal/worker"
+	"github.com/oxakromax/countersign/cli/internal/config"
+	"github.com/oxakromax/countersign/cli/internal/protocol"
+	"github.com/oxakromax/countersign/cli/internal/sigwatch"
+	"github.com/oxakromax/countersign/cli/internal/worker"
 	"golang.org/x/term"
 )
 
@@ -44,7 +44,7 @@ func pairingURI(workerURL, mailbox string, secret, commit []byte) (string, error
 	if err != nil {
 		return "", err
 	}
-	return "vistobueno://pair?d=" + protocol.B64(raw), nil
+	return "countersign://pair?d=" + protocol.B64(raw), nil
 }
 
 func randomBytes(n int) ([]byte, error) {
@@ -80,10 +80,10 @@ func parsePairArgs(args []string) (url string, help bool, err error) {
 }
 
 func (a *app) printPairHelp(w io.Writer) {
-	fmt.Fprint(w, `Uso: vb emparejar --url URL
+	fmt.Fprint(w, `Uso: csign emparejar --url URL
 
 Crea un buzón en el Worker, muestra el QR y espera la oferta del celular.
-El token de inscripción se lee de la variable VB_ENROLL_TOKEN o se pide de forma
+El token de inscripción se lee de la variable CSIGN_ENROLL_TOKEN o se pide de forma
 oculta en la terminal. Después de publicar la revelación, pide escribir el código
 de 6 dígitos que muestra el celular (nunca muestra el del PC). Tras 3 códigos
 equivocados borra el buzón. Si se rechaza, falla o se interrumpe, también borra
@@ -153,7 +153,7 @@ func (d *qrDisplay) Show(uri string) {
 		fmt.Fprint(d.out, "\x1b[?1049h\x1b[2J\x1b[H")
 		d.active = true
 	}
-	fmt.Fprintln(d.out, "Escanea este código QR con la app vistobueno:")
+	fmt.Fprintln(d.out, "Escanea este código QR con la app countersign:")
 	qrterminal.GenerateWithConfig(uri, qrterminal.Config{
 		Level:     qrterminal.L,
 		Writer:    d.out,
@@ -188,9 +188,9 @@ func (a *app) runPair(args []string) int {
 		return a.fail(ExitUsage, "%s", err.Error())
 	}
 	if _, err := config.LoadConfig(); err == nil {
-		return a.fail(ExitUsage, "Ya hay un emparejamiento; usa 'vb desemparejar' antes de volver a emparejar.")
+		return a.fail(ExitUsage, "Ya hay un emparejamiento; usa 'csign desemparejar' antes de volver a emparejar.")
 	} else if !errors.Is(err, config.ErrNotPaired) {
-		return a.fail(ExitUsage, "Ya hay una configuración de emparejamiento; usa 'vb desemparejar'.")
+		return a.fail(ExitUsage, "Ya hay una configuración de emparejamiento; usa 'csign desemparejar'.")
 	}
 	if !a.streams.Terminal.Interactive() {
 		return a.fail(ExitUsage, "emparejar requiere una terminal interactiva para confirmar el emparejamiento.")
@@ -204,7 +204,7 @@ func (a *app) runPair(args []string) int {
 	defer watcher.Stop()
 	defer cancel()
 
-	token := strings.TrimSpace(a.deps.Getenv("VB_ENROLL_TOKEN"))
+	token := strings.TrimSpace(a.deps.Getenv("CSIGN_ENROLL_TOKEN"))
 	if token == "" {
 		b, err := a.streams.Terminal.ReadPassword(ctx, "Token de inscripción: ")
 		if sig := watcher.Pending(); sig != nil {
@@ -220,7 +220,7 @@ func (a *app) runPair(args []string) int {
 		return sigwatch.ExitCodeForSignal(sig)
 	}
 	if token == "" {
-		return a.fail(ExitUsage, "Falta el token de inscripción (VB_ENROLL_TOKEN o terminal).")
+		return a.fail(ExitUsage, "Falta el token de inscripción (CSIGN_ENROLL_TOKEN o terminal).")
 	}
 	client, err := workerClient(normalizedURL, a.deps)
 	if err != nil {

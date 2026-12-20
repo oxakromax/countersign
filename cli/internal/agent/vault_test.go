@@ -13,7 +13,7 @@ import (
 func newTestVault(t *testing.T, now func() time.Time) (*vaultStore, string) {
 	t.Helper()
 	dir := t.TempDir()
-	path := filepath.Join(dir, "vistobueno", "boveda")
+	path := filepath.Join(dir, "countersign", "boveda")
 	return newVaultStore(path, now), path
 }
 

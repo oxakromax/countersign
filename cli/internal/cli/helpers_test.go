@@ -19,9 +19,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oxakromax/vistobueno/cli/internal/config"
-	"github.com/oxakromax/vistobueno/cli/internal/fakeworker"
-	"github.com/oxakromax/vistobueno/cli/internal/protocol"
+	"github.com/oxakromax/countersign/cli/internal/config"
+	"github.com/oxakromax/countersign/cli/internal/fakeworker"
+	"github.com/oxakromax/countersign/cli/internal/protocol"
 	"github.com/zalando/go-keyring"
 )
 
@@ -325,7 +325,7 @@ func writeFakeProc(t *testing.T, root string, pid, ppid int, comm string, argv [
 func fakeProcWithAgent(t *testing.T, agent string) string {
 	t.Helper()
 	root := t.TempDir()
-	writeFakeProc(t, root, os.Getpid(), 90, "vb", []string{"vb"})
+	writeFakeProc(t, root, os.Getpid(), 90, "csign", []string{"csign"})
 	writeFakeProc(t, root, 90, 1, agent, []string{agent})
 	writeFakeProc(t, root, 1, 0, "init", []string{"init"})
 	return root

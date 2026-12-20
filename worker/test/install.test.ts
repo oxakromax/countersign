@@ -5,7 +5,7 @@ import { api } from "./helpers";
 
 const APK = new TextEncoder().encode("contenido falso de un APK");
 const release = {
-  key: "vistobueno-1.2.3-2001-abcdef12.apk",
+  key: "countersign-1.2.3-2001-abcdef12.apk",
   version: "1.2.3",
   size: APK.length,
   sha256: "ab".repeat(32),
@@ -32,8 +32,8 @@ describe("instalación", () => {
     expect(page.status).toBe(200);
     const html = await page.text();
     expect(html).toContain("Todavía no hay una versión publicada");
-    expect(html).not.toContain('href="/vistobueno.apk"');
-    expect((await api("/vistobueno.apk")).status).toBe(404);
+    expect(html).not.toContain('href="/countersign.apk"');
+    expect((await api("/countersign.apk")).status).toBe(404);
   });
 
   it("muestra versión, huellas y el comando con su propio origen", async () => {
@@ -43,34 +43,34 @@ describe("instalación", () => {
     expect(page.headers.get("content-security-policy")).toContain("default-src 'none'");
     expect(page.headers.get("x-content-type-options")).toBe("nosniff");
     const html = await page.text();
-    expect(html).toContain('href="/vistobueno.apk"');
+    expect(html).toContain('href="/countersign.apk"');
     expect(html).toContain("Versión 1.2.3");
     expect(html.replaceAll(" ", "")).toContain(release.sha256);
     expect(html.replaceAll(" ", "")).toContain(release.certSha256);
-    expect(html).toContain("vb emparejar --url https://worker.test<");
+    expect(html).toContain("csign emparejar --url https://worker.test<");
   });
 
   it("entrega el APK completo, por partes y solo las cabeceras", async () => {
     await publish();
-    const full = await api("/vistobueno.apk");
+    const full = await api("/countersign.apk");
     expect(full.status).toBe(200);
     expect(full.headers.get("content-type")).toBe("application/vnd.android.package-archive");
-    expect(full.headers.get("content-disposition")).toContain("vistobueno-1.2.3.apk");
+    expect(full.headers.get("content-disposition")).toContain("countersign-1.2.3.apk");
     expect(new Uint8Array(await full.arrayBuffer())).toEqual(APK);
 
-    const part = await api("/vistobueno.apk", { headers: { range: "bytes=4-9" } });
+    const part = await api("/countersign.apk", { headers: { range: "bytes=4-9" } });
     expect(part.status).toBe(206);
     expect(part.headers.get("content-range")).toBe(`bytes 4-9/${APK.length}`);
     expect(new Uint8Array(await part.arrayBuffer())).toEqual(APK.slice(4, 10));
 
-    const head = await api("/vistobueno.apk", { method: "HEAD" });
+    const head = await api("/countersign.apk", { method: "HEAD" });
     expect(head.status).toBe(200);
     expect(head.headers.get("content-length")).toBe(String(APK.length));
   });
 
   it("no acepta escrituras ni expone otros objetos del bucket", async () => {
     await publish();
-    for (const path of ["/", "/vistobueno.apk"]) {
+    for (const path of ["/", "/countersign.apk"]) {
       const response = await api(path, { method: "POST", body: "x" });
       expect(response.status).toBe(405);
       expect(response.headers.get("allow")).toBe("GET, HEAD");
@@ -94,6 +94,6 @@ describe("instalación", () => {
     }
     await publish({ ...release, version: "<b>1</b>" });
     expect(await (await api("/")).text()).toContain("Todavía no hay una versión publicada");
-    expect((await api("/vistobueno.apk")).status).toBe(404);
+    expect((await api("/countersign.apk")).status).toBe(404);
   });
 });

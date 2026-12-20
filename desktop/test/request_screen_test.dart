@@ -1,9 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:vb_escritorio/agent/models.dart';
-import 'package:vb_escritorio/state/vb_controller.dart';
-import 'package:vb_escritorio/ui/request_screen.dart';
-import 'package:vb_escritorio/ui/theme.dart';
+import 'package:countersign_desktop/agent/models.dart';
+import 'package:countersign_desktop/state/csign_controller.dart';
+import 'package:countersign_desktop/ui/request_screen.dart';
+import 'package:countersign_desktop/ui/theme.dart';
 
 import 'support/fake_api.dart';
 
@@ -29,12 +29,12 @@ PendingRequest makeRequest({
 
 Future<void> pumpRequest(
   WidgetTester tester,
-  VbController controller,
+  CsignController controller,
   PendingRequest request,
 ) async {
   await tester.pumpWidget(
     MaterialApp(
-      theme: buildVbTheme(Brightness.light),
+      theme: buildCsTheme(Brightness.light),
       home: RequestScreen(controller: controller, request: request),
     ),
   );
@@ -56,7 +56,7 @@ void main() {
       remembered: 0,
       saved: <String>[],
     );
-    final controller = VbController(api: api);
+    final controller = CsignController(api: api);
     addTearDown(controller.dispose);
     controller.handleWatchMessage(WatchStatusEvent(api.statusValue));
     final request = makeRequest(
@@ -137,7 +137,7 @@ void main() {
     tester,
   ) async {
     final api = FakeAgentApi();
-    final controller = VbController(api: api);
+    final controller = CsignController(api: api);
     addTearDown(controller.dispose);
     PendingRequest withVault(bool fromVault) => makeRequest(
       inputs: <PendingInput>[
@@ -190,7 +190,7 @@ void main() {
       remembered: 0,
       saved: <String>[],
     );
-    final controller = VbController(api: api);
+    final controller = CsignController(api: api);
     addTearDown(controller.dispose);
     final request = makeRequest(id: 'sol-2');
     controller.handleWatchMessage(WatchPendingEvent(request));
@@ -245,7 +245,7 @@ void main() {
       remembered: 0,
       saved: <String>[],
     );
-    final controller = VbController(api: api);
+    final controller = CsignController(api: api);
     addTearDown(controller.dispose);
     final request = makeRequest(
       id: 'sol-3',
@@ -287,7 +287,7 @@ void main() {
       remembered: 0,
       saved: <String>[],
     );
-    final controller = VbController(api: api);
+    final controller = CsignController(api: api);
     addTearDown(controller.dispose);
     final request = makeRequest(
       id: 'sol-4',
@@ -329,7 +329,7 @@ void main() {
 
   testWidgets('una solicitud vencida muestra que venció', (tester) async {
     final api = FakeAgentApi();
-    final controller = VbController(api: api);
+    final controller = CsignController(api: api);
     addTearDown(controller.dispose);
     final request = makeRequest(
       id: 'sol-5',
@@ -348,7 +348,7 @@ void main() {
     tester,
   ) async {
     final api = FakeAgentApi();
-    final controller = VbController(api: api);
+    final controller = CsignController(api: api);
     addTearDown(controller.dispose);
     final request = makeRequest(id: 'sol-6');
     controller.handleWatchMessage(WatchPendingEvent(request));
@@ -378,7 +378,7 @@ void main() {
     tester,
   ) async {
     final api = FakeAgentApi();
-    final controller = VbController(api: api);
+    final controller = CsignController(api: api);
     addTearDown(controller.dispose);
     final request = makeRequest(id: 'sol-7');
     controller.handleWatchMessage(WatchPendingEvent(request));

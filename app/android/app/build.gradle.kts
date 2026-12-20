@@ -22,7 +22,7 @@ if (hasReleaseKey) {
 }
 
 android {
-    namespace = "dev.oxakromax.vistobueno"
+    namespace = "dev.slimes.countersign"
     compileSdk = 36
     ndkVersion = flutter.ndkVersion
 
@@ -33,7 +33,7 @@ android {
     }
 
     defaultConfig {
-        applicationId = "dev.oxakromax.vistobueno"
+        applicationId = "dev.slimes.countersign"
         minSdk = 31
         targetSdk = 36
         versionCode = flutter.versionCode

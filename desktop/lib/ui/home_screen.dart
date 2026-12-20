@@ -3,7 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../agent/models.dart';
-import '../state/vb_controller.dart';
+import '../state/csign_controller.dart';
 import 'common.dart';
 import 'theme.dart';
 import 'vault_view.dart';
@@ -11,7 +11,7 @@ import 'vault_view.dart';
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key, required this.controller});
 
-  final VbController controller;
+  final CsignController controller;
 
   @override
   State<HomeScreen> createState() => _HomeScreenState();
@@ -31,7 +31,7 @@ class _HomeScreenState extends State<HomeScreen> {
   String? _unlockError;
   String? _createError;
 
-  VbController get controller => widget.controller;
+  CsignController get controller => widget.controller;
 
   @override
   void initState() {
@@ -224,15 +224,15 @@ class _HomeScreenState extends State<HomeScreen> {
     return ListenableBuilder(
       listenable: controller,
       builder: (context, _) {
-        final colors = VbColors.of(context);
+        final colors = CsColors.of(context);
         return Scaffold(
           backgroundColor: colors.background,
           appBar: AppBar(
             title: Row(
               children: [
                 Image.asset('assets/icons/app_icon.png', width: 30, height: 30),
-                const SizedBox(width: VbSpace.s10),
-                const Text('Visto Bueno'),
+                const SizedBox(width: CsSpace.s10),
+                const Text('Countersign'),
               ],
             ),
           ),
@@ -276,7 +276,7 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Widget _buildHomeTab(BuildContext context) {
-    final colors = VbColors.of(context);
+    final colors = CsColors.of(context);
     final pending = controller.pendingRequests;
     final remembered = controller.remembered;
     final rememberedText = remembered == 0
@@ -286,13 +286,13 @@ class _HomeScreenState extends State<HomeScreen> {
         : '$remembered valores recordados.';
     return ListView(
       padding: const EdgeInsets.fromLTRB(
-        VbSpace.screenPadding,
-        VbSpace.s12,
-        VbSpace.screenPadding,
-        VbSpace.s24,
+        CsSpace.screenPadding,
+        CsSpace.s12,
+        CsSpace.screenPadding,
+        CsSpace.s24,
       ),
       children: [
-        VbCard(
+        CsCard(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -303,14 +303,14 @@ class _HomeScreenState extends State<HomeScreen> {
                     size: 12,
                     color: controller.agentOnline ? colors.primary : colors.bad,
                   ),
-                  const SizedBox(width: VbSpace.s10),
+                  const SizedBox(width: CsSpace.s10),
                   Expanded(
                     child: Text(
                       controller.agentOnline
                           ? 'Agente en ejecución'
                           : 'El agente no está en ejecución',
                       key: const ValueKey('agent-status'),
-                      style: VbType.body.copyWith(
+                      style: CsType.body.copyWith(
                         color: colors.text,
                         fontWeight: FontWeight.w500,
                       ),
@@ -319,30 +319,30 @@ class _HomeScreenState extends State<HomeScreen> {
                 ],
               ),
               if (!controller.agentOnline) ...[
-                const SizedBox(height: VbSpace.s8),
+                const SizedBox(height: CsSpace.s8),
                 Text(
                   'Para iniciarlo, ejecuta en una terminal:',
-                  style: VbType.secondary.copyWith(color: colors.secondary),
+                  style: CsType.secondary.copyWith(color: colors.secondary),
                 ),
-                const SizedBox(height: VbSpace.s6),
+                const SizedBox(height: CsSpace.s6),
                 Container(
                   width: double.infinity,
-                  padding: const EdgeInsets.all(VbSpace.s10),
+                  padding: const EdgeInsets.all(CsSpace.s10),
                   decoration: BoxDecoration(
                     color: colors.background,
                     border: Border.all(color: colors.line),
-                    borderRadius: BorderRadius.circular(VbSpace.radiusSmall),
+                    borderRadius: BorderRadius.circular(CsSpace.radiusSmall),
                   ),
                   child: SelectableText(
-                    'systemctl --user start vb-agente',
+                    'systemctl --user start csign-agente',
                     key: const ValueKey('agent-hint'),
-                    style: VbType.monoSmall.copyWith(color: colors.text),
+                    style: CsType.monoSmall.copyWith(color: colors.text),
                   ),
                 ),
               ],
-              const SizedBox(height: VbSpace.s14),
+              const SizedBox(height: CsSpace.s14),
               Divider(height: 1, color: colors.line),
-              const SizedBox(height: VbSpace.s14),
+              const SizedBox(height: CsSpace.s14),
               Row(
                 children: [
                   Icon(
@@ -354,14 +354,14 @@ class _HomeScreenState extends State<HomeScreen> {
                         ? colors.primary
                         : colors.secondary,
                   ),
-                  const SizedBox(width: VbSpace.s10),
+                  const SizedBox(width: CsSpace.s10),
                   Expanded(
                     child: Text(
                       controller.vaultOpen
                           ? 'Bóveda abierta'
                           : 'Bóveda cerrada',
                       key: const ValueKey('vault-status'),
-                      style: VbType.body.copyWith(
+                      style: CsType.body.copyWith(
                         color: colors.text,
                         fontWeight: FontWeight.w500,
                       ),
@@ -369,16 +369,16 @@ class _HomeScreenState extends State<HomeScreen> {
                   ),
                 ],
               ),
-              const SizedBox(height: VbSpace.s6),
+              const SizedBox(height: CsSpace.s6),
               Text(
                 rememberedText,
                 key: const ValueKey('remembered-status'),
-                style: VbType.secondary.copyWith(color: colors.secondary),
+                style: CsType.secondary.copyWith(color: colors.secondary),
               ),
             ],
           ),
         ),
-        const SizedBox(height: VbSpace.s16),
+        const SizedBox(height: CsSpace.s16),
         if (controller.vaultOpen)
           OutlinedButton.icon(
             key: const ValueKey('lock-button'),
@@ -390,7 +390,7 @@ class _HomeScreenState extends State<HomeScreen> {
           _buildCreateForm(context)
         else
           _buildUnlockForm(context),
-        const SizedBox(height: VbSpace.s12),
+        const SizedBox(height: CsSpace.s12),
         OutlinedButton.icon(
           key: const ValueKey('forget-button'),
           onPressed: (controller.agentOnline && remembered > 0 && !_forgetting)
@@ -399,46 +399,46 @@ class _HomeScreenState extends State<HomeScreen> {
           icon: const Icon(Icons.delete_sweep_outlined),
           label: Text(_forgetting ? 'Olvidando…' : 'Olvidar lo recordado'),
         ),
-        const SizedBox(height: VbSpace.s24),
+        const SizedBox(height: CsSpace.s24),
         Row(
           children: [
             Expanded(
               child: Text(
                 'Solicitudes pendientes',
-                style: VbType.title.copyWith(color: colors.text),
+                style: CsType.title.copyWith(color: colors.text),
               ),
             ),
             if (pending.isNotEmpty)
               Container(
                 padding: const EdgeInsets.symmetric(
-                  horizontal: VbSpace.s10,
-                  vertical: VbSpace.s2,
+                  horizontal: CsSpace.s10,
+                  vertical: CsSpace.s2,
                 ),
                 decoration: BoxDecoration(
                   color: colors.selection,
-                  borderRadius: BorderRadius.circular(VbSpace.radiusCard),
+                  borderRadius: BorderRadius.circular(CsSpace.radiusCard),
                 ),
                 child: Text(
                   '${pending.length}',
-                  style: VbType.label.copyWith(color: colors.primary),
+                  style: CsType.label.copyWith(color: colors.primary),
                 ),
               ),
           ],
         ),
-        const SizedBox(height: VbSpace.s10),
+        const SizedBox(height: CsSpace.s10),
         if (pending.isEmpty)
           Padding(
-            padding: const EdgeInsets.symmetric(vertical: VbSpace.s8),
+            padding: const EdgeInsets.symmetric(vertical: CsSpace.s8),
             child: Text(
               'No hay solicitudes pendientes.',
               key: const ValueKey('no-pending'),
-              style: VbType.body.copyWith(color: colors.secondary),
+              style: CsType.body.copyWith(color: colors.secondary),
             ),
           )
         else
           for (final request in pending)
             Padding(
-              padding: const EdgeInsets.only(bottom: VbSpace.s10),
+              padding: const EdgeInsets.only(bottom: CsSpace.s10),
               child: _PendingCard(
                 request: request,
                 onTap: () => controller.openRequest(request.id),
@@ -449,21 +449,21 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Widget _buildUnlockForm(BuildContext context) {
-    final colors = VbColors.of(context);
-    return VbCard(
+    final colors = CsColors.of(context);
+    return CsCard(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Text(
             'Abrir la bóveda',
-            style: VbType.cardTitle.copyWith(color: colors.text),
+            style: CsType.cardTitle.copyWith(color: colors.text),
           ),
-          const SizedBox(height: VbSpace.s4),
+          const SizedBox(height: CsSpace.s4),
           Text(
             'Escribe el PIN para aprobar solicitudes y administrar la bóveda.',
-            style: VbType.secondary.copyWith(color: colors.secondary),
+            style: CsType.secondary.copyWith(color: colors.secondary),
           ),
-          const SizedBox(height: VbSpace.s12),
+          const SizedBox(height: CsSpace.s12),
           TextField(
             key: const ValueKey('unlock-pin'),
             controller: _pinController,
@@ -477,13 +477,13 @@ class _HomeScreenState extends State<HomeScreen> {
               errorText: _unlockError,
             ),
           ),
-          const SizedBox(height: VbSpace.s12),
+          const SizedBox(height: CsSpace.s12),
           FilledButton(
             key: const ValueKey('unlock-button'),
             onPressed: _unlocking ? null : _unlock,
             child: Text(_unlocking ? 'Abriendo…' : 'Abrir bóveda'),
           ),
-          const SizedBox(height: VbSpace.s4),
+          const SizedBox(height: CsSpace.s4),
           TextButton(
             key: const ValueKey('show-create'),
             onPressed: _unlocking ? null : _startCreate,
@@ -495,22 +495,22 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Widget _buildCreateForm(BuildContext context) {
-    final colors = VbColors.of(context);
-    return VbCard(
+    final colors = CsColors.of(context);
+    return CsCard(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Text(
             'Crear bóveda',
-            style: VbType.cardTitle.copyWith(color: colors.text),
+            style: CsType.cardTitle.copyWith(color: colors.text),
           ),
-          const SizedBox(height: VbSpace.s4),
+          const SizedBox(height: CsSpace.s4),
           Text(
             'No hay bóveda en este PC. Elige un PIN de 6 a 64 caracteres; '
             'si lo olvidas no se puede recuperar.',
-            style: VbType.secondary.copyWith(color: colors.secondary),
+            style: CsType.secondary.copyWith(color: colors.secondary),
           ),
-          const SizedBox(height: VbSpace.s12),
+          const SizedBox(height: CsSpace.s12),
           TextField(
             key: const ValueKey('create-pin'),
             controller: _newPinController,
@@ -520,7 +520,7 @@ class _HomeScreenState extends State<HomeScreen> {
             autocorrect: false,
             decoration: const InputDecoration(labelText: 'PIN nuevo'),
           ),
-          const SizedBox(height: VbSpace.s12),
+          const SizedBox(height: CsSpace.s12),
           TextField(
             key: const ValueKey('create-pin-confirm'),
             controller: _confirmPinController,
@@ -534,7 +534,7 @@ class _HomeScreenState extends State<HomeScreen> {
               errorText: _createError,
             ),
           ),
-          const SizedBox(height: VbSpace.s12),
+          const SizedBox(height: CsSpace.s12),
           Row(
             children: [
               Expanded(
@@ -544,7 +544,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   child: const Text('Cancelar'),
                 ),
               ),
-              const SizedBox(width: VbSpace.s12),
+              const SizedBox(width: CsSpace.s12),
               Expanded(
                 child: FilledButton(
                   key: const ValueKey('create-button'),
@@ -568,7 +568,7 @@ class _PendingCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colors = VbColors.of(context);
+    final colors = CsColors.of(context);
     final remaining = request.expires.difference(DateTime.now()).inSeconds;
     final remainingText = remaining <= 0
         ? 'Venció'
@@ -576,7 +576,7 @@ class _PendingCard extends StatelessWidget {
     return Material(
       color: colors.surface,
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(VbSpace.radiusCard),
+        borderRadius: BorderRadius.circular(CsSpace.radiusCard),
         side: BorderSide(color: colors.line),
       ),
       clipBehavior: Clip.antiAlias,
@@ -584,7 +584,7 @@ class _PendingCard extends StatelessWidget {
         key: ValueKey('pending-${request.id}'),
         onTap: onTap,
         child: Padding(
-          padding: const EdgeInsets.all(VbSpace.s14),
+          padding: const EdgeInsets.all(CsSpace.s14),
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -597,27 +597,27 @@ class _PendingCard extends StatelessWidget {
                       key: ValueKey('pending-reason-${request.id}'),
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
-                      style: VbType.cardTitle.copyWith(color: colors.text),
+                      style: CsType.cardTitle.copyWith(color: colors.text),
                     ),
-                    const SizedBox(height: VbSpace.s4),
+                    const SizedBox(height: CsSpace.s4),
                     Text(
                       'Pide: ${escapeUntrusted(request.requester.isEmpty ? 'sin nombre' : request.requester)}',
-                      style: VbType.secondary.copyWith(color: colors.secondary),
+                      style: CsType.secondary.copyWith(color: colors.secondary),
                     ),
-                    const SizedBox(height: VbSpace.s4),
+                    const SizedBox(height: CsSpace.s4),
                     Text(
                       remainingText,
                       key: ValueKey('pending-time-${request.id}'),
-                      style: VbType.secondary.copyWith(
+                      style: CsType.secondary.copyWith(
                         color: colors.secondary,
-                        fontFamily: VbType.mono,
+                        fontFamily: CsType.mono,
                         fontWeight: FontWeight.w500,
                       ),
                     ),
                   ],
                 ),
               ),
-              const SizedBox(width: VbSpace.s8),
+              const SizedBox(width: CsSpace.s8),
               Icon(Icons.chevron_right, color: colors.secondary),
             ],
           ),

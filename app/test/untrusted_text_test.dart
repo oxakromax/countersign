@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:vistobueno/text/untrusted.dart';
-import 'package:vistobueno/ui/common.dart';
+import 'package:countersign/text/untrusted.dart';
+import 'package:countersign/ui/common.dart';
 
 void main() {
   test('escapa controles, bidi y formatos invisibles', () {

@@ -13,7 +13,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/oxakromax/vistobueno/cli/internal/protocol"
+	"github.com/oxakromax/countersign/cli/internal/protocol"
 )
 
 // Client talks to the local agent over its private Unix socket. It is safe to

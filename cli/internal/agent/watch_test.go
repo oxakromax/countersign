@@ -15,7 +15,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oxakromax/vistobueno/cli/internal/protocol"
+	"github.com/oxakromax/countersign/cli/internal/protocol"
 )
 
 func waitWatchEvent(t *testing.T, ch <-chan Event, what string, match func(Event) bool) Event {

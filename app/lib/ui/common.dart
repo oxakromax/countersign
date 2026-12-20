@@ -96,8 +96,8 @@ String formatLastConnection(int? lastConnectedAt, int nowSeconds) {
   return 'hace $hours ${hours == 1 ? 'hora' : 'horas'}';
 }
 
-class VbIconButton extends StatelessWidget {
-  const VbIconButton({
+class CsIconButton extends StatelessWidget {
+  const CsIconButton({
     super.key,
     required this.icon,
     required this.label,
@@ -111,16 +111,16 @@ class VbIconButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return SizedBox(
-      width: VbSpace.iconTarget,
-      height: VbSpace.iconTarget,
+      width: CsSpace.iconTarget,
+      height: CsSpace.iconTarget,
       child: IconButton(
-        icon: Icon(icon, size: VbSpace.iconSize),
+        icon: Icon(icon, size: CsSpace.iconSize),
         tooltip: label,
         onPressed: onPressed,
         padding: EdgeInsets.zero,
         constraints: const BoxConstraints(
-          minWidth: VbSpace.iconTarget,
-          minHeight: VbSpace.iconTarget,
+          minWidth: CsSpace.iconTarget,
+          minHeight: CsSpace.iconTarget,
         ),
       ),
     );
@@ -147,16 +147,16 @@ class WarningNotice extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colors = VbColors.of(context);
+    final colors = CsColors.of(context);
     final content = Container(
       decoration: BoxDecoration(
         color: colors.warningBackground,
         border: Border.all(color: colors.warningBorder),
         borderRadius: rounded
-            ? BorderRadius.circular(VbSpace.radiusField)
+            ? BorderRadius.circular(CsSpace.radiusField)
             : BorderRadius.zero,
       ),
-      padding: const EdgeInsets.all(VbSpace.s14),
+      padding: const EdgeInsets.all(CsSpace.s14),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -164,10 +164,10 @@ class WarningNotice extends StatelessWidget {
             child: Icon(
               icon,
               color: colors.warningText,
-              size: VbSpace.iconSize,
+              size: CsSpace.iconSize,
             ),
           ),
-          const SizedBox(width: VbSpace.s12),
+          const SizedBox(width: CsSpace.s12),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -175,18 +175,18 @@ class WarningNotice extends StatelessWidget {
                 if (title != null)
                   Text(
                     title!,
-                    style: VbType.label.copyWith(
+                    style: CsType.label.copyWith(
                       color: colors.warningText,
                       fontWeight: FontWeight.w700,
                     ),
                   ),
-                if (title != null) const SizedBox(height: VbSpace.s2),
+                if (title != null) const SizedBox(height: CsSpace.s2),
                 Text(
                   message,
-                  style: VbType.secondary.copyWith(color: colors.warningText),
+                  style: CsType.secondary.copyWith(color: colors.warningText),
                 ),
                 if (action != null) ...[
-                  const SizedBox(height: VbSpace.s10),
+                  const SizedBox(height: CsSpace.s10),
                   action!,
                 ],
               ],
@@ -202,11 +202,11 @@ class WarningNotice extends StatelessWidget {
   }
 }
 
-class VbCard extends StatelessWidget {
-  const VbCard({
+class CsCard extends StatelessWidget {
+  const CsCard({
     super.key,
     required this.child,
-    this.padding = const EdgeInsets.all(VbSpace.cardPadding),
+    this.padding = const EdgeInsets.all(CsSpace.cardPadding),
     this.onTap,
     this.semanticLabel,
   });
@@ -218,17 +218,17 @@ class VbCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colors = VbColors.of(context);
+    final colors = CsColors.of(context);
     final container = Container(
       decoration: BoxDecoration(
         color: colors.surface,
         border: Border.all(color: colors.line),
-        borderRadius: BorderRadius.circular(VbSpace.radiusCard),
+        borderRadius: BorderRadius.circular(CsSpace.radiusCard),
       ),
       child: Material(
         color: Colors.transparent,
         child: InkWell(
-          borderRadius: BorderRadius.circular(VbSpace.radiusCard),
+          borderRadius: BorderRadius.circular(CsSpace.radiusCard),
           onTap: onTap,
           child: Padding(padding: padding, child: child),
         ),
@@ -245,21 +245,21 @@ class VbCard extends StatelessWidget {
   }
 }
 
-class VbSectionLabel extends StatelessWidget {
-  const VbSectionLabel(this.text, {super.key});
+class CsSectionLabel extends StatelessWidget {
+  const CsSectionLabel(this.text, {super.key});
 
   final String text;
 
   @override
   Widget build(BuildContext context) {
-    final colors = VbColors.of(context);
+    final colors = CsColors.of(context);
     return Padding(
-      padding: const EdgeInsets.only(bottom: VbSpace.s6),
+      padding: const EdgeInsets.only(bottom: CsSpace.s6),
       child: Semantics(
         header: true,
         child: Text(
           text,
-          style: VbType.secondary.copyWith(
+          style: CsType.secondary.copyWith(
             color: colors.secondary,
             fontWeight: FontWeight.w500,
           ),

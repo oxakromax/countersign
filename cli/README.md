@@ -1,4 +1,4 @@
-# `vb` — CLI de vistobueno
+# `csign` — CLI de countersign
 
 Cliente de línea de comandos en Go para pedir secretos, textos y aprobaciones
 desde el PC, responderlos en el celular y ejecutar el comando solo si se aprueban.
@@ -11,39 +11,39 @@ gofmt -l .
 go vet ./...
 go vet -tags e2e ./...
 go test -race -count=1 ./...
-CGO_ENABLED=0 go build -o vb ./cmd/vb
-./vb --help
-GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build -o /tmp/vb-mac ./cmd/vb
+CGO_ENABLED=0 go build -o csign ./cmd/csign
+./csign --help
+GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build -o /tmp/csign-mac ./cmd/csign
 ```
 
 ## Uso
 
 ```sh
 # Emparejar: pide el token de forma oculta. No lo escribas en la línea de
-# comandos: quedaría en el historial del shell. VB_ENROLL_TOKEN también sirve.
-vb emparejar --url https://worker.example
+# comandos: quedaría en el historial del shell. CSIGN_ENROLL_TOKEN también sirve.
+csign emparejar --url https://worker.example
 
 # Pedir un secreto y entregarlo por variable de entorno al comando aprobado.
-vb pedir --motivo "publicar el paquete" --env NPM_TOKEN -- npm publish
+csign pedir --motivo "publicar el paquete" --env NPM_TOKEN -- npm publish
 
 # Varios campos en orden: secretos, texto visible y secreto por stdin.
-vb pedir --motivo "configurar despliegue" \
+csign pedir --motivo "configurar despliegue" \
   --env TOKEN=@token-npm --texto REGION --stdin=@clave \
   --etiqueta TOKEN="Token de npm" --etiqueta REGION="Región" \
   -- ./configurar.sh
 
 # Pedir una aprobación sin campos, con o sin comando.
-vb aprobar --motivo "desplegar a producción" -- ./desplegar.sh
-vb aprobar --motivo "confirmar operación"
+csign aprobar --motivo "desplegar a producción" -- ./desplegar.sh
+csign aprobar --motivo "confirmar operación"
 
 # Preguntar solo textos: imprime un objeto JSON por stdout.
-vb preguntar --motivo "datos de contacto" --texto NOMBRE --texto EMAIL=@email --vence 5m
+csign preguntar --motivo "datos de contacto" --texto NOMBRE --texto EMAIL=@email --vence 5m
 
 # Ver estado y borrar el emparejamiento (Worker y local).
-vb estado
-vb desemparejar
+csign estado
+csign desemparejar
 # Si el Worker no responde, borrar solo lo local (el buzón remoto puede quedar vivo):
-vb desemparejar --solo-local
+csign desemparejar --solo-local
 ```
 
 ### Emparejamiento
@@ -59,13 +59,13 @@ equivocados borra el buzón y sale con `120`.
 Al terminar (bien, mal o con Ctrl+C/SIGHUP) borra el QR de la pantalla y del
 historial visible cuando la salida es una terminal, y borra el buzón si no se
 confirmó. Si ya hay un emparejamiento, sale con `2` e indica usar
-`vb desemparejar`. Consulta el emparejamiento cada 2 s y respeta `Retry-After`
+`csign desemparejar`. Consulta el emparejamiento cada 2 s y respeta `Retry-After`
 si el Worker responde `429`, sin abandonar mientras no venza.
 
 Se guarda en el llavero la raíz `Root` (no el secreto `S` del QR, que se
 descarta), la semilla Ed25519 del PC y el `pcToken`. El nombre del PC se adapta
 para cumplir `ValidDeviceName` (si queda vacío, `PC`). Los nombres mostrados se
-validan siempre; `vb estado` no imprime nombres inválidos del Worker o config.
+validan siempre; `csign estado` no imprime nombres inválidos del Worker o config.
 
 ### Campos de `pedir`
 
@@ -99,7 +99,7 @@ comando, sale con `0` si se aprueba y con `120` si se rechaza.
 aprobarse, imprime `{"request":"b64(P)","response":{"body","alg","sig"}}`. Sirve
 para que un programa con más privilegios (`root-lease`, como root) verifique la
 firma con su propia copia de la clave pública del celular, sin confiar en el
-código de salida de `vb`. No se puede aprobar desde el escritorio.
+código de salida de `csign`. No se puede aprobar desde el escritorio.
 
 `preguntar` no ejecuta comandos, solo acepta campos `text` y, al aprobarse,
 imprime por stdout un objeto JSON `{"NOMBRE":"valor"}` solo con esos campos.
@@ -107,8 +107,8 @@ Rechaza campos secretos (`--env` o `--stdin`) bajo cualquier forma. Acepta
 `--vence` entre `30s` y `15m` (por omisión `5m`).
 
 Sin `--stdin`, el comando hijo recibe `/dev/null` como entrada estándar (no se le
-pasa la entrada de `vb`, porque lo que entra por stdin no se ve en el celular).
-Si la entrada de `vb` es una tubería o un archivo, se avisa por stderr.
+pasa la entrada de `csign`, porque lo que entra por stdin no se ve en el celular).
+Si la entrada de `csign` es una tubería o un archivo, se avisa por stderr.
 
 ## Secretos, entorno y salida
 
@@ -136,11 +136,11 @@ Si la entrada de `vb` es una tubería o un archivo, se avisa por stderr.
   (incluido SIGHUP, código `129`), se cancela la solicitud en el Worker. En una
   terminal, Ctrl+C no se reenvía dos veces al hijo; el comando conserva el
   grupo y la terminal de control para que `/dev/tty` funcione.
-- En Linux se desactivan los volcados de memoria de `vb` y del comando
+- En Linux se desactivan los volcados de memoria de `csign` y del comando
   (`RLIMIT_CORE 1`, porque con 0 systemd-coredump guarda igual el entorno con
-  los secretos) y `vb` usa `PR_SET_DUMPABLE 0`.
+  los secretos) y `csign` usa `PR_SET_DUMPABLE 0`.
 - Si el comando termina pero deja procesos en segundo plano con su salida
-  heredada, `vb` espera 2 s y termina con el código del comando (si fue 0,
+  heredada, `csign` espera 2 s y termina con el código del comando (si fue 0,
   también avisa).
 
 ## Almacenamiento y red
@@ -148,7 +148,7 @@ Si la entrada de `vb` es una tubería o un archivo, se avisa por stderr.
 - Claves y tokens viven en el Secret Service del sistema mediante
   `github.com/zalando/go-keyring`. Si el llavero no está disponible, la CLI
   falla cerrado y nunca escribe claves en disco.
-- Lo no secreto se guarda en `~/.config/vistobueno/config.json` con permisos
+- Lo no secreto se guarda en `~/.config/countersign/config.json` con permisos
   `0600`.
 - El cliente HTTP exige `https` salvo en `localhost`/loopback, no sigue
   redirecciones, limita tiempos y tamaño de respuesta (64 KiB), espera con

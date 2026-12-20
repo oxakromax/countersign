@@ -4,7 +4,7 @@ import 'dart:typed_data';
 
 import 'package:cryptography/cryptography.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:vistobueno/protocol/protocol.dart';
+import 'package:countersign/protocol/protocol.dart';
 
 Uint8List seq(int start, int length) =>
     Uint8List.fromList(List<int>.generate(length, (i) => (start + i) & 0xff));

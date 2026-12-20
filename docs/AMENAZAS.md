@@ -10,11 +10,11 @@ servicio de push que lean, alteren o reenvíen datos; reutilizar aprobaciones vi
 - El Worker puede negar el servicio, observar horarios y tamaños, y demorar una respuesta, siempre antes de que venza. Puede
   contestar "no existe" después de recibir una aprobación: por eso la app no afirma que no llegó.
 - **Lo que hace el programa aprobado.** Se aprueba una ruta con argumentos, no su contenido. Si el ejecutable cambia durante la
-  espera, `vb` no lo ejecuta, pero no vigila los scripts ni los archivos que el programa lea. Aprobar `bash x.sh` o
+  espera, `csign` no lo ejecuta, pero no vigila los scripts ni los archivos que el programa lea. Aprobar `bash x.sh` o
   `./deploy.sh` es confiar en lo que haya ahí en ese momento.
 - **El aviso de programa nuevo** solo mira el ejecutable. Si ya aprobaste `bash` o `node` con una credencial, no avisará
   cuando ejecuten otra cosa.
-- **`PATH` y el resto del entorno.** `vb` quita las variables más peligrosas, pero el comando hereda las demás del agente.
+- **`PATH` y el resto del entorno.** `csign` quita las variables más peligrosas, pero el comando hereda las demás del agente.
 - **Quién pide.** El nombre del solicitante es una pista que cualquier proceso puede imitar. La app lo muestra como dicho por el
   PC. Lo verificado es desde qué PC emparejado llega.
 - **FCM.** Google ve el buzón, el ID y la hora de cada aviso. Quien controle la cuenta de Firebase puede mostrar una
@@ -44,13 +44,13 @@ tan fuerte como el PIN: con el archivo y un PIN corto, se puede adivinar sin lí
 La app de escritorio usa el mismo socket y el mismo control de UID. Las conexiones `watch` solo reciben metadatos
 (nombres, motivo, comando y estado), nunca valores. Cualquier proceso con tu usuario puede abrir una conexión `watch` y
 hacer de app de escritorio: mientras la bóveda está abierta, puede mandar `gui_decide` aprobando una solicitud pendiente
-con valores escritos o de la bóveda sin que nadie haga clic, y `vb` ejecutaría el comando con esos valores. Por eso la
+con valores escritos o de la bóveda sin que nadie haga clic, y `csign` ejecutaría el comando con esos valores. Por eso la
 bóveda abierta equivale a confiar en los procesos de tu usuario, y aprobar con la bóveda cerrada siempre falla. Los
-valores solo viajan en `gui_decide` y en la respuesta a `vb`; el agente no los incluye en eventos ni errores y los borra
+valores solo viajan en `gui_decide` y en la respuesta a `csign`; el agente no los incluye en eventos ni errores y los borra
 de memoria cuando puede.
 
 **Regla para `sudo` (`root-lease`):** la clave pública del celular vive en un archivo de root. El helper de root define el motivo
 y el comando, y verifica él mismo la firma `ES256` sobre los bytes exactos de la solicitud, su contenido, su vigencia y que no se
-repita. `vb aprobar --comprobante` solo transporta los mensajes, como el usuario: nunca se confía en un "aprobado" que informe un
+repita. `csign aprobar --comprobante` solo transporta los mensajes, como el usuario: nunca se confía en un "aprobado" que informe un
 proceso del usuario. No valen `ES256A` ni el escritorio. Un proceso con tu usuario sí puede pedir root y elegir el nombre del
 solicitante que ves: si no esperabas la solicitud, recházala.

@@ -3,14 +3,14 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:vistobueno/protocol/protocol.dart';
-import 'package:vistobueno/services/security_service.dart';
-import 'package:vistobueno/state/app_controller.dart';
-import 'package:vistobueno/state/stored_state.dart';
-import 'package:vistobueno/ui/credential_detail_screen.dart';
-import 'package:vistobueno/ui/credentials_screen.dart';
-import 'package:vistobueno/ui/request_screen.dart';
-import 'package:vistobueno/ui/theme.dart';
+import 'package:countersign/protocol/protocol.dart';
+import 'package:countersign/services/security_service.dart';
+import 'package:countersign/state/app_controller.dart';
+import 'package:countersign/state/stored_state.dart';
+import 'package:countersign/ui/credential_detail_screen.dart';
+import 'package:countersign/ui/credentials_screen.dart';
+import 'package:countersign/ui/request_screen.dart';
+import 'package:countersign/ui/theme.dart';
 
 import 'support/fakes.dart';
 
@@ -40,7 +40,7 @@ Future<ScreenHarness> makeHarness({List<StoredPairing>? pairings}) async {
   final worker = FakeWorkerClient();
   final push = FakePushService();
   final clock = FakeClock(clockFrom(baseNow));
-  security.storage['vb_state_v1'] = encodeStoredState(
+  security.storage['csign_state_v1'] = encodeStoredState(
     StoredState(
       pairings: pairings ?? <StoredPairing>[testStoredPairing()],
       answered: AnsweredIds(),
@@ -79,7 +79,7 @@ Future<void> pumpScreen(
   await tester.pumpWidget(
     MaterialApp(
       debugShowCheckedModeBanner: false,
-      theme: buildVbTheme(Brightness.light),
+      theme: buildCsTheme(Brightness.light),
       locale: const Locale('es', 'CL'),
       supportedLocales: const <Locale>[Locale('es', 'CL'), Locale('es')],
       localizationsDelegates: GlobalMaterialLocalizations.delegates,

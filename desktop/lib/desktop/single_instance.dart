@@ -5,7 +5,7 @@ import 'dart:io';
 /// Garantiza una sola copia de la app por sesión.
 ///
 /// La primera copia escucha en un socket Unix dentro de
-/// `$XDG_RUNTIME_DIR/vistobueno/` (carpeta 0700 del usuario). Una segunda
+/// `$XDG_RUNTIME_DIR/countersign/` (carpeta 0700 del usuario). Una segunda
 /// copia se conecta, pide mostrar la ventana si no se abrió con `--oculta`, y
 /// termina.
 class SingleInstance {
@@ -23,7 +23,7 @@ class SingleInstance {
     if (runtime == null || runtime.isEmpty || !runtime.startsWith('/')) {
       return null;
     }
-    return '$runtime/vistobueno/escritorio.sock';
+    return '$runtime/countersign/escritorio.sock';
   }
 
   /// Devuelve la instancia si esta copia es la primera, o null si ya había

@@ -4,16 +4,16 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:vistobueno/protocol/protocol.dart';
-import 'package:vistobueno/services/security_service.dart';
-import 'package:vistobueno/services/worker_client.dart';
-import 'package:vistobueno/state/app_controller.dart';
-import 'package:vistobueno/state/stored_state.dart';
-import 'package:vistobueno/ui/pair_screen.dart';
-import 'package:vistobueno/ui/request_screen.dart';
-import 'package:vistobueno/ui/shell.dart';
-import 'package:vistobueno/ui/state_load_views.dart';
-import 'package:vistobueno/ui/theme.dart';
+import 'package:countersign/protocol/protocol.dart';
+import 'package:countersign/services/security_service.dart';
+import 'package:countersign/services/worker_client.dart';
+import 'package:countersign/state/app_controller.dart';
+import 'package:countersign/state/stored_state.dart';
+import 'package:countersign/ui/pair_screen.dart';
+import 'package:countersign/ui/request_screen.dart';
+import 'package:countersign/ui/shell.dart';
+import 'package:countersign/ui/state_load_views.dart';
+import 'package:countersign/ui/theme.dart';
 
 import 'support/fakes.dart';
 
@@ -91,9 +91,9 @@ Future<GoldenHarness> makeHarness({
   final push = FakePushService();
   final clock = FakeClock(clockFrom(nowSeconds));
   if (rawState != null) {
-    security.storage['vb_state_v1'] = rawState;
+    security.storage['csign_state_v1'] = rawState;
   } else if (preload) {
-    security.storage['vb_state_v1'] = encodeStoredState(
+    security.storage['csign_state_v1'] = encodeStoredState(
       StoredState(
         pairings: pairings ?? <StoredPairing>[testStoredPairing()],
         pendingPairings: pendingPairings,
@@ -169,7 +169,7 @@ Future<void> pumpScreen(
   await tester.pumpWidget(
     MaterialApp(
       debugShowCheckedModeBanner: false,
-      theme: buildVbTheme(brightness),
+      theme: buildCsTheme(brightness),
       locale: const Locale('es', 'CL'),
       supportedLocales: const [Locale('es', 'CL'), Locale('es')],
       localizationsDelegates: GlobalMaterialLocalizations.delegates,

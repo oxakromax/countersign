@@ -5,11 +5,11 @@ import (
 	"errors"
 	"time"
 
-	"github.com/oxakromax/vistobueno/cli/internal/agent"
-	"github.com/oxakromax/vistobueno/cli/internal/protocol"
+	"github.com/oxakromax/countersign/cli/internal/agent"
+	"github.com/oxakromax/countersign/cli/internal/protocol"
 )
 
-// AgentClient talks to the local `vb agente` process. A nil AgentClient means no agent.
+// AgentClient talks to the local `csign agente` process. A nil AgentClient means no agent.
 type AgentClient interface {
 	// Lookup returns one value per input, in order, only when every input has Saved != "" and all are
 	// remembered for this mailbox with a compatible type. ok=false otherwise. Never returns partial results.
@@ -24,7 +24,7 @@ type LocalApprover interface {
 	ApproveLocal(ctx context.Context, req agent.LocalRequest) (agent.LocalDecision, error)
 }
 
-// agentBridge connects to `vb agente` on every call, so a missing agent never
+// agentBridge connects to `csign agente` on every call, so a missing agent never
 // blocks or breaks a request.
 type agentBridge struct{}
 

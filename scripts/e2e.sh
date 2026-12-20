@@ -3,7 +3,7 @@
 set -euo pipefail
 raiz=$(cd "$(dirname "$0")/.." && pwd)
 tmp=$(mktemp -d)
-puerto=${VB_E2E_PORT:-8799}
+puerto=${CSIGN_E2E_PORT:-8799}
 token="token-falso-de-prueba-con-largo-suficiente-$RANDOM$RANDOM"
 pid=
 fin() {
@@ -24,7 +24,7 @@ for _ in $(seq 60); do
 done
 
 cd "$raiz/cli"
-VB_E2E_URL="http://127.0.0.1:$puerto" VB_E2E_ENROLL="$token" go test -race -tags e2e -count=1 -run '^TestE2E$' -v ./internal/cli
+CSIGN_E2E_URL="http://127.0.0.1:$puerto" CSIGN_E2E_ENROLL="$token" go test -race -tags e2e -count=1 -run '^TestE2E$' -v ./internal/cli
 
 python3 - "$tmp" <<'PY'
 import base64

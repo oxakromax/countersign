@@ -212,7 +212,7 @@ class _CredentialDetailScreenState extends State<CredentialDetailScreen> {
     return ListenableBuilder(
       listenable: controller,
       builder: (context, _) {
-        final colors = VbColors.of(context);
+        final colors = CsColors.of(context);
         final pairing = controller.pairingForMailbox(widget.mailbox);
         final credential = pairing?.credentialByName(widget.credentialName);
         if (controller.requiresRepair) {
@@ -226,10 +226,10 @@ class _CredentialDetailScreenState extends State<CredentialDetailScreen> {
             appBar: AppBar(title: const Text('Credencial')),
             body: Center(
               child: Padding(
-                padding: const EdgeInsets.all(VbSpace.screenPadding),
+                padding: const EdgeInsets.all(CsSpace.screenPadding),
                 child: Text(
                   'La credencial ya no está guardada.',
-                  style: VbType.body.copyWith(color: colors.secondary),
+                  style: CsType.body.copyWith(color: colors.secondary),
                 ),
               ),
             ),
@@ -242,62 +242,62 @@ class _CredentialDetailScreenState extends State<CredentialDetailScreen> {
           appBar: AppBar(title: const Text('Credencial')),
           body: ListView(
             padding: const EdgeInsets.fromLTRB(
-              VbSpace.screenPadding,
-              VbSpace.s8,
-              VbSpace.screenPadding,
-              VbSpace.s24,
+              CsSpace.screenPadding,
+              CsSpace.s8,
+              CsSpace.screenPadding,
+              CsSpace.s24,
             ),
             children: [
               UntrustedText(
                 credential.name,
                 key: const ValueKey('credential-detail-name'),
-                style: VbType.reason.copyWith(color: colors.text),
+                style: CsType.reason.copyWith(color: colors.text),
               ),
-              const SizedBox(height: VbSpace.s4),
+              const SizedBox(height: CsSpace.s4),
               Text(
                 credential.type == inputTypeText
                     ? 'Tipo: dato visible'
                     : 'Tipo: secreto (oculto)',
-                style: VbType.secondary.copyWith(color: colors.secondary),
+                style: CsType.secondary.copyWith(color: colors.secondary),
               ),
-              const SizedBox(height: VbSpace.s4),
+              const SizedBox(height: CsSpace.s4),
               Text(
                 'Guardada el ${formatShortDate(credential.savedAt)}',
-                style: VbType.secondary.copyWith(color: colors.secondary),
+                style: CsType.secondary.copyWith(color: colors.secondary),
               ),
-              const SizedBox(height: VbSpace.s20),
+              const SizedBox(height: CsSpace.s20),
               Text(
                 'Entregar sin preguntar',
                 key: const ValueKey('auto-rule-title'),
-                style: VbType.title.copyWith(
+                style: CsType.title.copyWith(
                   color: colors.text,
                   fontWeight: FontWeight.w700,
                 ),
               ),
-              const SizedBox(height: VbSpace.s6),
+              const SizedBox(height: CsSpace.s6),
               Text(
                 'Cualquier comando de este PC podrá recibir esta credencial '
                 'sin que la veas antes.',
                 key: const ValueKey('auto-rule-risk'),
-                style: VbType.body.copyWith(color: colors.text),
+                style: CsType.body.copyWith(color: colors.text),
               ),
-              const SizedBox(height: VbSpace.s12),
+              const SizedBox(height: CsSpace.s12),
               if (active) ...[
                 Text(
                   'Entrega automática activa',
                   key: const ValueKey('auto-rule-active'),
-                  style: VbType.label.copyWith(
+                  style: CsType.label.copyWith(
                     color: colors.text,
                     fontWeight: FontWeight.w700,
                   ),
                 ),
-                const SizedBox(height: VbSpace.s4),
+                const SizedBox(height: CsSpace.s4),
                 Text(
                   _expiryText(rule, now),
                   key: const ValueKey('auto-rule-expiry'),
-                  style: VbType.body.copyWith(color: colors.secondary),
+                  style: CsType.body.copyWith(color: colors.secondary),
                 ),
-                const SizedBox(height: VbSpace.s16),
+                const SizedBox(height: CsSpace.s16),
                 SizedBox(
                   width: double.infinity,
                   child: OutlinedButton.icon(
@@ -308,7 +308,7 @@ class _CredentialDetailScreenState extends State<CredentialDetailScreen> {
                   ),
                 ),
               ] else ...[
-                const VbSectionLabel('Duración'),
+                const CsSectionLabel('Duración'),
                 for (var i = 0; i < _ruleDurations.length; i++)
                   _DurationOption(
                     key: ValueKey(
@@ -326,7 +326,7 @@ class _CredentialDetailScreenState extends State<CredentialDetailScreen> {
                       });
                     },
                   ),
-                const SizedBox(height: VbSpace.s8),
+                const SizedBox(height: CsSpace.s8),
                 SizedBox(
                   width: double.infinity,
                   child: FilledButton.icon(
@@ -338,12 +338,12 @@ class _CredentialDetailScreenState extends State<CredentialDetailScreen> {
                 ),
               ],
               if (_error != null) ...[
-                const SizedBox(height: VbSpace.s12),
+                const SizedBox(height: CsSpace.s12),
                 Semantics(
                   liveRegion: true,
                   child: Text(
                     _error!,
-                    style: VbType.secondary.copyWith(color: colors.bad),
+                    style: CsType.secondary.copyWith(color: colors.bad),
                   ),
                 ),
               ],
@@ -371,9 +371,9 @@ class _DurationOption extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colors = VbColors.of(context);
+    final colors = CsColors.of(context);
     return Padding(
-      padding: const EdgeInsets.only(bottom: VbSpace.s8),
+      padding: const EdgeInsets.only(bottom: CsSpace.s8),
       child: Semantics(
         button: true,
         selected: selected,
@@ -382,30 +382,30 @@ class _DurationOption extends StatelessWidget {
         child: Material(
           color: selected ? colors.selection : colors.surface,
           shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(VbSpace.radiusField),
+            borderRadius: BorderRadius.circular(CsSpace.radiusField),
             side: BorderSide(
               color: selected ? colors.primary : colors.controlBorder,
-              width: selected ? VbSpace.borderSelected : VbSpace.border,
+              width: selected ? CsSpace.borderSelected : CsSpace.border,
             ),
           ),
           child: InkWell(
-            borderRadius: BorderRadius.circular(VbSpace.radiusField),
+            borderRadius: BorderRadius.circular(CsSpace.radiusField),
             onTap: enabled ? onTap : null,
             child: ConstrainedBox(
               constraints: const BoxConstraints(
-                minHeight: VbSpace.optionMinHeight,
+                minHeight: CsSpace.optionMinHeight,
               ),
               child: Padding(
                 padding: const EdgeInsets.symmetric(
-                  horizontal: VbSpace.s14,
-                  vertical: VbSpace.s8,
+                  horizontal: CsSpace.s14,
+                  vertical: CsSpace.s8,
                 ),
                 child: Row(
                   children: [
                     ExcludeSemantics(
                       child: Container(
-                        width: VbSpace.radioOuter,
-                        height: VbSpace.radioOuter,
+                        width: CsSpace.radioOuter,
+                        height: CsSpace.radioOuter,
                         decoration: BoxDecoration(
                           shape: BoxShape.circle,
                           color: selected ? colors.primary : Colors.transparent,
@@ -413,14 +413,14 @@ class _DurationOption extends StatelessWidget {
                             color: selected
                                 ? colors.primary
                                 : colors.controlBorder,
-                            width: VbSpace.borderSelected,
+                            width: CsSpace.borderSelected,
                           ),
                         ),
                         child: selected
                             ? Center(
                                 child: Container(
-                                  width: VbSpace.radioInner,
-                                  height: VbSpace.radioInner,
+                                  width: CsSpace.radioInner,
+                                  height: CsSpace.radioInner,
                                   decoration: BoxDecoration(
                                     shape: BoxShape.circle,
                                     color: colors.onPrimary,
@@ -430,11 +430,11 @@ class _DurationOption extends StatelessWidget {
                             : null,
                       ),
                     ),
-                    const SizedBox(width: VbSpace.s12),
+                    const SizedBox(width: CsSpace.s12),
                     Expanded(
                       child: Text(
                         label,
-                        style: VbType.body.copyWith(color: colors.text),
+                        style: CsType.body.copyWith(color: colors.text),
                       ),
                     ),
                   ],

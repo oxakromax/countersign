@@ -24,36 +24,36 @@ class TerminalStateView extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colors = VbColors.of(context);
+    final colors = CsColors.of(context);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Expanded(
           child: SingleChildScrollView(
             padding: const EdgeInsets.symmetric(
-              horizontal: VbSpace.s28,
-              vertical: VbSpace.s16,
+              horizontal: CsSpace.s28,
+              vertical: CsSpace.s16,
             ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const SizedBox(height: VbSpace.s24),
-                Icon(icon, size: VbSpace.s40, color: colors.text),
-                const SizedBox(height: VbSpace.s16),
+                const SizedBox(height: CsSpace.s24),
+                Icon(icon, size: CsSpace.s40, color: colors.text),
+                const SizedBox(height: CsSpace.s16),
                 Semantics(
                   header: true,
                   child: Text(
                     title,
-                    style: VbType.reason.copyWith(color: colors.text),
+                    style: CsType.reason.copyWith(color: colors.text),
                   ),
                 ),
-                const SizedBox(height: VbSpace.s12),
+                const SizedBox(height: CsSpace.s12),
                 for (final paragraph in paragraphs) ...[
                   Text(
                     paragraph,
-                    style: VbType.body.copyWith(color: colors.secondary),
+                    style: CsType.body.copyWith(color: colors.secondary),
                   ),
-                  const SizedBox(height: VbSpace.s12),
+                  const SizedBox(height: CsSpace.s12),
                 ],
               ],
             ),
@@ -81,17 +81,17 @@ class _BottomAction extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colors = VbColors.of(context);
+    final colors = CsColors.of(context);
     return Container(
       decoration: BoxDecoration(
         color: colors.background,
         border: Border(top: BorderSide(color: colors.line)),
       ),
       padding: const EdgeInsets.fromLTRB(
-        VbSpace.screenPadding,
-        VbSpace.s12,
-        VbSpace.screenPadding,
-        VbSpace.s28,
+        CsSpace.screenPadding,
+        CsSpace.s12,
+        CsSpace.screenPadding,
+        CsSpace.s28,
       ),
       child: SafeArea(top: false, child: child),
     );
@@ -181,7 +181,7 @@ class _RepairViewState extends State<RepairView> {
 
   @override
   Widget build(BuildContext context) {
-    final colors = VbColors.of(context);
+    final colors = CsColors.of(context);
     final active = controller.pairings;
     final pending = controller.pendingPairings;
     final missingKey = controller.repairReason == RepairReason.missingKey;
@@ -195,29 +195,29 @@ class _RepairViewState extends State<RepairView> {
         Expanded(
           child: SingleChildScrollView(
             padding: const EdgeInsets.symmetric(
-              horizontal: VbSpace.s28,
-              vertical: VbSpace.s16,
+              horizontal: CsSpace.s28,
+              vertical: CsSpace.s16,
             ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const SizedBox(height: VbSpace.s24),
+                const SizedBox(height: CsSpace.s24),
                 Icon(
                   Icons.warning_amber_rounded,
-                  size: VbSpace.s40,
+                  size: CsSpace.s40,
                   color: colors.text,
                 ),
-                const SizedBox(height: VbSpace.s16),
+                const SizedBox(height: CsSpace.s16),
                 Semantics(
                   header: true,
                   child: Text(
                     missingKey
                         ? 'No encontramos la llave de este celular'
                         : 'Cambiaron las huellas de este celular',
-                    style: VbType.reason.copyWith(color: colors.text),
+                    style: CsType.reason.copyWith(color: colors.text),
                   ),
                 ),
-                const SizedBox(height: VbSpace.s12),
+                const SizedBox(height: CsSpace.s12),
                 Text(
                   missingKey
                       ? 'Android no encontró la llave protegida que usan tus '
@@ -227,37 +227,37 @@ class _RepairViewState extends State<RepairView> {
                       : 'Por seguridad, Android anuló las llaves de la app. '
                             'Para seguir hay que emparejar de nuevo y crear '
                             'llaves nuevas.',
-                  style: VbType.body.copyWith(color: colors.secondary),
+                  style: CsType.body.copyWith(color: colors.secondary),
                 ),
-                const SizedBox(height: VbSpace.s12),
+                const SizedBox(height: CsSpace.s12),
                 Text(
                   active.isEmpty && pending.isEmpty
                       ? 'No hay emparejamientos guardados para borrar.'
                       : 'Al continuar se borrará de este teléfono:',
-                  style: VbType.body.copyWith(color: colors.secondary),
+                  style: CsType.body.copyWith(color: colors.secondary),
                 ),
                 if (active.isNotEmpty || pending.isNotEmpty) ...[
-                  const SizedBox(height: VbSpace.s8),
+                  const SizedBox(height: CsSpace.s8),
                   for (final pairing in active)
                     Padding(
-                      padding: const EdgeInsets.only(bottom: VbSpace.s4),
+                      padding: const EdgeInsets.only(bottom: CsSpace.s4),
                       child: Text(
                         '• ${escapeUntrusted(pairing.pcName)} '
                         '(${pairing.credentials.length} '
                         '${pairing.credentials.length == 1 ? 'credencial' : 'credenciales'})',
-                        style: VbType.body.copyWith(color: colors.text),
+                        style: CsType.body.copyWith(color: colors.text),
                       ),
                     ),
                   for (final pairing in pending)
                     Padding(
-                      padding: const EdgeInsets.only(bottom: VbSpace.s4),
+                      padding: const EdgeInsets.only(bottom: CsSpace.s4),
                       child: Text(
                         '• ${escapeUntrusted(pairing.pcName)} '
                         '(emparejamiento sin confirmar)',
-                        style: VbType.body.copyWith(color: colors.text),
+                        style: CsType.body.copyWith(color: colors.text),
                       ),
                     ),
-                  const SizedBox(height: VbSpace.s8),
+                  const SizedBox(height: CsSpace.s8),
                   Text(
                     active.isEmpty
                         ? 'No hay credenciales guardadas.'
@@ -268,30 +268,30 @@ class _RepairViewState extends State<RepairView> {
                               'También se borrarán las $credentials '
                                   'credenciales guardadas.',
                           },
-                    style: VbType.body.copyWith(color: colors.secondary),
+                    style: CsType.body.copyWith(color: colors.secondary),
                   ),
                 ],
                 if (!missingKey) ...[
-                  const SizedBox(height: VbSpace.s12),
+                  const SizedBox(height: CsSpace.s12),
                   Text(
                     'Si no agregaste una huella, revisa los ajustes de Android '
                     'antes de seguir.',
-                    style: VbType.body.copyWith(color: colors.secondary),
+                    style: CsType.body.copyWith(color: colors.secondary),
                   ),
                 ],
                 if (_error != null) ...[
-                  const SizedBox(height: VbSpace.s12),
+                  const SizedBox(height: CsSpace.s12),
                   Semantics(
                     liveRegion: true,
                     child: Text(
                       _error!,
                       key: const ValueKey('repair-error'),
-                      style: VbType.secondary.copyWith(color: colors.bad),
+                      style: CsType.secondary.copyWith(color: colors.bad),
                     ),
                   ),
                 ],
                 if (widget.showBack) ...[
-                  const SizedBox(height: VbSpace.s20),
+                  const SizedBox(height: CsSpace.s20),
                   OutlinedButton(
                     onPressed: () => Navigator.of(context).maybePop(),
                     child: const Text('Volver'),
@@ -307,10 +307,10 @@ class _RepairViewState extends State<RepairView> {
             border: Border(top: BorderSide(color: colors.line)),
           ),
           padding: const EdgeInsets.fromLTRB(
-            VbSpace.screenPadding,
-            VbSpace.s12,
-            VbSpace.screenPadding,
-            VbSpace.s28,
+            CsSpace.screenPadding,
+            CsSpace.s12,
+            CsSpace.screenPadding,
+            CsSpace.s28,
           ),
           child: SafeArea(
             top: false,

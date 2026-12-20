@@ -8,7 +8,7 @@ import 'agent/agent_watch.dart';
 import 'app.dart';
 import 'desktop/desktop_host.dart';
 import 'desktop/single_instance.dart';
-import 'state/vb_controller.dart';
+import 'state/csign_controller.dart';
 
 Future<void> main(List<String> args) async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -16,7 +16,7 @@ Future<void> main(List<String> args) async {
 
   final client = AgentClient();
   final watch = AgentWatch();
-  final controller = VbController(api: client, watch: watch);
+  final controller = CsignController(api: client, watch: watch);
   final host = DesktopHost(controller: controller);
 
   controller.onPendingArrived = (_) {
@@ -40,6 +40,6 @@ Future<void> main(List<String> args) async {
 
   final hostInit = host.init(hidden: hidden);
   controller.start();
-  runApp(VbApp(controller: controller));
+  runApp(CsApp(controller: controller));
   await hostInit;
 }

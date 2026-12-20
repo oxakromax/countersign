@@ -1,4 +1,4 @@
-package dev.oxakromax.vistobueno.security
+package dev.slimes.countersign.security
 
 import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
@@ -115,9 +115,9 @@ class SecureStore(context: Context) {
     private fun prefKey(key: String): String = key
 
     companion object {
-        private const val PREFS_NAME = "vistobueno_secure"
+        private const val PREFS_NAME = "countersign_secure"
         private const val ANDROID_KEYSTORE = "AndroidKeyStore"
-        private const val AES_ALIAS = "vistobueno_store_aes_v1"
+        private const val AES_ALIAS = "countersign_store_aes_v1"
         private const val TRANSFORMATION = "AES/GCM/NoPadding"
     }
 }

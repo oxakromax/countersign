@@ -3,12 +3,12 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:vistobueno/protocol/protocol.dart';
-import 'package:vistobueno/services/push_service.dart';
-import 'package:vistobueno/services/security_service.dart';
-import 'package:vistobueno/services/worker_client.dart';
-import 'package:vistobueno/state/app_controller.dart';
-import 'package:vistobueno/state/stored_state.dart';
+import 'package:countersign/protocol/protocol.dart';
+import 'package:countersign/services/push_service.dart';
+import 'package:countersign/services/security_service.dart';
+import 'package:countersign/services/worker_client.dart';
+import 'package:countersign/state/app_controller.dart';
+import 'package:countersign/state/stored_state.dart';
 
 import 'support/fakes.dart';
 
@@ -52,7 +52,7 @@ Future<ControllerHarness> makeHarness({
   final push = FakePushService()..token = pushToken;
   final clock = FakeClock(clockFrom(nowSeconds));
   if (preload) {
-    security.storage['vb_state_v1'] = encodeStoredState(
+    security.storage['csign_state_v1'] = encodeStoredState(
       StoredState(
         pairings: pairings ?? <StoredPairing>[testStoredPairing()],
         pendingPairings: pendingPairings,
@@ -253,7 +253,7 @@ void main() {
       expect(b64Encode(root), isNot(testPairSecret));
       final storedKeys = await result.pending.deriveKeys();
       expect(storedKeys.phoneToken, isNot(pairKeys.pairToken));
-      final rawState = h.security.storage['vb_state_v1']!;
+      final rawState = h.security.storage['csign_state_v1']!;
       expect(rawState, contains(testMailbox));
       expect(rawState, contains('pendingPairings'));
       expect(rawState, isNot(contains(testPairSecret)));
@@ -300,7 +300,7 @@ void main() {
       expect(h.controller.pairings, isEmpty);
       expect(h.controller.pendingPairings, isEmpty);
       expect(h.security.deleteKeyCalls, 1);
-      expect(h.security.storage['vb_state_v1'], isNull);
+      expect(h.security.storage['csign_state_v1'], isNull);
     },
   );
 
@@ -381,7 +381,7 @@ void main() {
     expect(active.pcName, testPcName);
     expect(active.pcSigPub, testPcPub);
     expect(active.root, result.pending.root);
-    final rawActive = h.security.storage['vb_state_v1']!;
+    final rawActive = h.security.storage['csign_state_v1']!;
     expect(rawActive, isNot(contains(result.pending.pairToken)));
 
     final activeKeys = await active.deriveKeys();
@@ -570,7 +570,7 @@ void main() {
     expect(h.controller.pendingPairings, hasLength(1));
     expect(h.security.deleteKeyCalls, 0);
     final state = StoredState.decode(
-      h.security.storage['vb_state_v1']!,
+      h.security.storage['csign_state_v1']!,
       nowSeconds: baseNow,
     );
     expect(state.pairings, hasLength(1));
@@ -594,7 +594,7 @@ void main() {
     expect(h.controller.pendingPairings, isEmpty);
     expect(h.security.deleteKeyCalls, 1);
     final cleared = StoredState.decode(
-      h.security.storage['vb_state_v1']!,
+      h.security.storage['csign_state_v1']!,
       nowSeconds: baseNow,
     );
     expect(cleared.pairings, isEmpty);
@@ -603,7 +603,7 @@ void main() {
 
   test('hasKey falso o error de estado no borran emparejamientos', () async {
     final security = FakeSecurityService()
-      ..storage['vb_state_v1'] = encodeStoredState(
+      ..storage['csign_state_v1'] = encodeStoredState(
         StoredState(
           pairings: [
             testStoredPairing(credentials: [testCredential()]),
@@ -676,7 +676,7 @@ void main() {
 
   test('huella no disponible conserva PCs y credenciales', () async {
     final security = FakeSecurityService()
-      ..storage['vb_state_v1'] = encodeStoredState(
+      ..storage['csign_state_v1'] = encodeStoredState(
         StoredState(
           pairings: [
             testStoredPairing(credentials: [testCredential()]),
@@ -756,7 +756,7 @@ void main() {
       expect(h.controller.pending, isEmpty);
 
       final state = StoredState.decode(
-        h.security.storage['vb_state_v1']!,
+        h.security.storage['csign_state_v1']!,
         nowSeconds: baseNow,
       );
       expect(
@@ -956,7 +956,7 @@ void main() {
       expect(saved.savedAt, baseNow);
       expect(saved.lastUsedAt, baseNow);
       expect(saved.hasPair('npm', 'NPM_TOKEN'), isTrue);
-      final rawState = h.security.storage['vb_state_v1']!;
+      final rawState = h.security.storage['csign_state_v1']!;
       expect(rawState.contains('valor-nuevo-falso'), isFalse);
       expect(
         fakeDecode(saved.cipher, credentialAad(testMailbox, 'npm-publicar')),
@@ -1281,7 +1281,7 @@ void main() {
     expect(credential.lastUsedAt, isNull);
     expect(credential.pairs, isEmpty);
     expect(
-      h.security.storage['vb_state_v1']!.contains('valor-secreto-falso'),
+      h.security.storage['csign_state_v1']!.contains('valor-secreto-falso'),
       isFalse,
     );
     expect(
@@ -1369,7 +1369,7 @@ void main() {
     expect(h.controller.pairings, isEmpty);
     expect(h.controller.credentialsFor(testMailbox), isEmpty);
     final state = StoredState.decode(
-      h.security.storage['vb_state_v1']!,
+      h.security.storage['csign_state_v1']!,
       nowSeconds: baseNow,
     );
     expect(state.pairings, isEmpty);
@@ -1767,7 +1767,7 @@ void main() {
       expect(h.controller.stateLoadFailed, isTrue);
       expect(h.controller.storageBlocked, isTrue);
       expect(h.controller.pairings, isEmpty);
-      final raw = h.security.storage['vb_state_v1']!;
+      final raw = h.security.storage['csign_state_v1']!;
       final writesBefore = h.security.writeCalls;
       await expectLater(
         h.controller.pairWithInvite(await testInvite()),
@@ -1794,7 +1794,7 @@ void main() {
           ),
         ),
       );
-      expect(h.security.storage['vb_state_v1'], raw);
+      expect(h.security.storage['csign_state_v1'], raw);
       expect(h.security.writeCalls, writesBefore);
 
       h.security.failRead = false;
@@ -1802,14 +1802,15 @@ void main() {
       expect(h.controller.stateLoadFailed, isFalse);
       expect(h.controller.pairings, hasLength(1));
       expect(h.controller.credentialsFor(testMailbox), hasLength(1));
-      expect(h.security.storage['vb_state_v1'], raw);
+      expect(h.security.storage['csign_state_v1'], raw);
     },
   );
 
   test(
     'estado corrupto bloquea y se borra con confirmación en el controlador',
     () async {
-      final security = FakeSecurityService()..storage['vb_state_v1'] = '{roto';
+      final security = FakeSecurityService()
+        ..storage['csign_state_v1'] = '{roto';
       final clock = FakeClock(clockFrom(baseNow));
       final controller = AppController(
         security: security,
@@ -1838,7 +1839,7 @@ void main() {
       await controller.resetCorruptState();
       expect(controller.stateCorrupt, isFalse);
       expect(controller.storageBlocked, isFalse);
-      expect(security.storage.containsKey('vb_state_v1'), isFalse);
+      expect(security.storage.containsKey('csign_state_v1'), isFalse);
       expect(security.deleteKeyCalls, 1);
     },
   );
@@ -1875,7 +1876,7 @@ void main() {
       final textCred = creds.singleWhere((c) => c.name == 'correo-2');
       expect(textCred.type, inputTypeText);
       expect(
-        h.security.storage['vb_state_v1']!.contains('"type":"text"'),
+        h.security.storage['csign_state_v1']!.contains('"type":"text"'),
         isTrue,
       );
     },
@@ -2679,7 +2680,7 @@ void main() {
       RequestFinalState.approved,
     );
     final state = StoredState.decode(
-      h.security.storage['vb_state_v1']!,
+      h.security.storage['csign_state_v1']!,
       nowSeconds: baseNow,
     );
     expect(state.pendingResponses, isEmpty);
@@ -2716,7 +2717,7 @@ void main() {
       expect(h.controller.pending, hasLength(1));
       expect(h.controller.finalStateFor(testMailbox, payload.id), isNull);
       final state = StoredState.decode(
-        h.security.storage['vb_state_v1']!,
+        h.security.storage['csign_state_v1']!,
         nowSeconds: baseNow,
       );
       expect(state.pairings.single.credentials, isEmpty);
@@ -2974,7 +2975,7 @@ void main() {
     await failed;
     expect(h.controller.pendingPairings, isEmpty);
     final stored = StoredState.decode(
-      h.security.storage['vb_state_v1']!,
+      h.security.storage['csign_state_v1']!,
       nowSeconds: baseNow,
     );
     expect(stored.pendingPairings, isEmpty);
@@ -2986,7 +2987,7 @@ void main() {
     h.worker.uploadError = const WorkerException(WorkerErrorKind.notFound);
     await h.controller.deny(request: h.controller.pending.single);
     StoredState stored() => StoredState.decode(
-      h.security.storage['vb_state_v1']!,
+      h.security.storage['csign_state_v1']!,
       nowSeconds: baseNow,
     );
     expect(stored().pendingResponses, hasLength(1));
@@ -3111,7 +3112,7 @@ void main() {
     expect(security.deleteKeyCalls, 1);
 
     final security2 = FakeSecurityService()
-      ..storage['vb_state_v1'] = encodeStoredState(
+      ..storage['csign_state_v1'] = encodeStoredState(
         StoredState(pairings: [testStoredPairing()], answered: AnsweredIds()),
       )
       ..failRead = true;
@@ -3148,7 +3149,7 @@ void main() {
       expect(h.worker.deleteCalls, 0);
       expect(h.security.hasKey, isTrue);
       final state = StoredState.decode(
-        h.security.storage['vb_state_v1']!,
+        h.security.storage['csign_state_v1']!,
         nowSeconds: baseNow,
       );
       expect(state.pairings, hasLength(1));

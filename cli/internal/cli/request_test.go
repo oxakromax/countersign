@@ -18,9 +18,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oxakromax/vistobueno/cli/internal/config"
-	"github.com/oxakromax/vistobueno/cli/internal/protocol"
-	"github.com/oxakromax/vistobueno/cli/internal/worker"
+	"github.com/oxakromax/countersign/cli/internal/config"
+	"github.com/oxakromax/countersign/cli/internal/protocol"
+	"github.com/oxakromax/countersign/cli/internal/worker"
 	"github.com/zalando/go-keyring"
 )
 

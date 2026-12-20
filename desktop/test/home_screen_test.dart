@@ -1,9 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:vb_escritorio/agent/models.dart';
-import 'package:vb_escritorio/state/vb_controller.dart';
-import 'package:vb_escritorio/ui/home_screen.dart';
-import 'package:vb_escritorio/ui/theme.dart';
+import 'package:countersign_desktop/agent/models.dart';
+import 'package:countersign_desktop/state/csign_controller.dart';
+import 'package:countersign_desktop/ui/home_screen.dart';
+import 'package:countersign_desktop/ui/theme.dart';
 
 import 'support/fake_api.dart';
 
@@ -19,12 +19,12 @@ PendingRequest pending(String id, String reason) {
   );
 }
 
-Future<void> pumpHome(WidgetTester tester, VbController controller) async {
+Future<void> pumpHome(WidgetTester tester, CsignController controller) async {
   await tester.binding.setSurfaceSize(const Size(900, 1600));
   addTearDown(() => tester.binding.setSurfaceSize(null));
   await tester.pumpWidget(
     MaterialApp(
-      theme: buildVbTheme(Brightness.light),
+      theme: buildCsTheme(Brightness.light),
       home: HomeScreen(controller: controller),
     ),
   );
@@ -41,7 +41,7 @@ void main() {
     'muestra agente caído, comandos y solicitudes más recientes arriba',
     (tester) async {
       final api = FakeAgentApi();
-      final controller = VbController(api: api);
+      final controller = CsignController(api: api);
       addTearDown(controller.dispose);
       controller.handleWatchMessage(
         WatchPendingEvent(pending('vieja', 'Primera')),
@@ -52,7 +52,7 @@ void main() {
       await pumpHome(tester, controller);
 
       expect(find.text('El agente no está en ejecución'), findsOneWidget);
-      expect(find.text('systemctl --user start vb-agente'), findsOneWidget);
+      expect(find.text('systemctl --user start csign-agente'), findsOneWidget);
       expect(find.text('Bóveda cerrada'), findsOneWidget);
       expect(find.text('No hay valores recordados.'), findsOneWidget);
 
@@ -78,7 +78,7 @@ void main() {
       remembered: 2,
       saved: <String>['a', 'b'],
     );
-    final controller = VbController(api: api);
+    final controller = CsignController(api: api);
     addTearDown(controller.dispose);
     controller.handleWatchMessage(WatchStatusEvent(api.statusValue));
     controller.handleWatchMessage(const WatchConnectedEvent());
@@ -101,7 +101,7 @@ void main() {
   ) async {
     final api = FakeAgentApi();
     api.unlockError = const AgentException('no_vault');
-    final controller = VbController(api: api);
+    final controller = CsignController(api: api);
     addTearDown(controller.dispose);
     await pumpHome(tester, controller);
 
@@ -155,7 +155,7 @@ void main() {
     api.entries = <VaultEntry>[
       const VaultEntry(name: 'npm-token', type: inputTypeSecret),
     ];
-    final controller = VbController(api: api);
+    final controller = CsignController(api: api);
     addTearDown(controller.dispose);
     controller.handleWatchMessage(WatchStatusEvent(api.statusValue));
     await pumpHome(tester, controller);
@@ -203,7 +203,7 @@ void main() {
       remembered: 0,
       saved: <String>[],
     );
-    final controller = VbController(api: api);
+    final controller = CsignController(api: api);
     addTearDown(controller.dispose);
     controller.handleWatchMessage(WatchStatusEvent(api.statusValue));
     await pumpHome(tester, controller);

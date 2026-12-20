@@ -189,7 +189,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     return ListenableBuilder(
       listenable: controller,
       builder: (context, _) {
-        final colors = VbColors.of(context);
+        final colors = CsColors.of(context);
         return Scaffold(
           appBar: AppBar(
             title: Text(
@@ -199,28 +199,28 @@ class _SettingsScreenState extends State<SettingsScreen> {
           body: controller.requiresRepair
               ? RepairView(controller: controller)
               : ListView(
-                  padding: const EdgeInsets.all(VbSpace.screenPadding),
+                  padding: const EdgeInsets.all(CsSpace.screenPadding),
                   children: [
                     Text(
                       'Los datos de cada emparejamiento y sus credenciales '
                       'viven solo en este celular.',
-                      style: VbType.secondary.copyWith(color: colors.secondary),
+                      style: CsType.secondary.copyWith(color: colors.secondary),
                     ),
-                    const SizedBox(height: VbSpace.s16),
+                    const SizedBox(height: CsSpace.s16),
                     if (controller.pendingPairings.isNotEmpty) ...[
                       Text(
                         'Emparejamientos sin confirmar',
-                        style: VbType.label.copyWith(
+                        style: CsType.label.copyWith(
                           color: colors.text,
                           fontWeight: FontWeight.w700,
                         ),
                       ),
-                      const SizedBox(height: VbSpace.s8),
+                      const SizedBox(height: CsSpace.s8),
                       for (final pending in controller.pendingPairings)
                         Padding(
                           key: ValueKey('pending-pairing-${pending.mailbox}'),
-                          padding: const EdgeInsets.only(bottom: VbSpace.s12),
-                          child: VbCard(
+                          padding: const EdgeInsets.only(bottom: CsSpace.s12),
+                          child: CsCard(
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
@@ -230,36 +230,36 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                       Icons.hourglass_top,
                                       color: colors.warningText,
                                     ),
-                                    const SizedBox(width: VbSpace.s12),
+                                    const SizedBox(width: CsSpace.s12),
                                     Expanded(
                                       child: UntrustedText(
                                         pending.pcName,
-                                        style: VbType.title.copyWith(
+                                        style: CsType.title.copyWith(
                                           color: colors.text,
                                         ),
                                       ),
                                     ),
                                   ],
                                 ),
-                                const SizedBox(height: VbSpace.s4),
+                                const SizedBox(height: CsSpace.s4),
                                 Text(
                                   'Sin confirmar. Escribe el código en el PC o '
                                   'comprueba si ya lo aceptó.',
-                                  style: VbType.secondary.copyWith(
+                                  style: CsType.secondary.copyWith(
                                     color: colors.secondary,
                                   ),
                                 ),
-                                const SizedBox(height: VbSpace.s4),
+                                const SizedBox(height: CsSpace.s4),
                                 UntrustedText(
                                   Uri.tryParse(pending.workerUrl)?.host ?? '',
-                                  style: VbType.secondary.copyWith(
+                                  style: CsType.secondary.copyWith(
                                     color: colors.secondary,
                                   ),
                                 ),
-                                const SizedBox(height: VbSpace.s12),
+                                const SizedBox(height: CsSpace.s12),
                                 Wrap(
-                                  spacing: VbSpace.s12,
-                                  runSpacing: VbSpace.s8,
+                                  spacing: CsSpace.s12,
+                                  runSpacing: CsSpace.s8,
                                   children: [
                                     FilledButton(
                                       key: ValueKey(
@@ -284,32 +284,32 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         ),
                     ],
                     if (controller.pairings.isEmpty)
-                      VbCard(
+                      CsCard(
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Row(
                               children: [
                                 Icon(Icons.computer, color: colors.text),
-                                const SizedBox(width: VbSpace.s12),
+                                const SizedBox(width: CsSpace.s12),
                                 Expanded(
                                   child: Text(
                                     'No hay PCs emparejados',
-                                    style: VbType.title.copyWith(
+                                    style: CsType.title.copyWith(
                                       color: colors.text,
                                     ),
                                   ),
                                 ),
                               ],
                             ),
-                            const SizedBox(height: VbSpace.s8),
+                            const SizedBox(height: CsSpace.s8),
                             Text(
                               'Empareja un PC escaneando su código QR.',
-                              style: VbType.body.copyWith(
+                              style: CsType.body.copyWith(
                                 color: colors.secondary,
                               ),
                             ),
-                            const SizedBox(height: VbSpace.s16),
+                            const SizedBox(height: CsSpace.s16),
                             FilledButton.icon(
                               onPressed: _openPairing,
                               icon: const Icon(Icons.qr_code_scanner),
@@ -322,33 +322,33 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       for (final pairing in controller.pairings)
                         Padding(
                           key: ValueKey('pairing-${pairing.mailbox}'),
-                          padding: const EdgeInsets.only(bottom: VbSpace.s12),
-                          child: VbCard(
+                          padding: const EdgeInsets.only(bottom: CsSpace.s12),
+                          child: CsCard(
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
                                 Row(
                                   children: [
                                     Icon(Icons.computer, color: colors.text),
-                                    const SizedBox(width: VbSpace.s12),
+                                    const SizedBox(width: CsSpace.s12),
                                     Expanded(
                                       child: UntrustedText(
                                         pairing.pcName,
-                                        style: VbType.title.copyWith(
+                                        style: CsType.title.copyWith(
                                           color: colors.text,
                                         ),
                                       ),
                                     ),
                                   ],
                                 ),
-                                const SizedBox(height: VbSpace.s4),
+                                const SizedBox(height: CsSpace.s4),
                                 UntrustedText(
                                   Uri.tryParse(pairing.workerUrl)?.host ?? '',
-                                  style: VbType.secondary.copyWith(
+                                  style: CsType.secondary.copyWith(
                                     color: colors.secondary,
                                   ),
                                 ),
-                                const SizedBox(height: VbSpace.s12),
+                                const SizedBox(height: CsSpace.s12),
                                 OutlinedButton.icon(
                                   key: ValueKey('unpair-${pairing.mailbox}'),
                                   onPressed: () => _confirmUnpair(pairing),
@@ -359,7 +359,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                             ),
                           ),
                         ),
-                      const SizedBox(height: VbSpace.s8),
+                      const SizedBox(height: CsSpace.s8),
                       Align(
                         alignment: Alignment.centerLeft,
                         child: FilledButton.tonalIcon(

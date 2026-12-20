@@ -1,4 +1,4 @@
-package dev.oxakromax.vistobueno.security
+package dev.slimes.countersign.security
 
 import android.app.NotificationManager
 import android.content.Context
@@ -287,6 +287,6 @@ class SecurityChannel(
     }
 
     companion object {
-        private const val CHANNEL = "dev.oxakromax.vistobueno/security"
+        private const val CHANNEL = "dev.slimes.countersign/security"
     }
 }

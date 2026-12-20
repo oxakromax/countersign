@@ -9,7 +9,7 @@ build/
 key.properties
 google-services.json
 *service-account*.json
-/cli/vb
+/cli/csign
 dist/
 .idea/
 local.properties

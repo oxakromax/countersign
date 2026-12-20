@@ -1,6 +1,6 @@
 import 'models.dart';
 
-/// Órdenes puntuales que entiende `vb agente`. Cada una abre su propia
+/// Órdenes puntuales que entiende `csign agente`. Cada una abre su propia
 /// conexión al socket Unix.
 abstract interface class AgentApi {
   Future<AgentStatus> status();

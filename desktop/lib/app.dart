@@ -1,22 +1,22 @@
 import 'package:flutter/material.dart';
 
-import 'state/vb_controller.dart';
+import 'state/csign_controller.dart';
 import 'ui/home_screen.dart';
 import 'ui/request_screen.dart';
 import 'ui/theme.dart';
 
-class VbApp extends StatelessWidget {
-  const VbApp({super.key, required this.controller});
+class CsApp extends StatelessWidget {
+  const CsApp({super.key, required this.controller});
 
-  final VbController controller;
+  final CsignController controller;
 
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'Visto Bueno',
+      title: 'Countersign',
       debugShowCheckedModeBanner: false,
-      theme: buildVbTheme(Brightness.light),
-      darkTheme: buildVbTheme(Brightness.dark),
+      theme: buildCsTheme(Brightness.light),
+      darkTheme: buildCsTheme(Brightness.dark),
       themeMode: ThemeMode.system,
       home: ListenableBuilder(
         listenable: controller,

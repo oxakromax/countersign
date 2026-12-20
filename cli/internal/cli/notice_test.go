@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oxakromax/vistobueno/cli/internal/desktop"
+	"github.com/oxakromax/countersign/cli/internal/desktop"
 )
 
 type noticeRecorder struct {
@@ -33,7 +33,7 @@ func (r *noticeRecorder) snapshot() ([]desktop.Notice, int) {
 }
 
 // waitShown espera el primer aviso. La solicitud llega al Worker un instante
-// antes de que vb lo muestre, así que mirar enseguida sería una carrera.
+// antes de que csign lo muestre, así que mirar enseguida sería una carrera.
 func (r *noticeRecorder) waitShown(t *testing.T) ([]desktop.Notice, int) {
 	t.Helper()
 	deadline := time.Now().Add(3 * time.Second)

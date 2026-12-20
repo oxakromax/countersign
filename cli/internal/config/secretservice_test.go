@@ -14,7 +14,7 @@ import (
 )
 
 func TestRealSecretService(t *testing.T) {
-	const svc, user = "vistobueno-prueba-ss", "sonda"
+	const svc, user = "countersign-prueba-ss", "sonda"
 	if err := keyring.Set(svc, user, "valor-falso-123"); err != nil {
 		t.Fatalf("set: %v", err)
 	}
