@@ -6,6 +6,8 @@ y los valores exactos están en `protocolo/vectores.json`.
 
 ## Convenciones
 
+- El prefijo `vistobueno/v1/` (nombre anterior del proyecto) es parte del protocolo: separa los usos de cada clave y firma.
+  Cambiarlo rompería los vectores y a quienes verifican firmas por su cuenta, así que se conserva.
 - `b64` es base64url **sin relleno**. Horas en segundos Unix (enteros). Textos en UTF-8.
 - `LP(a, b, …)`: por cada campo, largo `uint32` big-endian seguido de sus bytes.
 - Se firman y autentican **los bytes exactos recibidos**. Nunca se vuelve a serializar JSON para verificar.
@@ -229,6 +231,31 @@ La app responde con una conexión normal (una línea JSON):
   responde `{"ok":false,"error":"invalid"}`. Es todo o nada.
 - `id` desconocido o ya resuelto responde `{"ok":false,"error":"not_found"}`.
 - Si todo está bien responde `{"ok":true}` y emite un evento `resolved` a todas las conexiones `watch`.
+
+### Emparejar desde la app: `pair`
+
+La app abre una conexión aparte y la mantiene mientras dura el emparejamiento:
+
+```json
+{"op":"pair"}
+```
+
+El agente responde `{"ok":true}` cuando el buzón existe, o un error: `pair_busy` (ya hay otro en curso), `paired`,
+`keyring`, `network`, `worker_busy` o `internal`. Después solo escribe eventos `pair`:
+
+```json
+{"event":"pair","pair":{"state":"qr","uri":"countersign://pair?d=…","expires":"2026-12-20T12:05:00Z"}}
+{"event":"pair","pair":{"state":"code","phone":"Mi celular","left":3}}
+{"event":"pair","pair":{"state":"done","phone":"Mi celular"}}
+{"event":"pair","pair":{"state":"failed","reason":"denied"}}
+```
+
+- Con cada `code`, la app manda `{"op":"pair_code","value":"123456"}`. Si no coincide y quedan intentos, llega otro `code`
+  con `left` menor. El agente nunca dice cuál era el código.
+- `reason` es uno de los errores de arriba o `expired`, `verification` o `denied`. El buzón se borra antes de avisar `failed`.
+- Cerrar la conexión, o escribir cualquier otra cosa, cancela y borra el buzón.
+- El QR contiene `S`: va solo por esta conexión, nunca a las `watch`, y no se registra.
+- Al terminar bien, el agente olvida lo recordado del celular anterior. `status` informa `paired` y `phone`.
 
 ### Cuándo usa la app y cuándo usa zenity
 

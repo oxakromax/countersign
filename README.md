@@ -13,6 +13,20 @@ csign pedir --motivo "subir respaldo" --env AWS_KEY=@aws-id --env AWS_SECRET=@aw
 csign aprobar --motivo "¿Borro la rama vieja?"
 ```
 
+## Empezar
+
+1. Instala la app en el celular desde [countersign.slimes.dev](https://countersign.slimes.dev).
+2. En el PC, abre Countersign y toca «Mostrar código QR», o ejecuta `csign emparejar`.
+3. Escanéalo con la app y escribe en el PC los 6 dígitos que muestra el celular.
+
+Antes de instalar puedes comprobar que el APK está firmado por este proyecto. La huella SHA-256 del certificado es:
+
+```
+6c61feb975e3610375847386bf5224e579db3d1b23643ef9bec4ac109919af5b
+```
+
+No hay cuentas ni registro. También puedes usar [tu propio Worker](worker/README.md) con `csign emparejar --url`.
+
 Funciona con cualquier herramienta que ejecute comandos. La [skill](skills/countersign/SKILL.md) enseña a usarlo a
 Claude Code, OpenCode, Antigravity y Codex; `scripts/instalar-skill.sh` la instala para todas cuando `csign` ya está
 emparejado.

@@ -25,6 +25,16 @@ muestra tu celular tendría que coincidir por azar (1 en un millón por intento)
 El celular sabe que el PC confirmó porque lo dice el Worker. Si miente, la app muestra un PC emparejado que no funciona, pero
 el Worker no obtiene ninguna llave.
 
+**Alta abierta:** cualquiera puede crear un buzón, sin cuenta ni token. Un buzón ajeno no da acceso al tuyo: cada uno tiene
+sus propios tokens, y los IDs son de 128 bits al azar. El riesgo es el abuso del servicio. Hay topes por IP y globales, y
+el buzón sin terminar de emparejar se borra solo. Quien reparta el ataque entre muchas IP puede agotar el tope global y
+dejar a otros sin emparejar por un rato, pero no afecta a los ya emparejados.
+
+**Instalar la app:** la página de descarga y el APK salen del mismo Worker. Quien controle el dominio o la cuenta de
+Cloudflare puede ofrecer una app falsa a quien instale **por primera vez**; la huella del certificado que muestra la página
+no protege de eso, porque cambiaría junto con ella. Compárala con la publicada en el repositorio. Las actualizaciones sí
+están protegidas: Android rechaza un APK firmado con otra llave.
+
 **Credenciales guardadas:** un agente engañado puede pedir una credencial válida para un comando dañino. Por eso cada
 uso muestra el comando exacto, exige huella y advierte si el programa es nuevo para esa credencial. Perder el celular
 significa perder las credenciales guardadas, no exponerlas.
@@ -48,6 +58,10 @@ con valores escritos o de la bóveda sin que nadie haga clic, y `csign` ejecutar
 bóveda abierta equivale a confiar en los procesos de tu usuario, y aprobar con la bóveda cerrada siempre falla. Los
 valores solo viajan en `gui_decide` y en la respuesta a `csign`; el agente no los incluye en eventos ni errores y los borra
 de memoria cuando puede.
+
+Emparejar desde la app de escritorio usa una conexión propia, la única que recibe el QR. Un proceso con tu usuario puede
+iniciar un emparejamiento si el PC no tiene ninguno, igual que puede ejecutar `csign emparejar`; no puede reemplazar el que
+ya existe sin desemparejar antes.
 
 **Regla para `sudo` (`root-lease`):** la clave pública del celular vive en un archivo de root. El helper de root define el motivo
 y el comando, y verifica él mismo la firma `ES256` sobre los bytes exactos de la solicitud, su contenido, su vigencia y que no se

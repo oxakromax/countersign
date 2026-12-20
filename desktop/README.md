@@ -1,8 +1,8 @@
 # Countersign para escritorio (Linux)
 
-Cara de escritorio de `csign agente`: muestra el estado del agente local, abre la
-bóveda con PIN, lista y administra sus entradas y permite aprobar o rechazar
-solicitudes de este PC. Vive en la bandeja del sistema; cerrar la ventana la
+Cara de escritorio de `csign agente`: empareja el celular con un código QR,
+muestra el estado del agente local, abre la bóveda con PIN, lista y administra
+sus entradas y permite aprobar o rechazar solicitudes de este PC. Vive en la bandeja del sistema; cerrar la ventana la
 esconde y «Salir» termina la app.
 
 ## Ejecutar en desarrollo
