@@ -152,7 +152,7 @@ func (p *syncPhone) receive() (*protocol.SyncBatch, []protocol.SyncOp) {
 func (p *syncPhone) send(sign bool, ops ...protocol.SyncOp) {
 	p.t.Helper()
 	p.seq++
-	m, err := p.sim.SealSync(p.seq, p.key.PublicKey().Bytes(), p.pcKey, ops, sign)
+	m, err := p.sim.SealSync(p.seq, p.ack, p.key.PublicKey().Bytes(), p.pcKey, ops, sign)
 	if err != nil {
 		p.t.Fatal(err)
 	}
@@ -357,6 +357,111 @@ func TestDeliveredComparesWithTheCurrentVault(t *testing.T) {
 	if ops, _ = d.outgoing(); len(ops) != 2 || d.Entries[d.find("enorme")].Sync != syncSkip {
 		t.Fatal("lo que no cabe debe marcarse y no bloquear lo demás", len(ops))
 	}
+}
+
+// phoneBatch seals a batch that had seen the PC up to seen.
+func phoneBatch(t *testing.T, p *syncPhone, d *vaultData, seq, seen int64, ops ...protocol.SyncOp) protocol.SyncMessage {
+	t.Helper()
+	m, err := p.sim.SealSync(seq, seen, p.key.PublicKey().Bytes(), d.Sync.key().PublicKey().Bytes(), ops, true)
+	must(t, err)
+	return m
+}
+
+// A change made in the PC that the phone had not seen is never lost to one
+// from the phone: the phone gets it and the person decides there.
+func TestReceiveKeepsWhatThePhoneHadNotSeen(t *testing.T) {
+	testEnv(t)
+	fake := fakeworker.New()
+	t.Cleanup(fake.Close)
+	p := pairSync(t, fake)
+	spki, err := x509.MarshalPKIXPublicKey(&p.sim.Key.PublicKey)
+	must(t, err)
+	set := func(name string) protocol.SyncOp {
+		return protocol.SyncOp{Op: protocol.SyncSet, Name: name, Type: typeSecret, Value: "del celular"}
+	}
+	del := func(name string) protocol.SyncOp { return protocol.SyncOp{Op: protocol.SyncDelete, Name: name} }
+	entry := func(name, sync string, seq int64) vaultEntryJSON {
+		return vaultEntryJSON{Name: name, Type: typeSecret, Value: "del PC", Sync: sync, SyncSeq: seq}
+	}
+	var d vaultData
+	must(t, d.startSync(p.sim.Mailbox))
+	d.Sync.Phone = p.key.PublicKey().Bytes()
+	for _, e := range []vaultEntryJSON{
+		entry("sin-mandar", "", 0), entry("muy-larga", syncSkip, 0), entry("recien-mandada", syncSent, 20),
+		entry("borrar-nueva", syncSent, 20), entry("vista", syncSent, 10), entry("borrar-vista", syncSent, 10), entry("del-celular", syncSent, 0),
+	} {
+		d.set(e)
+	}
+	d.Deleted = []string{"borrada-sin-mandar"}
+	d.Sync.Gone = map[string]int64{"borrada-mandada": 20, "borrada-vista": 10}
+	if !d.receive(p.sim.Keys, spki, phoneBatch(t, p, &d, 1, 10, set("sin-mandar"), set("muy-larga"), set("recien-mandada"), del("borrar-nueva"),
+		set("vista"), del("borrar-vista"), set("del-celular"), set("borrada-sin-mandar"), set("borrada-mandada"), set("borrada-vista"), set("nueva"))) {
+		t.Fatal("no aplicó el mensaje")
+	}
+	got := map[string]string{}
+	for _, e := range d.Entries {
+		got[e.Name] = e.Value
+	}
+	want := map[string]string{"sin-mandar": "del PC", "muy-larga": "del PC", "recien-mandada": "del PC", "borrar-nueva": "del PC",
+		"vista": "del celular", "del-celular": "del celular", "borrada-vista": "del celular", "nueva": "del celular"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatal(got)
+	}
+	if !slices.Equal(d.Deleted, []string{"borrada-sin-mandar"}) || len(d.Sync.Gone) != 1 || d.Sync.Gone["borrada-mandada"] != 20 {
+		t.Fatal(d.Deleted, d.Sync.Gone)
+	}
+	// Once the phone has seen them, its changes apply.
+	d.receive(p.sim.Keys, spki, phoneBatch(t, p, &d, 2, 20, set("recien-mandada"), del("borrar-nueva"), set("borrada-mandada")))
+	if d.Entries[d.find("recien-mandada")].Value != "del celular" || d.find("borrar-nueva") >= 0 || d.find("borrada-mandada") < 0 || len(d.Sync.Gone) != 0 {
+		t.Fatalf("%+v", d.Entries)
+	}
+}
+
+// The same, through the agent and the Worker: the phone shares a name right
+// after activating, before seeing that the PC already had it.
+func TestSyncDoesNotOverwriteUnseenEntry(t *testing.T) {
+	r, ctx := newSyncRig(t), context.Background()
+	must(t, r.client.Unlock(ctx, syncPIN))
+	must(t, r.client.AddVaultEntry(ctx, "npm", typeSecret, "del PC"))
+	r.phone.receive()
+	r.phone.send(true)
+	r.phone.send(true, protocol.SyncOp{Op: protocol.SyncSet, Name: "npm", Type: typeSecret, Value: "del celular"},
+		protocol.SyncOp{Op: protocol.SyncSet, Name: "otro", Type: typeSecret, Value: "v"})
+	must(t, r.client.Sync(ctx))
+	eventually(t, "llegue el segundo mensaje", func() bool { return r.entries(t)["otro"].Value == "v" })
+	if v := r.entries(t)["npm"].Value; v != "del PC" {
+		t.Fatal("se perdió el valor del PC:", v)
+	}
+	if _, ops := r.phone.receive(); len(ops) != 1 || ops[0].Value != "del PC" {
+		t.Fatal("el celular debía recibir el del PC", ops)
+	}
+}
+
+func TestSyncAlwaysSendsDeletions(t *testing.T) {
+	r, ctx := newSyncRig(t), context.Background()
+	r.activate(t)
+	must(t, r.client.AddVaultEntry(ctx, "npm", typeSecret, "v1"))
+	r.phone.receive()
+	eventually(t, "quede al día", func() bool { return r.srv.vault.syncSummary().pending == 0 })
+	// Marked to be sent again: the phone still has the first value.
+	must(t, r.srv.vault.Resend([]string{"npm"}))
+	must(t, r.client.RemoveVaultEntries(ctx, []string{"npm"}))
+	if _, ops := r.phone.receive(); len(ops) != 1 || ops[0].Op != protocol.SyncDelete {
+		t.Fatal("el borrado no llegó", ops)
+	}
+}
+
+func TestSyncNeverReusesANumber(t *testing.T) {
+	r, ctx := newSyncRig(t), context.Background()
+	r.activate(t)
+	eventually(t, "quede activa", func() bool { return r.srv.vault.syncSummary().active })
+	_, _, before := r.vault(t)
+	r.phone.fake.Close() // the call fails after the batch was sealed
+	must(t, r.client.AddVaultEntry(ctx, "npm", typeSecret, "v"))
+	eventually(t, "guarde el número antes de enviar", func() bool {
+		_, _, now := r.vault(t)
+		return now.Sync.Seq > before.Sync.Seq && now.Entries[0].Sync == ""
+	})
 }
 
 func TestVaultReadsVersion1(t *testing.T) {

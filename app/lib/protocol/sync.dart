@@ -101,6 +101,7 @@ Future<Uint8List> _x25519Public(Uint8List privateKey) async {
 class SyncBatch {
   const SyncBatch._({
     required this.seq,
+    required this.seen,
     required this.key,
     required this.to,
     required this.ops,
@@ -113,6 +114,9 @@ class SyncBatch {
   });
 
   final int seq;
+
+  /// Último mensaje del otro lado que tenía quien envía al armar este.
+  final int seen;
 
   /// Clave X25519 de quien envía: a ella se cifra lo que se le mande.
   final Uint8List key;
@@ -367,6 +371,7 @@ class PreparedSync {
 Future<PreparedSync> prepareSync({
   required String mailbox,
   required int seq,
+  required int seen,
   required Uint8List key,
   required Uint8List to,
   required List<SyncChange> changes,
@@ -374,6 +379,7 @@ Future<PreparedSync> prepareSync({
 }) async {
   final ops = changes.map((change) => change.op).toList(growable: false);
   if (seq <= 0 ||
+      seen < 0 ||
       key.length != 32 ||
       (to.length != 32 && (to.isNotEmpty || ops.isNotEmpty)) ||
       !_validSyncOps(ops)) {
@@ -424,6 +430,7 @@ Future<PreparedSync> prepareSync({
     jsonEncode(<String, dynamic>{
       'v': protocolVersion,
       'seq': seq,
+      'seen': seen,
       'key': b64Encode(key),
       'to': b64Encode(to),
       'ops': ops.map((op) => op.toJson()).toList(growable: false),
@@ -533,8 +540,9 @@ Future<SyncBatch> _openSync({
       _requireInt(map, 'seq') != message.seq) {
     throw const ProtocolException();
   }
+  final seen = _requireInt(map, 'seen');
   final rawOps = map['ops'];
-  if (rawOps is! List) {
+  if (seen < 0 || rawOps is! List) {
     throw const ProtocolException();
   }
   final ops = <SyncOp>[];
@@ -572,6 +580,7 @@ Future<SyncBatch> _openSync({
   final to = field('to', present: ops.isNotEmpty || map['to'] != '', size: 32);
   return SyncBatch._(
     seq: message.seq,
+    seen: seen,
     key: key,
     to: to,
     ops: List<SyncOp>.unmodifiable(ops),

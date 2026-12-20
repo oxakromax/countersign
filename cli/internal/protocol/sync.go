@@ -42,6 +42,7 @@ type SyncOp struct {
 type syncBody struct {
 	V     int      `json:"v"`
 	Seq   int64    `json:"seq"`
+	Seen  *int64   `json:"seen"`
 	Key   string   `json:"key"`
 	To    string   `json:"to"`
 	Ops   []SyncOp `json:"ops"`
@@ -54,6 +55,9 @@ type syncBody struct {
 // OpenValues is called with the recipient's private key.
 type SyncBatch struct {
 	Seq int64
+	// Seen is the last batch from the other side the sender had when it made
+	// this one: what came later, it did not know about.
+	Seen int64
 	// Key is the sender's X25519 public key, the one to encrypt values to.
 	Key []byte
 	// To is the recipient's key the sender knew, or empty if it had none.
@@ -167,26 +171,26 @@ func SplitSyncOps(ops []SyncOp) (batches [][]SyncOp, rejected []string) {
 
 // SealSyncPC encrypts and signs a batch from the PC. to is the phone's key, or
 // empty for a greeting without changes.
-func SealSyncPC(k Keys, pc ed25519.PrivateKey, mailbox string, seq int64, key, to []byte, ops []SyncOp) (SyncMessage, error) {
+func SealSyncPC(k Keys, pc ed25519.PrivateKey, mailbox string, seq, seen int64, key, to []byte, ops []SyncOp) (SyncMessage, error) {
 	eph, err := ecdh.X25519().GenerateKey(rand.Reader)
 	if err != nil {
 		return SyncMessage{}, err
 	}
 	sign := func(msg []byte) ([]byte, error) { return ed25519.Sign(pc, msg), nil }
-	return sealSync(k, SyncFromPC, mailbox, seq, key, to, ops, eph, randomBytes(12), randomBytes(12), sign)
+	return sealSync(k, SyncFromPC, mailbox, seq, seen, key, to, ops, eph, randomBytes(12), randomBytes(12), sign)
 }
 
 // sealSync is shared by both directions. A nil sign leaves the message without
 // a signature, which only a phone batch of deletions may do.
-func sealSync(k Keys, dir, mailbox string, seq int64, key, to []byte, ops []SyncOp, eph *ecdh.PrivateKey, valuesNonce, boxNonce []byte, sign func([]byte) ([]byte, error)) (SyncMessage, error) {
+func sealSync(k Keys, dir, mailbox string, seq, seen int64, key, to []byte, ops []SyncOp, eph *ecdh.PrivateKey, valuesNonce, boxNonce []byte, sign func([]byte) ([]byte, error)) (SyncMessage, error) {
 	if ops == nil {
 		ops = []SyncOp{}
 	}
 	sets, ok := validSyncOps(ops)
-	if !ok || seq <= 0 || len(key) != 32 || (len(to) != 32 && (len(to) != 0 || len(ops) > 0)) {
+	if !ok || seq <= 0 || seen < 0 || len(key) != 32 || (len(to) != 32 && (len(to) != 0 || len(ops) > 0)) {
 		return SyncMessage{}, ErrInvalid
 	}
-	b := syncBody{V: Version, Seq: seq, Key: B64(key), To: B64(to), Ops: ops}
+	b := syncBody{V: Version, Seq: seq, Seen: &seen, Key: B64(key), To: B64(to), Ops: ops}
 	if sets > 0 {
 		raw, err := syncValues(ops)
 		if err != nil {
@@ -271,14 +275,14 @@ func openSync(k Keys, dir, mailbox string, m SyncMessage, verify func(msg, sig [
 		return nil, ErrInvalid
 	}
 	var b syncBody
-	if json.Unmarshal(body, &b) != nil || b.V != Version || b.Seq != m.Seq {
+	if json.Unmarshal(body, &b) != nil || b.V != Version || b.Seq != m.Seq || b.Seen == nil || *b.Seen < 0 {
 		return nil, ErrInvalid
 	}
 	sets, ok := validSyncOps(b.Ops)
 	if !ok {
 		return nil, ErrInvalid
 	}
-	out := &SyncBatch{Seq: b.Seq, Ops: b.Ops, mailbox: mailbox, dir: dir}
+	out := &SyncBatch{Seq: b.Seq, Seen: *b.Seen, Ops: b.Ops, mailbox: mailbox, dir: dir}
 	if out.Signed, ok = verify(SyncMsg(mailbox, dir, body), sig, sets); !ok {
 		return nil, ErrInvalid
 	}

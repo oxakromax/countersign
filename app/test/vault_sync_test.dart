@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:countersign/protocol/protocol.dart';
@@ -408,6 +409,113 @@ void main() {
       expect(waiting(controller), ['npm']);
     });
 
+    test('no confirma mientras no termine de guardar', () async {
+      final controller = await start(await pc.activePairing());
+      final message = await pc.set('npm', 'uno');
+      final gate = Completer<void>();
+      var writes = 0;
+      security.onWrite = () async {
+        if (writes++ == 0) {
+          await gate.future;
+          throw const SecurityException('secureStore');
+        }
+      };
+      push.syncController.add(SyncPush(mailbox: testMailbox, message: message));
+      await pumpEventQueue();
+      expect(writes, 1);
+      fromPc(message);
+      final refreshing = controller.refresh();
+      await pumpEventQueue();
+      expect(worker.syncAcks, [0]); // solo la consulta del arranque
+      gate.complete();
+      await refreshing;
+      await pumpEventQueue();
+      expect(worker.syncAcks, [0, 0]);
+      expect(waiting(controller), ['npm']);
+      expect(stored().sync.ack, message.seq);
+    });
+
+    test('un guardado que falla no deshace otro que sí se guardó', () async {
+      final controller = await start(
+        await pc.activePairing(credentials: [testCredential('a')]),
+      );
+      final message = await pc.set('npm', 'uno');
+      final gate = Completer<void>();
+      var writes = 0;
+      security.onWrite = () async {
+        if (writes++ == 0) {
+          await gate.future;
+          throw const SecurityException('secureStore');
+        }
+      };
+      final deleting = expectLater(
+        controller.deleteCredential(mailbox: testMailbox, name: 'a'),
+        fails('secureStore'),
+      );
+      await pumpEventQueue();
+      push.syncController.add(SyncPush(mailbox: testMailbox, message: message));
+      await pumpEventQueue();
+      gate.complete();
+      await deleting;
+      await pumpEventQueue();
+      expect(names(controller), ['a']);
+      expect(waiting(controller), ['npm']);
+      expect(stored().sync.ack, message.seq);
+    });
+
+    test('el proceso de fondo no pisa lo que guardó la app', () async {
+      final pairing = await pc.activePairing(
+        credentials: [testCredential('npm')],
+      );
+      worker.fallbackEnvelopes.add(await testEnvelope());
+      final background = await start(pairing, syncVaults: false);
+      final saved = pairing.copyWith(
+        credentials: [testCredential('npm', value: 'nuevo')],
+        sync: pairing.sync.copyWith(ack: 77, seq: 88),
+      );
+      security.storage['csign_state_v1'] = encodeStoredState(
+        StoredState(pairings: [saved], answered: AnsweredIds()),
+      );
+      await background.deny(request: background.pending.single);
+      await pumpEventQueue();
+      expect(stored().sync.ack, 77);
+      expect(stored().sync.seq, 88);
+      expect(
+        stored().credentials.single.cipher,
+        saved.credentials.single.cipher,
+      );
+    });
+
+    test('un envío rechazado se reintenta cada vez más espaciado', () async {
+      final controller = await start(
+        await pc.activePairing(
+          credentials: [testCredential('a', share: CredentialShare.shared)],
+        ),
+      );
+      worker.syncError = const WorkerException(
+        WorkerErrorKind.server,
+        statusCode: 429,
+      );
+      await controller.deleteCredential(mailbox: testMailbox, name: 'a');
+      await pumpEventQueue();
+      expect(worker.syncCalls, 1);
+      Future<void> after(int seconds) async {
+        clock.advance(Duration(seconds: seconds));
+        await refresh(controller);
+      }
+
+      await after(4);
+      expect(worker.syncCalls, 1);
+      await after(27);
+      expect(worker.syncCalls, 2);
+      await after(31);
+      expect(worker.syncCalls, 2);
+      worker.syncError = null;
+      await after(31);
+      expect(worker.syncCalls, 3);
+      expect(pairingOf(controller).sync.outbox, isEmpty);
+    });
+
     test('el proceso de fondo no recoge ni confirma', () async {
       final pairing = await pc.activePairing();
       fromPc(await pc.set('npm', 'uno'));
@@ -467,6 +575,140 @@ void main() {
         fails('incomingConflict'),
       );
       expect(waiting(controller), ['npm']);
+    });
+
+    test('ningún cambio de una compartida pisa el valor que espera', () async {
+      final controller = await start(
+        await pc.activePairing(
+          credentials: [testCredential('npm', share: CredentialShare.shared)],
+        ),
+      );
+      fromPc(await pc.set('npm', 'del pc'));
+      fromPc(await pc.set('otra', 'del pc'));
+      await refresh(controller);
+      for (final change in <Future<void> Function()>[
+        () => controller.replaceCredential(
+          mailbox: testMailbox,
+          name: 'npm',
+          value: 'nuevo',
+        ),
+        () => controller.renameCredential(
+          mailbox: testMailbox,
+          oldName: 'npm',
+          newName: 'npm-2',
+        ),
+      ]) {
+        await expectLater(change(), fails('incomingConflict'));
+      }
+      expect(security.authorizeCalls, 0);
+      expect(waiting(controller), ['npm', 'otra']);
+      expect(names(controller), ['npm']);
+    });
+
+    test('cambiar el tipo tampoco pisa el valor que espera', () async {
+      final controller = await start(
+        await pc.activePairing(
+          credentials: [
+            testCredential(
+              'npm',
+              share: CredentialShare.shared,
+            ).copyWith(type: inputTypeText),
+          ],
+        ),
+      );
+      fromPc(await pc.set('npm', 'del pc'));
+      await refresh(controller);
+      await expectLater(
+        controller.setCredentialType(
+          mailbox: testMailbox,
+          name: 'npm',
+          type: inputTypeSecret,
+        ),
+        fails('incomingConflict'),
+      );
+      expect(waiting(controller), ['npm']);
+    });
+
+    test('si llega otro valor con la huella abierta, no lo pisa', () async {
+      final controller = await start(
+        await pc.activePairing(credentials: [testCredential('npm')]),
+      );
+      fromPc(await pc.set('npm', 'del pc'));
+      final sign = security.onComplete!;
+      security.onComplete = (data) async {
+        await controller.refresh();
+        return sign(data);
+      };
+      await expectLater(
+        controller.shareCredentials(mailbox: testMailbox, names: {'npm'}),
+        fails('incomingConflict'),
+      );
+      await pumpEventQueue();
+      expect(waiting(controller), ['npm']);
+      expect(worker.syncSent, isEmpty);
+      expect(pairingOf(controller).credentials.single.isShared, isFalse);
+    });
+
+    test('dice hasta dónde había visto los cambios del PC', () async {
+      final controller = await start(
+        await pc.activePairing(
+          credentials: [
+            testCredential('npm'),
+            testCredential('vieja', share: CredentialShare.shared),
+          ],
+        ),
+      );
+      final last = await pc.set('otra', 'del pc');
+      fromPc(last);
+      await refresh(controller);
+      await controller.shareCredentials(mailbox: testMailbox, names: {'npm'});
+      await pumpEventQueue();
+      await controller.deleteCredential(mailbox: testMailbox, name: 'vieja');
+      await pumpEventQueue();
+      expect(worker.syncSent, hasLength(2));
+      for (final message in worker.syncSent) {
+        expect((await pc.open(message)).seen, last.seq);
+      }
+    });
+
+    test('descartar la del PC deja la propia como desactualizada', () async {
+      final controller = await start(
+        await pc.activePairing(
+          credentials: [testCredential('npm', share: CredentialShare.shared)],
+        ),
+      );
+      fromPc(await pc.set('npm', 'del pc'));
+      await refresh(controller);
+      await controller.resolveIncoming(
+        mailbox: testMailbox,
+        shown: {'npm'},
+        accepted: const {},
+      );
+      final item = pairingOf(controller).credentials.single;
+      expect(item.share, CredentialShare.outdated);
+      expect(valueOf(controller, 'npm'), 'valor');
+    });
+
+    test('no abre dos huellas a la vez', () async {
+      final controller = await start(
+        await pc.activePairing(credentials: [testCredential('npm')]),
+      );
+      fromPc(await pc.set('otra', 'del pc'));
+      await refresh(controller);
+      final sign = security.onComplete!;
+      security.onComplete = (data) async {
+        await expectLater(
+          controller.resolveIncoming(
+            mailbox: testMailbox,
+            shown: {'otra'},
+            accepted: {'otra'},
+          ),
+          fails('error'),
+        );
+        return sign(data);
+      };
+      await controller.shareCredentials(mailbox: testMailbox, names: {'npm'});
+      expect(waiting(controller), ['otra']);
     });
 
     test('reemplazar, renombrar y cambiar el tipo llegan al PC', () async {
@@ -664,6 +906,7 @@ void main() {
           WorkerErrorKind.conflict,
           statusCode: 409,
         );
+        clock.advance(const Duration(seconds: 30));
         await refresh(controller);
         expect(pairingOf(controller).sync.outbox, isEmpty);
       },
@@ -675,8 +918,11 @@ void main() {
           credentials: [testCredential('a', share: CredentialShare.shared)],
         ),
       );
+      fromPc(await pc.set('a', 'del pc'));
+      await refresh(controller);
       await controller.unshareCredential(mailbox: testMailbox, name: 'a');
       await pumpEventQueue();
+      expect(waiting(controller), isEmpty);
       expect(names(controller), ['a']);
       expect(pairingOf(controller).credentials.single.isShared, isFalse);
       expect((await pc.open(worker.syncSent.single)).ops.single.op, syncDelete);

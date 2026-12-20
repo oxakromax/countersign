@@ -7,6 +7,10 @@ const Duration deletedCredentialLifetime = Duration(days: 30);
 /// cada página llega hasta 48 KiB y una caja hasta unos 40.
 const int _syncPageHint = 8 * 1024;
 
+/// Espera para reintentar un envío que el Worker rechazó: se duplica cada vez.
+const Duration _syncRetryFirst = Duration(seconds: 30);
+const Duration _syncRetryMax = Duration(minutes: 15);
+
 /// AAD local de la clave privada con que el PC cifra sus credenciales.
 Uint8List syncKeyAad(String mailbox) =>
     lp([utf8Bytes('${protocolPrefix}sync-key'), utf8Bytes(mailbox)]);
@@ -142,6 +146,9 @@ extension VaultSyncController on AppController {
     required Set<String> accepted,
   }) async {
     final pairing = _requirePairing(mailbox);
+    if (_approvalInProgress) {
+      throw const CredentialException('error');
+    }
     final stored = <String, StoredCredential>{};
     final seqs = <String, int>{};
     if (accepted.isNotEmpty) {
@@ -218,10 +225,16 @@ extension VaultSyncController on AppController {
       final credentials = List<StoredCredential>.of(current.credentials);
       for (final name in resolved) {
         final record = stored[name];
+        final index = credentials.indexWhere((item) => item.name == name);
         if (record == null || waiting[name] != seqs[name]) {
+          if (index >= 0 && credentials[index].isShared) {
+            // Se queda con la suya: el PC tiene otra y se puede actualizar.
+            credentials[index] = credentials[index].copyWith(
+              share: CredentialShare.outdated,
+            );
+          }
           continue;
         }
-        final index = credentials.indexWhere((item) => item.name == name);
         if (index < 0) {
           credentials.add(record);
         } else {
@@ -245,9 +258,9 @@ extension VaultSyncController on AppController {
     if (names.isEmpty) {
       return;
     }
-    _rejectIncomingConflict(_requirePairing(mailbox), names);
     await _signedSync(
       mailbox: mailbox,
+      names: names,
       title: deviceL10n.promptSyncSend,
       prepare: (pairing) async {
         final changes = <SyncChange>[];
@@ -285,14 +298,15 @@ extension VaultSyncController on AppController {
   }) async {
     final pairing = _requirePairing(mailbox);
     final messages = await _deleteMessages(pairing, {name});
-    await _storeCredentialUpdate(
-      mailbox,
-      (current) => _queue(current, pairing, messages).copyWith(
+    await _storeCredentialUpdate(mailbox, (current) {
+      final queued = _queue(current, pairing, messages);
+      return queued.copyWith(
         credentials: _mapCredentials(current, {
           name,
         }, (item) => item.copyWith(share: CredentialShare.none)),
-      ),
-    );
+        sync: queued.sync.withoutIncoming({name}, upTo: pairing.sync.ack),
+      );
+    });
     unawaited(_runSync(mailbox));
   }
 
@@ -326,54 +340,56 @@ extension VaultSyncController on AppController {
     if (origin.isEmpty) {
       return;
     }
-    final orphanKeys = <String>[];
-    final previous = _pairings;
-    final next = <StoredPairing>[];
-    for (final current in _pairings) {
-      final before = origin[current.mailbox];
-      if (before == null) {
-        next.add(current);
-        continue;
+    await _exclusive(() async {
+      final orphanKeys = <String>[];
+      final previous = _pairings;
+      final next = <StoredPairing>[];
+      for (final current in _pairings) {
+        final before = origin[current.mailbox];
+        if (before == null) {
+          next.add(current);
+          continue;
+        }
+        final shared = current.credentials
+            .where((item) => names.contains(item.name) && item.isShared)
+            .map((item) => item.name)
+            .toSet();
+        final queued = _queue(current, before, messages[current.mailbox]!);
+        var updated = queued.copyWith(
+          credentials: List<StoredCredential>.unmodifiable(
+            current.credentials.where((item) => !names.contains(item.name)),
+          ),
+          sync: queued.sync.withoutIncoming(shared, upTo: before.sync.ack),
+        );
+        if (_leavesRuleKeyOrphan(current, updated, now)) {
+          updated = updated.copyWith(clearDeliveredAutoKey: true);
+          orphanKeys.add(current.mailbox);
+        }
+        next.add(updated);
       }
-      final shared = current.credentials
-          .where((item) => names.contains(item.name) && item.isShared)
-          .map((item) => item.name)
-          .toSet();
-      final queued = _queue(current, before, messages[current.mailbox]!);
-      var updated = queued.copyWith(
-        credentials: List<StoredCredential>.unmodifiable(
-          current.credentials.where((item) => !names.contains(item.name)),
-        ),
-        sync: queued.sync.withoutIncoming(shared),
-      );
-      if (_leavesRuleKeyOrphan(current, updated, now)) {
-        updated = updated.copyWith(clearDeliveredAutoKey: true);
-        orphanKeys.add(current.mailbox);
-      }
-      next.add(updated);
-    }
-    _pairings = next;
-    try {
-      await _persist();
-    } catch (_) {
-      _pairings = previous;
-      throw const CredentialException('secureStore');
-    }
-    for (final item in orphanKeys) {
+      _pairings = next;
       try {
-        await security.deleteAutoKey(mailbox: item);
+        await _persist();
       } catch (_) {
         _pairings = previous;
-        try {
-          await _persist();
-        } catch (_) {
-          // Se conserva en memoria el estado restaurado.
-        }
-        _notify();
-        throw const CredentialException('keyDeleteFailed');
+        throw const CredentialException('secureStore');
       }
-    }
-    _notify();
+      for (final item in orphanKeys) {
+        try {
+          await security.deleteAutoKey(mailbox: item);
+        } catch (_) {
+          _pairings = previous;
+          try {
+            await _persist();
+          } catch (_) {
+            // Se conserva en memoria el estado restaurado.
+          }
+          _notify();
+          throw const CredentialException('keyDeleteFailed');
+        }
+      }
+      _notify();
+    });
     for (final item in origin.keys) {
       unawaited(_runSync(item));
     }
@@ -569,6 +585,7 @@ extension VaultSyncController on AppController {
       final prepared = await prepareSync(
         mailbox: pairing.mailbox,
         seq: seq,
+        seen: pairing.sync.ack,
         key: draft.key,
         to: draft.to,
         changes: batch,
@@ -613,10 +630,12 @@ extension VaultSyncController on AppController {
   }
 
   /// Pide la huella, arma los mensajes con [prepare], los firma y guarda todo
-  /// junto con [apply]: o queda el cambio y su envío en cola, o nada.
+  /// junto con [apply]: o queda el cambio y su envío en cola, o nada. Falla si
+  /// el PC mandó otro valor de [names], aunque llegue con la huella abierta.
   Future<void> _signedSync({
     required String mailbox,
     required String title,
+    Set<String> names = const <String>{},
     required Future<_SyncDraft> Function(StoredPairing pairing) prepare,
     required StoredPairing Function(StoredPairing pairing) apply,
   }) async {
@@ -624,6 +643,7 @@ extension VaultSyncController on AppController {
     if (_requiresRepair || _approvalInProgress) {
       throw CredentialException(_requiresRepair ? 'changed' : 'error');
     }
+    _rejectIncomingConflict(pairing, names);
     _approvalInProgress = true;
     var unusedSignature = false;
     try {
@@ -646,6 +666,7 @@ extension VaultSyncController on AppController {
         final prepared = await prepareSync(
           mailbox: mailbox,
           seq: seq,
+          seen: pairing.sync.ack,
           key: draft.key,
           to: draft.to,
           changes: batch,
@@ -659,10 +680,10 @@ extension VaultSyncController on AppController {
         }
         messages.add(await prepared.seal(keys, signature: signed.signature));
       }
-      await _updateDroppingRules(
-        mailbox,
-        (current) => _queue(apply(current), pairing, messages),
-      );
+      await _updateDroppingRules(mailbox, (current) {
+        _rejectIncomingConflict(current, names);
+        return _queue(apply(current), pairing, messages);
+      });
     } on SecurityException catch (error) {
       throw _credentialError(error.code);
     } on ProtocolException {
@@ -714,7 +735,12 @@ extension VaultSyncController on AppController {
       return; // No se pudo guardar: no se confirma y vuelve a llegar.
     }
     final pairing = pairingForMailbox(mailbox);
-    if (more || (pairing != null && pairing.sync.outbox.isNotEmpty)) {
+    final retry = _syncRetries[mailbox];
+    final queued =
+        pairing != null &&
+        pairing.sync.outbox.isNotEmpty &&
+        (retry == null || !_clock().isBefore(retry.at));
+    if (more || queued) {
       unawaited(_runSync(mailbox, pull: more));
     }
   }
@@ -736,6 +762,7 @@ extension VaultSyncController on AppController {
       }
       final keys = await first.deriveKeys();
       while (!_disposed) {
+        await _settled();
         final pairing = pairingForMailbox(mailbox);
         final pull = _syncPulls.remove(mailbox);
         final message = pairing?.sync.outbox.firstOrNull;
@@ -759,9 +786,13 @@ extension VaultSyncController on AppController {
               error.statusCode == 400 ||
               error.statusCode == 413;
           if (message == null || !settled) {
+            if (error.kind != WorkerErrorKind.offline) {
+              _delaySyncRetry(mailbox);
+            }
             return;
           }
         }
+        _syncRetries.remove(mailbox);
         if (await _receiveSync(
           mailbox,
           keys,
@@ -776,6 +807,15 @@ extension VaultSyncController on AppController {
     } finally {
       unawaited(_syncRuns.remove(mailbox));
     }
+  }
+
+  void _delaySyncRetry(String mailbox) {
+    final last = _syncRetries[mailbox]?.wait;
+    var wait = last == null ? _syncRetryFirst : last * 2;
+    if (wait > _syncRetryMax) {
+      wait = _syncRetryMax;
+    }
+    _syncRetries[mailbox] = (at: _clock().add(wait), wait: wait);
   }
 
   /// Verifica y guarda los mensajes del PC. Los que no se pueden verificar se

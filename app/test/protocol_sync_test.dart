@@ -59,6 +59,7 @@ void main() {
         final m = message(name);
         final batch = name == 'fromPc' ? await fromPc(m) : await fromPhone(m);
         expect(batch.seq, m.seq);
+        expect(batch.seen, m.seq - 1);
         expect(batch.signed, isTrue);
         expect(b64Encode(batch.to), v[own]);
         expect(batch.ops.map((op) => op.toJson()).toList(), v['ops']);
@@ -123,14 +124,18 @@ void main() {
   });
 
   group('mensajes del celular', () {
-    Future<PreparedSync> prepare(List<SyncChange> changes, {int seq = 9}) =>
-        prepareSync(
-          mailbox: testMailbox,
-          seq: seq,
-          key: bytes('phoneKey'),
-          to: bytes('pcKey'),
-          changes: changes,
-        );
+    Future<PreparedSync> prepare(
+      List<SyncChange> changes, {
+      int seq = 9,
+      int seen = 4,
+    }) => prepareSync(
+      mailbox: testMailbox,
+      seq: seq,
+      seen: seen,
+      key: bytes('phoneKey'),
+      to: bytes('pcKey'),
+      changes: changes,
+    );
 
     test('el PC abre lo que arma el celular', () async {
       final own = await testKeys();
@@ -150,6 +155,7 @@ void main() {
         message: SyncMessage.fromJson(jsonDecode(jsonEncode(m.toJson()))),
       );
       expect(batch.signed, isTrue);
+      expect(batch.seen, 4);
       expect(batch.ops.first.op, syncDelete);
       expect(await batch.openValues(bytes('pcKeyPriv')), {
         'npm': 'clave ñ <&>\u2028"',

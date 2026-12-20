@@ -295,6 +295,9 @@ class AppController extends ChangeNotifier {
   StateLoadProblem _stateLoadProblem = StateLoadProblem.none;
   bool _approvalInProgress = false;
   bool _pushSetupDone = false;
+  Future<void>? _storing;
+  final Map<String, ({DateTime at, Duration wait})> _syncRetries =
+      <String, ({DateTime at, Duration wait})>{};
   bool _hasPushToken = false;
   final Map<String, _PendingUpload> _pendingUploads =
       <String, _PendingUpload>{};
@@ -563,6 +566,86 @@ class AppController extends ChangeNotifier {
     }
   }
 
+  /// Un cambio guardado a la vez. Si la escritura falla, deshacerlo no puede
+  /// arrastrar otro que sí se guardó, como un mensaje ya confirmado al Worker.
+  Future<T> _exclusive<T>(Future<T> Function() action) async {
+    await _settled();
+    final done = Completer<void>();
+    _storing = done.future;
+    try {
+      return await action();
+    } finally {
+      _storing = null;
+      done.complete();
+    }
+  }
+
+  /// Espera a que lo que está en memoria también esté guardado.
+  Future<void> _settled() async {
+    while (_storing != null) {
+      await _storing;
+    }
+  }
+
+  Future<int?> _savedSyncAck(String mailbox) async {
+    await _settled();
+    return pairingForMailbox(mailbox)?.sync.ack;
+  }
+
+  /// El proceso de fondo no toca las credenciales ni la sincronización, y la
+  /// app pudo guardarlas mientras él trabajaba: solo agrega el uso.
+  Future<StoredState> _mergeWithSaved(StoredState own) async {
+    final raw = await security.readSecure(_stateKey);
+    if (raw == null) {
+      throw const SecurityException('stateUnavailable');
+    }
+    final now = nowSeconds();
+    final StoredState saved;
+    try {
+      saved = StoredState.decode(raw, nowSeconds: now);
+    } on StoredStateCorruptException {
+      throw const SecurityException('stateUnavailable');
+    }
+    StoredCredential credential(StoredPairing? mine, StoredCredential item) {
+      final used = mine?.credentialByName(item.name);
+      final rule = item.autoRule;
+      return item.copyWith(
+        lastUsedAt: used?.cipher == item.cipher ? used?.lastUsedAt : null,
+        lastUsedProgram: used?.cipher == item.cipher
+            ? used?.lastUsedProgram
+            : null,
+        pairs: used?.cipher == item.cipher ? used?.pairs : null,
+        clearAutoRule: rule != null && !rule.isActiveAt(now),
+      );
+    }
+
+    return StoredState(
+      pairings: [
+        for (final pairing in saved.pairings)
+          (own.pairings
+                      .where((item) => item.mailbox == pairing.mailbox)
+                      .firstOrNull ??
+                  pairing)
+              .copyWith(
+                credentials: [
+                  for (final item in pairing.credentials)
+                    credential(
+                      own.pairings
+                          .where((mine) => mine.mailbox == pairing.mailbox)
+                          .firstOrNull,
+                      item,
+                    ),
+                ],
+                deleted: pairing.deleted,
+                sync: pairing.sync,
+              ),
+      ],
+      pendingPairings: saved.pendingPairings,
+      pendingResponses: own.pendingResponses,
+      answered: own.answered,
+    );
+  }
+
   Future<void> _persist() async {
     if (storageBlocked) {
       throw const SecurityException('stateUnavailable');
@@ -576,7 +659,10 @@ class AppController extends ChangeNotifier {
       pendingResponses: _pendingResponses.values.toList(growable: false),
       answered: _answered,
     );
-    await security.writeSecure(_stateKey, encodeStoredState(state));
+    await security.writeSecure(
+      _stateKey,
+      encodeStoredState(syncVaults ? state : await _mergeWithSaved(state)),
+    );
   }
 
   Future<void> _setupPushOnce() async {
@@ -695,30 +781,32 @@ class AppController extends ChangeNotifier {
     if (!_requiresRepair || storageBlocked) {
       return;
     }
-    final previousPairings = _pairings;
-    final previousPendingPairings = _pendingPairings;
-    final previousPending = _pending;
-    final previousAnswered = AnsweredIds.fromJson(_answered.toJson());
-    final previousResponses = Map<String, StoredPendingResponse>.of(
-      _pendingResponses,
-    );
-    _pairings = <StoredPairing>[];
-    _pendingPairings = <PendingPairing>[];
-    _pending = <PendingRequest>[];
-    _pendingResponses.clear();
-    _answered = AnsweredIds();
-    try {
-      await _persist();
-    } catch (_) {
-      _pairings = previousPairings;
-      _pendingPairings = previousPendingPairings;
-      _pending = previousPending;
-      _pendingResponses
-        ..clear()
-        ..addAll(previousResponses);
-      _answered = previousAnswered;
-      throw const CredentialException('secureStore');
-    }
+    await _exclusive(() async {
+      final previousPairings = _pairings;
+      final previousPendingPairings = _pendingPairings;
+      final previousPending = _pending;
+      final previousAnswered = AnsweredIds.fromJson(_answered.toJson());
+      final previousResponses = Map<String, StoredPendingResponse>.of(
+        _pendingResponses,
+      );
+      _pairings = <StoredPairing>[];
+      _pendingPairings = <PendingPairing>[];
+      _pending = <PendingRequest>[];
+      _pendingResponses.clear();
+      _answered = AnsweredIds();
+      try {
+        await _persist();
+      } catch (_) {
+        _pairings = previousPairings;
+        _pendingPairings = previousPendingPairings;
+        _pending = previousPending;
+        _pendingResponses
+          ..clear()
+          ..addAll(previousResponses);
+        _answered = previousAnswered;
+        throw const CredentialException('secureStore');
+      }
+    });
     try {
       await security.deletePhoneKey();
     } catch (_) {
@@ -839,9 +927,7 @@ class AppController extends ChangeNotifier {
             baseUrl: pairing.baseUrl,
             mailbox: pairing.mailbox,
             token: keys.phoneToken,
-            syncAck: syncVaults
-                ? pairingForMailbox(pairing.mailbox)?.sync.ack
-                : null,
+            syncAck: syncVaults ? await _savedSyncAck(pairing.mailbox) : null,
           );
           if (!_isPairingActive(pairing.mailbox)) {
             continue;
@@ -1317,22 +1403,24 @@ class AppController extends ChangeNotifier {
       };
     }
     final stored = pending.confirm();
-    final previousPairings = _pairings;
-    final previousPending = _pendingPairings;
-    _pairings = <StoredPairing>[
-      ..._pairings.where((pairing) => pairing.mailbox != stored.mailbox),
-      stored,
-    ];
-    _pendingPairings = _pendingPairings
-        .where((pairing) => pairing.mailbox != pending.mailbox)
-        .toList();
-    try {
-      await _persist();
-    } catch (_) {
-      _pairings = previousPairings;
-      _pendingPairings = previousPending;
-      throw const PairingException('secureStore');
-    }
+    await _exclusive(() async {
+      final previousPairings = _pairings;
+      final previousPending = _pendingPairings;
+      _pairings = <StoredPairing>[
+        ..._pairings.where((pairing) => pairing.mailbox != stored.mailbox),
+        stored,
+      ];
+      _pendingPairings = _pendingPairings
+          .where((pairing) => pairing.mailbox != pending.mailbox)
+          .toList();
+      try {
+        await _persist();
+      } catch (_) {
+        _pairings = previousPairings;
+        _pendingPairings = previousPending;
+        throw const PairingException('secureStore');
+      }
+    });
     _notify();
     unawaited(refresh());
     return PairingCheckOutcome.confirmed;
@@ -1426,53 +1514,55 @@ class AppController extends ChangeNotifier {
     if (storageBlocked) {
       throw const CredentialException('stateUnavailable');
     }
-    final previousPairings = _pairings;
-    final previousPending = _pending;
-    final previousAnswered = AnsweredIds.fromJson(_answered.toJson());
-    final previousResponses = Map<String, StoredPendingResponse>.of(
-      _pendingResponses,
-    );
-    _pairings = _pairings
-        .where((item) => item.mailbox != pairing.mailbox)
-        .toList();
-    _pending = _pending
-        .where((pending) => pending.mailbox != pairing.mailbox)
-        .toList();
-    _answered.forgetMailbox(pairing.mailbox);
-    _pendingResponses.removeWhere(
-      (key, _) => key.startsWith('${pairing.mailbox}/'),
-    );
-    try {
-      await _persist();
-    } catch (_) {
-      _pairings = previousPairings;
-      _pending = previousPending;
-      _answered = previousAnswered;
-      _pendingResponses
-        ..clear()
-        ..addAll(previousResponses);
-      throw const CredentialException('secureStore');
-    }
-    try {
-      await security.deleteAutoKey(mailbox: pairing.mailbox);
-      if (_pairings.isEmpty && _pendingPairings.isEmpty) {
-        await security.deletePhoneKey();
-      }
-    } catch (_) {
-      _pairings = previousPairings;
-      _pending = previousPending;
-      _answered = previousAnswered;
-      _pendingResponses
-        ..clear()
-        ..addAll(previousResponses);
+    await _exclusive(() async {
+      final previousPairings = _pairings;
+      final previousPending = _pending;
+      final previousAnswered = AnsweredIds.fromJson(_answered.toJson());
+      final previousResponses = Map<String, StoredPendingResponse>.of(
+        _pendingResponses,
+      );
+      _pairings = _pairings
+          .where((item) => item.mailbox != pairing.mailbox)
+          .toList();
+      _pending = _pending
+          .where((pending) => pending.mailbox != pairing.mailbox)
+          .toList();
+      _answered.forgetMailbox(pairing.mailbox);
+      _pendingResponses.removeWhere(
+        (key, _) => key.startsWith('${pairing.mailbox}/'),
+      );
       try {
         await _persist();
       } catch (_) {
-        // Se conserva en memoria el estado restaurado.
+        _pairings = previousPairings;
+        _pending = previousPending;
+        _answered = previousAnswered;
+        _pendingResponses
+          ..clear()
+          ..addAll(previousResponses);
+        throw const CredentialException('secureStore');
       }
-      _notify();
-      throw const CredentialException('keyDeleteFailed');
-    }
+      try {
+        await security.deleteAutoKey(mailbox: pairing.mailbox);
+        if (_pairings.isEmpty && _pendingPairings.isEmpty) {
+          await security.deletePhoneKey();
+        }
+      } catch (_) {
+        _pairings = previousPairings;
+        _pending = previousPending;
+        _answered = previousAnswered;
+        _pendingResponses
+          ..clear()
+          ..addAll(previousResponses);
+        try {
+          await _persist();
+        } catch (_) {
+          // Se conserva en memoria el estado restaurado.
+        }
+        _notify();
+        throw const CredentialException('keyDeleteFailed');
+      }
+    });
     _forgetMailboxRuntime(pairing.mailbox);
     _notify();
     try {
@@ -1596,7 +1686,7 @@ class AppController extends ChangeNotifier {
     PendingRequest request,
     RequestFinalState finalOnSent, {
     void Function()? applyBeforePersist,
-  }) async {
+  }) => _exclusive(() async {
     final key = request.key;
     final previousPairings = _pairings;
     final previousPending = _pending;
@@ -1627,7 +1717,7 @@ class AppController extends ChangeNotifier {
         ..addAll(previousResponses);
       return false;
     }
-  }
+  });
 
   Future<void> _persistResolution() async {
     if (storageBlocked) {
@@ -2113,7 +2203,7 @@ class AppController extends ChangeNotifier {
   Future<void> _storeCredentialUpdate(
     String mailbox,
     StoredPairing Function(StoredPairing current) update,
-  ) async {
+  ) => _exclusive(() async {
     final index = _pairings.indexWhere((p) => p.mailbox == mailbox);
     if (index < 0) {
       throw const CredentialException('missingPairing');
@@ -2129,7 +2219,7 @@ class AppController extends ChangeNotifier {
       throw const CredentialException('secureStore');
     }
     _notify();
-  }
+  });
 
   Future<void> addCredential({
     required String mailbox,
@@ -2244,15 +2334,14 @@ class AppController extends ChangeNotifier {
         await _signedSync(
           mailbox: mailbox,
           title: deviceL10n.promptReplaceCredential,
+          names: {name},
           prepare: (pairing) async {
             final change = _setChange(name, newType, value);
             cipher = await encrypt();
             return _draft(pairing, [change]);
           },
-          apply: (pairing) => pairing.copyWith(
-            credentials: replaced(pairing, cipher),
-            sync: pairing.sync.withoutIncoming({name}),
-          ),
+          apply: (pairing) =>
+              pairing.copyWith(credentials: replaced(pairing, cipher)),
         );
         return;
       }
@@ -2307,13 +2396,11 @@ class AppController extends ChangeNotifier {
       await _signedSync(
         mailbox: mailbox,
         title: deviceL10n.promptSyncSend,
+        names: {name},
         prepare: (pairing) async => _draft(pairing, [
           await _changeFor(mailbox, credential.copyWith(type: type)),
         ]),
-        apply: (current) => retyped(
-          current,
-          CredentialShare.shared,
-        ).copyWith(sync: current.sync.withoutIncoming({name})),
+        apply: (current) => retyped(current, CredentialShare.shared),
       );
       return;
     }
@@ -2387,8 +2474,8 @@ class AppController extends ChangeNotifier {
         await _signedSync(
           mailbox: mailbox,
           title: deviceL10n.promptRenameCredential,
+          names: {oldName, newName},
           prepare: (pairing) async {
-            _rejectIncomingConflict(pairing, {newName});
             result = await reencrypt();
             return _draft(pairing, [
               SyncChange.delete(oldName),
@@ -2398,11 +2485,7 @@ class AppController extends ChangeNotifier {
               ),
             ]);
           },
-          apply: (current) => renamed(
-            current,
-            result,
-            CredentialShare.shared,
-          ).copyWith(sync: current.sync.withoutIncoming({oldName})),
+          apply: (current) => renamed(current, result, CredentialShare.shared),
         );
         return;
       }
@@ -2458,7 +2541,7 @@ class AppController extends ChangeNotifier {
     return future;
   }
 
-  Future<void> _doPruneExpiredAutoRules() async {
+  Future<void> _doPruneExpiredAutoRules() => _exclusive(() async {
     if (storageBlocked) {
       return;
     }
@@ -2513,13 +2596,13 @@ class AppController extends ChangeNotifier {
       }
     }
     _notify();
-  }
+  });
 
   Future<void> _updatePairing(
     String mailbox, {
     required StoredPairing Function(StoredPairing current) update,
     required bool deleteAutoKey,
-  }) async {
+  }) => _exclusive(() async {
     final index = _pairings.indexWhere((pairing) => pairing.mailbox == mailbox);
     if (index < 0) {
       throw const CredentialException('missingPairing');
@@ -2549,7 +2632,7 @@ class AppController extends ChangeNotifier {
       }
     }
     _notify();
-  }
+  });
 
   AutoRule? autoRuleFor(String mailbox, String name) {
     return pairingForMailbox(mailbox)?.credentialByName(name)?.autoRule;
@@ -2733,25 +2816,28 @@ class AppController extends ChangeNotifier {
     );
   }
 
-  Future<void> _invalidateDeliveredAutoKey(String mailbox) async {
-    final index = _pairings.indexWhere((pairing) => pairing.mailbox == mailbox);
-    if (index < 0) {
-      return;
-    }
-    final pairing = _pairings[index];
-    if (pairing.activeDeliveredAutoKey == null) {
-      return;
-    }
-    final next = List<StoredPairing>.of(_pairings);
-    next[index] = pairing.copyWith(clearDeliveredAutoKey: true);
-    _pairings = next;
-    try {
-      await _persist();
-    } catch (_) {
-      // En memoria ya quedó invalidada; sin reglas no se responde solo.
-    }
-    _notify();
-  }
+  Future<void> _invalidateDeliveredAutoKey(String mailbox) =>
+      _exclusive(() async {
+        final index = _pairings.indexWhere(
+          (pairing) => pairing.mailbox == mailbox,
+        );
+        if (index < 0) {
+          return;
+        }
+        final pairing = _pairings[index];
+        if (pairing.activeDeliveredAutoKey == null) {
+          return;
+        }
+        final next = List<StoredPairing>.of(_pairings);
+        next[index] = pairing.copyWith(clearDeliveredAutoKey: true);
+        _pairings = next;
+        try {
+          await _persist();
+        } catch (_) {
+          // En memoria ya quedó invalidada; sin reglas no se responde solo.
+        }
+        _notify();
+      });
 
   /// Deja en el registro del sistema solo un código corto de por qué no se
   /// entregó sola una solicitud; nunca nombres, valores ni identificadores.

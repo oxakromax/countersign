@@ -37,7 +37,7 @@ func TestSyncRoundTrip(t *testing.T) {
 	f := setup(t)
 	pcKey, phKey := x25519Key(t), x25519Key(t)
 	pcPub := f.pc.Public().(ed25519.PublicKey)
-	m, err := SealSyncPC(f.k, f.pc, f.mailbox, 7, pcKey.PublicKey().Bytes(), phKey.PublicKey().Bytes(), syncOps)
+	m, err := SealSyncPC(f.k, f.pc, f.mailbox, 7, 3, pcKey.PublicKey().Bytes(), phKey.PublicKey().Bytes(), syncOps)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -58,7 +58,7 @@ func TestSyncRoundTrip(t *testing.T) {
 		t.Fatal("otra clave abrió los valores")
 	}
 
-	m, err = f.phone.SealSync(8, phKey.PublicKey().Bytes(), pcKey.PublicKey().Bytes(), syncOps, true)
+	m, err = f.phone.SealSync(8, 3, phKey.PublicKey().Bytes(), pcKey.PublicKey().Bytes(), syncOps, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -70,7 +70,7 @@ func TestSyncRoundTrip(t *testing.T) {
 		t.Fatalf("%v %v", got, err)
 	}
 
-	greeting, err := SealSyncPC(f.k, f.pc, f.mailbox, 9, pcKey.PublicKey().Bytes(), nil, nil)
+	greeting, err := SealSyncPC(f.k, f.pc, f.mailbox, 9, 3, pcKey.PublicKey().Bytes(), nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -84,11 +84,11 @@ func TestSyncRejects(t *testing.T) {
 	pcKey, phKey := x25519Key(t), x25519Key(t)
 	key, to := phKey.PublicKey().Bytes(), pcKey.PublicKey().Bytes()
 	pcPub := f.pc.Public().(ed25519.PublicKey)
-	good, err := f.phone.SealSync(5, key, to, syncOps, true)
+	good, err := f.phone.SealSync(5, 3, key, to, syncOps, true)
 	if err != nil {
 		t.Fatal(err)
 	}
-	fromPC, err := SealSyncPC(f.k, f.pc, f.mailbox, 5, key, to, syncOps)
+	fromPC, err := SealSyncPC(f.k, f.pc, f.mailbox, 5, 3, key, to, syncOps)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -117,14 +117,14 @@ func TestSyncRejects(t *testing.T) {
 		t.Error("aceptó un número de orden cambiado")
 	}
 
-	unsigned, err := f.phone.SealSync(6, key, to, syncOps, false)
+	unsigned, err := f.phone.SealSync(6, 3, key, to, syncOps, false)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := OpenSyncFromPhone(f.k, f.spki, f.mailbox, unsigned); err == nil {
 		t.Error("aceptó valores sin huella")
 	}
-	onlyDelete, err := f.phone.SealSync(6, key, to, syncOps[1:2], false)
+	onlyDelete, err := f.phone.SealSync(6, 3, key, to, syncOps[1:2], false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -142,11 +142,11 @@ func TestSyncRejects(t *testing.T) {
 		"valor enorme": {{Op: SyncSet, Name: "a", Type: TypeSecret, Value: strings.Repeat("x", MaxValues)}},
 		"no es texto":  {{Op: SyncSet, Name: "a", Type: TypeSecret, Value: "\xff"}},
 	} {
-		if _, err := SealSyncPC(f.k, f.pc, f.mailbox, 5, key, to, ops); err == nil {
+		if _, err := SealSyncPC(f.k, f.pc, f.mailbox, 5, 3, key, to, ops); err == nil {
 			t.Errorf("%s: se aceptó", name)
 		}
 	}
-	if _, err := SealSyncPC(f.k, f.pc, f.mailbox, 5, key, nil, syncOps); err == nil {
+	if _, err := SealSyncPC(f.k, f.pc, f.mailbox, 5, 3, key, nil, syncOps); err == nil {
 		t.Error("aceptó cambios sin destinatario")
 	}
 }
@@ -156,7 +156,7 @@ func TestSyncRejects(t *testing.T) {
 func TestSyncValuesAreTiedToNames(t *testing.T) {
 	f := setup(t)
 	pcKey, phKey := x25519Key(t), x25519Key(t)
-	m, err := SealSyncPC(f.k, f.pc, f.mailbox, 7, pcKey.PublicKey().Bytes(), phKey.PublicKey().Bytes(), syncOps)
+	m, err := SealSyncPC(f.k, f.pc, f.mailbox, 7, 3, pcKey.PublicKey().Bytes(), phKey.PublicKey().Bytes(), syncOps)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -196,7 +196,7 @@ func TestSplitSyncOps(t *testing.T) {
 			t.Fatal("lote vacío")
 		}
 		total += len(b)
-		m, err := SealSyncPC(f.k, f.pc, f.mailbox, int64(i+1), key, key, b)
+		m, err := SealSyncPC(f.k, f.pc, f.mailbox, int64(i+1), 3, key, key, b)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -270,11 +270,11 @@ func TestSyncVectors(t *testing.T) {
 			Mailbox: mailbox, Root: B64(root), KSync: B64(k.Sync), PCSigPub: B64(pc.Public().(ed25519.PublicKey)), PhoneSPKI: B64(spki),
 			PCKeyPriv: B64(pcKey.Bytes()), PCKey: B64(pcPub), PhKeyPriv: B64(phKey.Bytes()), PhKey: B64(phPub),
 			Ops: syncOps, Values: []string{syncOps[0].Value, syncOps[2].Value},
-			Greeting:  must(sealSync(k, SyncFromPC, mailbox, 1, pcPub, nil, nil, x(0xB0), seq(1, 12), seq(2, 12), signPC)),
-			FromPC:    must(sealSync(k, SyncFromPC, mailbox, 2, pcPub, phPub, syncOps, x(0xB1), seq(3, 12), seq(4, 12), signPC)),
-			FromPhone: must(sealSync(k, SyncFromPhone, mailbox, 3, phPub, pcPub, syncOps, x(0xB2), seq(5, 12), seq(6, 12), signPh)),
-			PhoneDel:  must(sealSync(k, SyncFromPhone, mailbox, 4, phPub, pcPub, syncOps[1:2], x(0xB3), seq(7, 12), seq(8, 12), nil)),
-			BadNoSig:  must(sealSync(k, SyncFromPhone, mailbox, 5, phPub, pcPub, syncOps, x(0xB4), seq(9, 12), seq(10, 12), nil)),
+			Greeting:  must(sealSync(k, SyncFromPC, mailbox, 1, 0, pcPub, nil, nil, x(0xB0), seq(1, 12), seq(2, 12), signPC)),
+			FromPC:    must(sealSync(k, SyncFromPC, mailbox, 2, 1, pcPub, phPub, syncOps, x(0xB1), seq(3, 12), seq(4, 12), signPC)),
+			FromPhone: must(sealSync(k, SyncFromPhone, mailbox, 3, 2, phPub, pcPub, syncOps, x(0xB2), seq(5, 12), seq(6, 12), signPh)),
+			PhoneDel:  must(sealSync(k, SyncFromPhone, mailbox, 4, 3, phPub, pcPub, syncOps[1:2], x(0xB3), seq(7, 12), seq(8, 12), nil)),
+			BadNoSig:  must(sealSync(k, SyncFromPhone, mailbox, 5, 4, phPub, pcPub, syncOps, x(0xB4), seq(9, 12), seq(10, 12), nil)),
 		}
 		raw, _ := json.MarshalIndent(v, "", "  ")
 		if err := os.WriteFile(syncVectorsPath, append(raw, '\n'), 0o644); err != nil {
@@ -300,11 +300,11 @@ func TestSyncVectors(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if ops, err := b.OpenValues(phKey); err != nil || !reflect.DeepEqual(ops, syncOps) {
-		t.Fatal(ops, err)
+	if ops, err := b.OpenValues(phKey); err != nil || b.Seen != 1 || !reflect.DeepEqual(ops, syncOps) {
+		t.Fatal(b.Seen, ops, err)
 	}
 	b, err = OpenSyncFromPhone(k, spki, mailbox, v.FromPhone)
-	if err != nil {
+	if err != nil || b.Seen != 2 {
 		t.Fatal(err)
 	}
 	if ops, err := b.OpenValues(pcKey); err != nil || !reflect.DeepEqual(ops, syncOps) {

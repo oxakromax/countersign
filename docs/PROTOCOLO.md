@@ -195,7 +195,8 @@ celular está cifrada con la llave de credenciales, que exige huella. `R` no bas
 **Mensaje.** `{seq, nonce, box}`, en una dirección `dir`: `"pc"` (lo manda el PC) o `"phone"`. `seq` es
 `max(anterior + 1, hora en milisegundos)`.
 
-- `M` (JSON): `{"v":1, "seq", "key", "to", "ops":[{"op","name","type"}], "eph", "nonce", "ct"}`.
+- `M` (JSON): `{"v":1, "seq", "seen", "key", "to", "ops":[{"op","name","type"}], "eph", "nonce", "ct"}`.
+  - `seen`: último `seq` del otro lado que tenía guardado quien envía, o `0`.
   - `key`: clave pública X25519 de quien envía. `to`: la de quien recibe; `""` si aún no se conoce, y entonces `ops` es `[]`.
   - `ops`: hasta 32, sin nombres repetidos. `op` es `set` (`type` es `secret` o `text`) o `delete` (`type` es `""`).
   - `eph`, `nonce` y `ct` son `""` si no hay ningún `set`.
@@ -221,11 +222,17 @@ Si después llega otra `key` del PC (bóveda creada de nuevo), el celular no apl
 activarla otra vez. Ninguna credencial queda marcada como compartida hasta que la persona la marque de nuevo. Un
 emparejamiento nuevo empieza de cero.
 
-**Conflictos.** Gana el último cambio de cada nombre. Mientras un valor que mandó el PC espera la huella, el celular no deja
-compartir otro con el mismo nombre. Si al aprobar una solicitud se guarda un valor nuevo sobre una credencial compartida, el
-celular avisa que el PC tiene el anterior y ofrece enviarlo, con huella.
+**Conflictos.** Gana el último cambio de cada nombre, salvo que quien lo hizo no hubiera visto uno del otro lado:
 
-**Entrega.** Cada lado guarda lo que no pudo enviar y lo reintenta. El Worker conserva cada mensaje hasta que el otro lado lo
+- El PC no aplica un cambio del celular sobre un nombre que él agregó, cambió o borró después de `seen`, o que aún no le
+  manda. El suyo llega al celular, y ahí decide la persona.
+- Mientras un valor que mandó el PC espera la huella, el celular no deja compartir, reemplazar, renombrar ni cambiar de tipo la
+  compartida del mismo nombre, aunque el valor llegue con la huella ya abierta. Si la persona descarta el del PC, la suya queda
+  como desactualizada en el PC.
+- Si al aprobar una solicitud se guarda un valor nuevo sobre una credencial compartida, el celular avisa que el PC tiene el
+  anterior y ofrece enviarlo, con huella.
+
+**Entrega.** Cada lado guarda lo que no pudo enviar y lo reintenta. Solo confirma con `ack` lo que ya escribió en su disco. El Worker conserva cada mensaje hasta que el otro lado lo
 confirma con `ack`. Para gastar pocas llamadas:
 
 - Los cambios del PC llegan al celular dentro del push de FCM cuando caben (3.600 caracteres) y no hay otro sin confirmar. Si
@@ -234,6 +241,7 @@ confirma con `ack`. Para gastar pocas llamadas:
 - El PC no consulta cada cierto tiempo: sincroniza al abrir la bóveda, 2 s después de un cambio, al volver a la app de
   escritorio si pasó más de 1 minuto, o cuando una respuesta trae `"sync":true`. Mientras espera la activación o tras un
   error reintenta cada vez más espaciado, hasta 7 veces.
+- Si el Worker rechaza un envío del celular, este lo reintenta a los 30 s y luego cada vez más espaciado, hasta 15 minutos.
 
 ## Aprobación en el escritorio (local, fuera del protocolo)
 

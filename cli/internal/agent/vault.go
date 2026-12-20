@@ -41,6 +41,8 @@ type vaultEntryJSON struct {
 	// Sync is syncSent, syncSkip or empty while the phone does not have this
 	// value yet.
 	Sync string `json:"sync,omitempty"`
+	// SyncSeq is the batch that took it there; 0 if it came from the phone.
+	SyncSeq int64 `json:"syncSeq,omitempty"`
 }
 
 // vaultData is what the vault file encrypts. Version 1 was only the list of
@@ -416,9 +418,9 @@ func (v *vaultStore) Remove(names ...string) error {
 			if i < 0 {
 				return ErrNotFound
 			}
-			sent := data.Entries[i].Sync == syncSent
 			data.remove(name)
-			if sent {
+			// Even if this value was not sent, the phone may have an older one.
+			if data.Sync != nil && len(data.Sync.Phone) > 0 {
 				data.Deleted = append(data.Deleted, name)
 			}
 		}

@@ -215,7 +215,9 @@ func (y *syncer) exchange(ctx context.Context) error {
 				return nil
 			}
 			ops = out
-			m, err := protocol.SealSyncPC(ident.Keys, ident.PCSig, cfg.Mailbox, d.Sync.nextSeq(y.srv.now()),
+			// The number is saved before sending, so that it is never reused.
+			d.Sync.Seq = d.Sync.nextSeq(y.srv.now())
+			m, err := protocol.SealSyncPC(ident.Keys, ident.PCSig, cfg.Mailbox, d.Sync.Seq, d.Sync.Ack,
 				d.Sync.key().PublicKey().Bytes(), d.Sync.Phone, ops)
 			message = &m
 			return err

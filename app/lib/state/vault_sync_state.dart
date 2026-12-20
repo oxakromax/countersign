@@ -107,7 +107,10 @@ class IncomingSync {
   final List<SyncOp> pending;
 
   /// Lo que queda sin los nombres indicados, o null si no queda nada.
-  IncomingSync? without(Set<String> names) {
+  IncomingSync? without(Set<String> names, {int? upTo}) {
+    if (upTo != null && message.seq > upTo) {
+      return this;
+    }
     final left = pending
         .where((op) => !names.contains(op.name))
         .toList(growable: false);
@@ -203,9 +206,10 @@ class PairingSync {
     incoming: incoming ?? this.incoming,
   );
 
-  PairingSync withoutIncoming(Set<String> names) => copyWith(
+  /// Con [upTo], solo lo que llegó hasta ese mensaje.
+  PairingSync withoutIncoming(Set<String> names, {int? upTo}) => copyWith(
     incoming: List<IncomingSync>.unmodifiable(
-      incoming.map((item) => item.without(names)).nonNulls,
+      incoming.map((item) => item.without(names, upTo: upTo)).nonNulls,
     ),
   );
 

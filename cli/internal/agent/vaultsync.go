@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/ecdh"
 	"crypto/rand"
+	"maps"
 	"slices"
 	"time"
 
@@ -28,6 +29,9 @@ type vaultSync struct {
 	// Seq is the last batch sent and Ack the last one received.
 	Seq int64 `json:"seq,omitempty"`
 	Ack int64 `json:"ack,omitempty"`
+	// Gone are deletions already sent, with their batch, until the phone shows
+	// it has seen them.
+	Gone map[string]int64 `json:"gone,omitempty"`
 }
 
 func (s *vaultSync) valid() bool {
@@ -91,9 +95,9 @@ func (d *vaultData) remove(name string) {
 
 // resetSent forgets what the phone has, so that everything is sent again.
 func (d *vaultData) resetSent() {
-	d.Deleted = nil
+	d.Deleted, d.Sync.Gone = nil, nil
 	for i := range d.Entries {
-		d.Entries[i].Sync = ""
+		d.Entries[i].Sync, d.Entries[i].SyncSeq = "", 0
 	}
 }
 
@@ -143,7 +147,6 @@ func (s *vaultSync) nextSeq(now time.Time) int64 { return max(s.Seq+1, now.UnixM
 // delivered records a batch the Worker accepted. The vault may have changed
 // meanwhile: only what is still the same counts as sent.
 func (d *vaultData) delivered(seq int64, ops []protocol.SyncOp) {
-	d.Sync.Seq = seq
 	if len(ops) == 0 {
 		d.Sync.Greeted = true
 		return
@@ -153,14 +156,27 @@ func (d *vaultData) delivered(seq int64, ops []protocol.SyncOp) {
 		switch {
 		case op.Op == protocol.SyncDelete:
 			d.forgetDeletion(op.Name)
+			if d.Sync.Gone == nil {
+				d.Sync.Gone = map[string]int64{}
+			}
+			d.Sync.Gone[op.Name] = seq
 		case i < 0: // deleted while it was being sent
 			if !slices.Contains(d.Deleted, op.Name) {
 				d.Deleted = append(d.Deleted, op.Name)
 			}
 		case d.Entries[i].Value == op.Value && d.Entries[i].Type == op.Type:
-			d.Entries[i].Sync = syncSent
+			d.Entries[i].Sync, d.Entries[i].SyncSeq = syncSent, seq
 		}
 	}
+}
+
+// newer tells whether this vault changed the name after what the phone had seen.
+// That change wins: the phone gets it, and there the person decides.
+func (d *vaultData) newer(name string, seen int64) bool {
+	if i := d.find(name); i >= 0 {
+		return d.Entries[i].Sync != syncSent || d.Entries[i].SyncSeq > seen
+	}
+	return slices.Contains(d.Deleted, name) || d.Sync.Gone[name] > seen
 }
 
 // receive applies a batch from the phone. One that cannot be verified is
@@ -192,12 +208,16 @@ func (d *vaultData) receive(k protocol.Keys, phoneSPKI []byte, m protocol.SyncMe
 		d.resetSent()
 	}
 	for _, op := range ops {
+		if d.newer(op.Name, batch.Seen) {
+			continue
+		}
 		if op.Op == protocol.SyncDelete {
 			d.remove(op.Name)
 			continue
 		}
 		d.set(vaultEntryJSON{Name: op.Name, Type: op.Type, Value: op.Value, Sync: syncSent})
 	}
+	maps.DeleteFunc(d.Sync.Gone, func(_ string, seq int64) bool { return seq <= batch.Seen })
 	return true
 }
 

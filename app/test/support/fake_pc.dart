@@ -20,10 +20,14 @@ class FakePcVault {
   Uint8List phoneKey = Uint8List(0);
   int _seq = 1000;
 
+  /// Último mensaje del celular que ya recibió.
+  int seen = 0;
+
   Future<SyncMessage> send(List<SyncChange> changes, {Uint8List? to}) async {
     final prepared = await prepareSync(
       mailbox: testMailbox,
       seq: ++_seq,
+      seen: seen,
       key: key.publicKey,
       to: to ?? phoneKey,
       changes: changes,
