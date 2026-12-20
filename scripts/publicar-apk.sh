@@ -1,0 +1,58 @@
+#!/usr/bin/env bash
+# Publica el APK firmado en https://vistobueno.slimes.dev (bucket R2 del Worker).
+#
+#   scripts/publicar-apk.sh [ruta.apk]
+#
+# Sin ruta usa el APK arm64 de `scripts/llave-firma.sh compilar`. No publica nada que
+# no esté firmado con la llave de Visto Bueno. Primero sube el APK y al final
+# `publicado.json`, que es lo que lo deja vigente.
+set -euo pipefail
+
+PAQUETE="dev.oxakromax.vistobueno"
+# Certificado de la llave guardada en Bitwarden (es público: va dentro de cada APK).
+CERT="6c61feb975e3610375847386bf5224e579db3d1b23643ef9bec4ac109919af5b"
+BUCKET="vistobueno-descargas"
+SITIO="https://vistobueno.slimes.dev"
+
+raiz="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+apk="$(realpath "${1:-$raiz/app/build/app/outputs/flutter-apk/app-arm64-v8a-release.apk}")"
+[ -f "$apk" ] || { echo "No existe $apk. Compila antes con scripts/llave-firma.sh compilar." >&2; exit 1; }
+
+sdk="${ANDROID_HOME:-$HOME/Android/Sdk}"
+herramientas="$(find "$sdk/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)"
+[ -x "$herramientas/aapt2" ] || { echo "Faltan las build-tools de Android en $sdk." >&2; exit 1; }
+
+certs="$("$herramientas/apksigner" verify --print-certs "$apk" 2>/dev/null |
+  sed -n 's/^.*certificate SHA-256 digest: //p' | sort -u)"
+[ "$certs" = "$CERT" ] || { echo "El APK no está firmado con la llave de Visto Bueno; no lo publico." >&2; exit 1; }
+
+datos="$("$herramientas/aapt2" dump badging "$apk")"
+campo() { sed -n "s/^package:.* $1='\([^']*\)'.*/\1/p" <<<"$datos"; }
+[ "$(sed -n "s/^package: name='\([^']*\)'.*/\1/p" <<<"$datos")" = "$PAQUETE" ] ||
+  { echo "El APK no es $PAQUETE." >&2; exit 1; }
+grep -q "^application-debuggable" <<<"$datos" && { echo "El APK es de depuración; no lo publico." >&2; exit 1; }
+grep -q "^native-code: 'arm64-v8a'$" <<<"$datos" || { echo "El APK no es solo arm64-v8a." >&2; exit 1; }
+
+version="$(campo versionName)"
+codigo="$(campo versionCode)"
+sha="$(sha256sum "$apk" | cut -d' ' -f1)"
+tamano="$(stat -c %s "$apk")"
+clave="vistobueno-$version-$codigo-${sha:0:8}.apk"
+
+tmp="$(mktemp -d)"
+trap 'rm -rf "$tmp"' EXIT
+python3 -I -c 'import json,sys
+k,v,c,n,s,cert=sys.argv[1:]
+print(json.dumps(dict(key=k,version=v,versionCode=int(c),size=int(n),sha256=s,certSha256=cert)))' \
+  "$clave" "$version" "$codigo" "$tamano" "$sha" "$CERT" > "$tmp/publicado.json"
+
+cd "$raiz/worker"
+export WRANGLER_HIDE_BANNER=true
+npx wrangler r2 object put "$BUCKET/$clave" --remote --file "$apk" \
+  --content-type application/vnd.android.package-archive
+npx wrangler r2 object put "$BUCKET/publicado.json" --remote --file "$tmp/publicado.json" \
+  --content-type application/json
+
+bajado="$(curl -fsS "$SITIO/vistobueno.apk" | sha256sum | cut -d' ' -f1)"
+[ "$bajado" = "$sha" ] || { echo "Lo que entrega $SITIO no coincide con el APK subido." >&2; exit 1; }
+echo "Publicada la versión $version ($codigo) en $SITIO"

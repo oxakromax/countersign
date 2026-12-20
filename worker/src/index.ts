@@ -1,4 +1,5 @@
 import { constantTimeEqual, hashToken, randomToken, sha256Bytes } from "./crypto";
+import { handleInstall, isInstallPath } from "./install";
 import {
   IP_RATE_LIMIT_PERIOD_SECONDS,
   MAX_BODY_BYTES,
@@ -465,6 +466,18 @@ export async function handleFetch(request: Request, env: Env): Promise<Response>
       return errorResponse(413, "payload_too_large");
     }
     const url = new URL(request.url);
+    if (isInstallPath(url.pathname)) {
+      routeName = "install";
+      if (request.method !== "GET" && request.method !== "HEAD") {
+        return errorResponse(405, "method_not_allowed", { allow: "GET, HEAD" });
+      }
+      if (!(await allowByIp(request, env))) {
+        return errorResponse(429, "rate_limited", {
+          "retry-after": String(IP_RATE_LIMIT_PERIOD_SECONDS),
+        });
+      }
+      return await handleInstall(request, env, buildHeaders());
+    }
     const match = matchRoute(request.method, url.pathname);
     if (!match.ok) {
       if (match.status === 405) {

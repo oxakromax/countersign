@@ -5,7 +5,9 @@
   "main": "src/index.ts",
   "compatibility_date": "2026-08-01",
   "compatibility_flags": ["enable_request_signal"],
+  // La dirección workers.dev sigue activa para emparejamientos anteriores al dominio propio.
   "workers_dev": true,
+  "routes": [{ "pattern": "vistobueno.slimes.dev", "custom_domain": true }],
   "preview_urls": false,
   "observability": {
     "enabled": true,
@@ -27,6 +29,12 @@
         "limit": 300,
         "period": 60
       }
+    }
+  ],
+  "r2_buckets": [
+    {
+      "binding": "DOWNLOADS",
+      "bucket_name": "vistobueno-descargas"
     }
   ],
   "durable_objects": {

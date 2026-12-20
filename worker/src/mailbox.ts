@@ -26,6 +26,8 @@ export interface Env {
   MAILBOX: DurableObjectNamespace<Mailbox>;
   ENROLL_LIMITER: DurableObjectNamespace<EnrollLimiter>;
   IP_RATE_LIMITER?: RateLimit;
+  /** APK publicados y `publicado.json`. Solo lo lee la página de instalación. */
+  DOWNLOADS?: R2Bucket;
   ENROLL_TOKEN?: string;
   FCM_SERVICE_ACCOUNT?: string;
 }
