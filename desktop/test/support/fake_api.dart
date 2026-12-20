@@ -1,5 +1,26 @@
+import 'dart:async';
+
 import 'package:countersign_desktop/agent/agent_api.dart';
 import 'package:countersign_desktop/agent/models.dart';
+import 'package:countersign_desktop/agent/pairing.dart';
+
+class FakePairing implements PairingConnection {
+  final StreamController<PairingProgress> events =
+      StreamController<PairingProgress>();
+  final List<String> codes = <String>[];
+  bool closed = false;
+
+  @override
+  Stream<PairingProgress> get progress => events.stream;
+
+  @override
+  void sendCode(String code) => codes.add(code);
+
+  @override
+  Future<void> close() async {
+    closed = true;
+  }
+}
 
 class FakeAgentApi implements AgentApi {
   AgentStatus statusValue = const AgentStatus.empty();
@@ -14,6 +35,8 @@ class FakeAgentApi implements AgentApi {
   Object? vaultAddError;
   Object? vaultRemoveError;
   Object? decideError;
+  Object? pairError;
+  final List<FakePairing> pairings = <FakePairing>[];
 
   final List<String> calls = <String>[];
   String? lastPin;
@@ -128,5 +151,17 @@ class FakeAgentApi implements AgentApi {
     if (error != null) {
       throw error;
     }
+  }
+
+  @override
+  Future<PairingConnection> pair() async {
+    calls.add('pair');
+    final error = pairError;
+    if (error != null) {
+      throw error;
+    }
+    final pairing = FakePairing();
+    pairings.add(pairing);
+    return pairing;
   }
 }

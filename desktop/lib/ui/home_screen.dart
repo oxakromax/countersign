@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../agent/models.dart';
 import '../state/csign_controller.dart';
 import 'common.dart';
+import 'pairing_card.dart';
 import 'theme.dart';
 import 'vault_view.dart';
 
@@ -340,6 +341,17 @@ class _HomeScreenState extends State<HomeScreen> {
                   ),
                 ),
               ],
+              if (controller.status.paired ?? false) ...[
+                const SizedBox(height: CsSpace.s6),
+                Text(
+                  controller.status.phone.isEmpty
+                      ? 'Emparejado con un celular.'
+                      : 'Emparejado con '
+                            '«${escapeUntrusted(controller.status.phone)}».',
+                  key: const ValueKey('paired-status'),
+                  style: CsType.secondary.copyWith(color: colors.secondary),
+                ),
+              ],
               const SizedBox(height: CsSpace.s14),
               Divider(height: 1, color: colors.line),
               const SizedBox(height: CsSpace.s14),
@@ -379,6 +391,10 @@ class _HomeScreenState extends State<HomeScreen> {
           ),
         ),
         const SizedBox(height: CsSpace.s16),
+        if (controller.showPairing) ...[
+          PairingCard(controller: controller),
+          const SizedBox(height: CsSpace.s16),
+        ],
         if (controller.vaultOpen)
           OutlinedButton.icon(
             key: const ValueKey('lock-button'),

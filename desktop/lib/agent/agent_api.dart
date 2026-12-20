@@ -1,4 +1,5 @@
 import 'models.dart';
+import 'pairing.dart';
 
 /// Órdenes puntuales que entiende `csign agente`. Cada una abre su propia
 /// conexión al socket Unix.
@@ -28,4 +29,8 @@ abstract interface class AgentApi {
     required bool approved,
     required List<String> values,
   });
+
+  /// Empieza a emparejar un celular. A diferencia de las demás órdenes, su
+  /// conexión queda abierta hasta que termina o se cancela.
+  Future<PairingConnection> pair();
 }

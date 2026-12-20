@@ -34,16 +34,24 @@ class AgentStatus {
     required this.vaultOpen,
     required this.remembered,
     required this.saved,
+    this.paired,
+    this.phone = '',
   });
 
   const AgentStatus.empty()
     : vaultOpen = false,
       remembered = 0,
-      saved = const <String>[];
+      saved = const <String>[],
+      paired = null,
+      phone = '';
 
   final bool vaultOpen;
   final int remembered;
   final List<String> saved;
+
+  /// `null` mientras no se sabe: agente caído o anterior a este dato.
+  final bool? paired;
+  final String phone;
 
   AgentStatus copyWith({
     bool? vaultOpen,
@@ -54,6 +62,8 @@ class AgentStatus {
       vaultOpen: vaultOpen ?? this.vaultOpen,
       remembered: remembered ?? this.remembered,
       saved: saved ?? this.saved,
+      paired: paired,
+      phone: phone,
     );
   }
 
@@ -62,6 +72,8 @@ class AgentStatus {
     final vaultOpen = map['vaultOpen'];
     final remembered = map['remembered'];
     final saved = map['saved'];
+    final paired = map['paired'];
+    final phone = map['phone'];
     if (vaultOpen is! bool) {
       throw const FormatException('status.vaultOpen');
     }
@@ -70,6 +82,12 @@ class AgentStatus {
     }
     if (saved is! List) {
       throw const FormatException('status.saved');
+    }
+    if (paired is! bool?) {
+      throw const FormatException('status.paired');
+    }
+    if (phone is! String?) {
+      throw const FormatException('status.phone');
     }
     final names = <String>[];
     for (final item in saved) {
@@ -82,6 +100,8 @@ class AgentStatus {
       vaultOpen: vaultOpen,
       remembered: remembered,
       saved: List<String>.unmodifiable(names),
+      paired: paired,
+      phone: phone ?? '',
     );
   }
 }

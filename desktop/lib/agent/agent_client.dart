@@ -5,6 +5,7 @@ import 'dart:typed_data';
 
 import 'agent_api.dart';
 import 'models.dart';
+import 'pairing.dart';
 
 /// Ruta del socket del agente en la sesión gráfica del usuario.
 String defaultAgentSocketPath() {
@@ -18,13 +19,19 @@ String defaultAgentSocketPath() {
 /// Cliente del socket Unix de `csign agente`: JSON por líneas, una orden por
 /// conexión. Los errores solo llevan un código corto; nunca el cuerpo crudo.
 class AgentClient implements AgentApi {
-  AgentClient({String? socketPath, this.timeout = const Duration(seconds: 10)})
-    : socketPath = socketPath ?? defaultAgentSocketPath();
+  AgentClient({
+    String? socketPath,
+    this.timeout = const Duration(seconds: 10),
+    this.pairTimeout = const Duration(seconds: 60),
+  }) : socketPath = socketPath ?? defaultAgentSocketPath();
 
   static const int _maxResponseBytes = 1024 * 1024;
 
   final String socketPath;
   final Duration timeout;
+
+  /// Emparejar primero crea el buzón en el servidor, que puede reintentar.
+  final Duration pairTimeout;
 
   Future<Socket> _connect() async {
     try {
@@ -204,5 +211,10 @@ class AgentClient implements AgentApi {
       'approved': approved,
       'values': values,
     });
+  }
+
+  @override
+  Future<PairingConnection> pair() async {
+    return SocketPairing.start(await _connect(), timeout: pairTimeout);
   }
 }

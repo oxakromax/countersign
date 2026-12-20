@@ -5,6 +5,30 @@ import 'package:flutter/foundation.dart';
 import '../agent/agent_api.dart';
 import '../agent/agent_watch.dart';
 import '../agent/models.dart';
+import '../agent/pairing.dart';
+
+/// Lo que muestra la tarjeta de emparejamiento.
+sealed class PairingView {
+  const PairingView();
+}
+
+final class PairingIdle extends PairingView {
+  const PairingIdle();
+}
+
+final class PairingStarting extends PairingView {
+  const PairingStarting();
+}
+
+final class PairingChecking extends PairingView {
+  const PairingChecking();
+}
+
+final class PairingShowing extends PairingView {
+  const PairingShowing(this.progress);
+
+  final PairingProgress progress;
+}
 
 /// Estado de la app: refleja lo que dice el agente y guarda solo en memoria
 /// las solicitudes pendientes y sus resultados recientes.
@@ -34,6 +58,13 @@ class CsignController extends ChangeNotifier {
   String? _activeRequestId;
   List<VaultEntry> _entries = const <VaultEntry>[];
   bool _vaultBusy = false;
+  PairingView _pairing = const PairingIdle();
+  PairingConnection? _pairingConnection;
+  StreamSubscription<PairingProgress>? _pairingSubscription;
+  int _pairingAttempts = 0;
+
+  /// Cambia con cada intento: lo que llegue de uno anterior se descarta.
+  int _pairingRun = 0;
 
   bool get agentOnline => _agentOnline;
 
@@ -42,6 +73,15 @@ class CsignController extends ChangeNotifier {
   bool get vaultOpen => _status.vaultOpen;
 
   int get remembered => _status.remembered;
+
+  PairingView get pairing => _pairing;
+
+  /// Intentos que dio el agente al empezar a pedir el código.
+  int get pairingAttempts => _pairingAttempts;
+
+  /// La tarjeta sigue a la vista hasta cerrarla, aunque ya haya emparejado.
+  bool get showPairing =>
+      (_agentOnline && _status.paired == false) || _pairing is! PairingIdle;
 
   List<VaultEntry> get entries => List<VaultEntry>.unmodifiable(_entries);
 
@@ -325,8 +365,69 @@ class CsignController extends ChangeNotifier {
     resolveRequest(id, approved ? 'approved' : 'denied');
   }
 
+  Future<void> startPairing() async {
+    _dropPairing();
+    final run = _pairingRun;
+    _setPairing(const PairingStarting());
+    try {
+      final connection = await api.pair();
+      if (run != _pairingRun) {
+        unawaited(connection.close());
+        return;
+      }
+      _pairingConnection = connection;
+      _pairingSubscription = connection.progress.listen((progress) {
+        if (run != _pairingRun) {
+          return;
+        }
+        if (progress is PairingCode && _pairingAttempts == 0) {
+          _pairingAttempts = progress.left;
+        }
+        _setPairing(PairingShowing(progress));
+      });
+    } on Object catch (error) {
+      if (run == _pairingRun) {
+        final code = error is AgentException ? error.code : 'internal';
+        _setPairing(PairingShowing(PairingFailed(code)));
+      }
+    }
+  }
+
+  void sendPairingCode(String code) {
+    final connection = _pairingConnection;
+    if (connection == null) {
+      return;
+    }
+    _setPairing(const PairingChecking());
+    connection.sendCode(code);
+  }
+
+  /// Cancela el emparejamiento en curso o cierra la tarjeta si ya terminó.
+  void cancelPairing() {
+    _dropPairing();
+    _setPairing(const PairingIdle());
+  }
+
+  void _setPairing(PairingView view) {
+    _pairing = view;
+    notifyListeners();
+  }
+
+  void _dropPairing() {
+    _pairingRun += 1;
+    _pairingAttempts = 0;
+    unawaited(_pairingSubscription?.cancel());
+    _pairingSubscription = null;
+    final connection = _pairingConnection;
+    _pairingConnection = null;
+    if (connection != null) {
+      unawaited(connection.close());
+    }
+  }
+
   @override
   void dispose() {
+    _dropPairing();
     _watchSubscription?.cancel();
     final watcher = watch;
     if (watcher != null) {
