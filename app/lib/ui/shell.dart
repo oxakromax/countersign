@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../l10n/l10n.dart';
 import '../state/app_controller.dart';
 import 'credentials_screen.dart';
 import 'home_screen.dart';
@@ -21,6 +22,7 @@ class _MainShellState extends State<MainShell> {
   @override
   Widget build(BuildContext context) {
     final colors = CsColors.of(context);
+    final l10n = context.l10n;
     return Scaffold(
       backgroundColor: colors.background,
       body: switch (_index) {
@@ -49,21 +51,21 @@ class _MainShellState extends State<MainShell> {
             _index = value;
           });
         },
-        destinations: const [
+        destinations: [
           NavigationDestination(
-            key: ValueKey('nav-solicitudes'),
-            icon: Icon(Icons.list),
-            label: 'Solicitudes',
+            key: const ValueKey('nav-solicitudes'),
+            icon: const Icon(Icons.list),
+            label: l10n.shellRequests,
           ),
           NavigationDestination(
-            key: ValueKey('nav-credenciales'),
-            icon: Icon(Icons.key),
-            label: 'Credenciales',
+            key: const ValueKey('nav-credenciales'),
+            icon: const Icon(Icons.key),
+            label: l10n.shellCredentials,
           ),
           NavigationDestination(
-            key: ValueKey('nav-pc'),
-            icon: Icon(Icons.computer),
-            label: 'PC',
+            key: const ValueKey('nav-pc'),
+            icon: const Icon(Icons.computer),
+            label: l10n.shellPc,
           ),
         ],
       ),

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../l10n/l10n.dart';
 import '../state/app_controller.dart';
 import '../state/stored_state.dart';
 import 'common.dart';
@@ -28,26 +29,23 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   Future<void> _confirmUnpair(StoredPairing pairing) async {
+    final l10n = context.l10n;
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialogContext) {
         return AlertDialog(
           scrollable: true,
-          title: const Text('¿Desemparejar este PC?'),
-          content: const Text(
-            'Se borrarán los datos de emparejamiento y las credenciales '
-            'guardadas de este PC en este teléfono. Tendrás que volver a '
-            'escanear el QR para usar este PC.',
-          ),
+          title: Text(l10n.settingsUnpairTitle),
+          content: Text(l10n.settingsUnpairMessage),
           actions: [
             TextButton(
               onPressed: () => Navigator.of(dialogContext).pop(false),
-              child: const Text('Cancelar'),
+              child: Text(l10n.settingsCancel),
             ),
             FilledButton(
               key: const ValueKey('confirm-unpair-button'),
               onPressed: () => Navigator.of(dialogContext).pop(true),
-              child: const Text('Desemparejar'),
+              child: Text(l10n.settingsUnpairButton),
             ),
           ],
         );
@@ -64,7 +62,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
-            remoteOk ? 'PC desemparejado.' : 'Desemparejado en este teléfono; no se pudo avisar al servidor.',
+            remoteOk ? l10n.settingsUnpairedOk : l10n.settingsUnpairedLocalOnly,
           ),
         ),
       );
@@ -75,11 +73,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(switch (error.code) {
-            'stateUnavailable' =>
-              'No se pudieron leer los datos guardados. No se desemparejó.',
-            'keyDeleteFailed' => 'No se pudieron borrar las llaves del teléfono. El PC no se desemparejó.',
-            _ =>
-              'No se pudo guardar en este teléfono. El PC no se desemparejó.',
+            'stateUnavailable' => l10n.settingsUnpairStateUnavailable,
+            'keyDeleteFailed' => l10n.settingsUnpairKeyDeleteFailed,
+            _ => l10n.settingsUnpairFailed,
           }),
         ),
       );
@@ -87,22 +83,19 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   Future<void> _checkPending(PendingPairing pending) async {
+    final l10n = context.l10n;
     try {
       final outcome = await controller.checkPendingPairing(pending);
       if (!mounted) {
         return;
       }
       final message = switch (outcome) {
-        PairingCheckOutcome.confirmed => 'Emparejamiento confirmado.',
-        PairingCheckOutcome.pending =>
-          'El PC todavía no confirma. Revisa que escribiste el código.',
-        PairingCheckOutcome.offline =>
-          'No se pudo comprobar. Revisa la conexión e inténtalo de nuevo.',
-        PairingCheckOutcome.gone => 'El emparejamiento ya no existe en el servidor. Bórralo de este teléfono.',
-        PairingCheckOutcome.expired =>
-          'El emparejamiento venció. Bórralo y genera otro código en el PC.',
-        PairingCheckOutcome.failed =>
-          'No se pudo comprobar el emparejamiento. Inténtalo de nuevo.',
+        PairingCheckOutcome.confirmed => l10n.settingsPairingConfirmed,
+        PairingCheckOutcome.pending => l10n.settingsPairingStillPending,
+        PairingCheckOutcome.offline => l10n.settingsCheckFailedOffline,
+        PairingCheckOutcome.gone => l10n.settingsPairingGone,
+        PairingCheckOutcome.expired => l10n.settingsPairingExpired,
+        PairingCheckOutcome.failed => l10n.settingsCheckPairingFailed,
       };
       ScaffoldMessenger.of(context)
           .showSnackBar(SnackBar(content: Text(message)));
@@ -114,8 +107,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
         SnackBar(
           content: Text(
             error.code == 'secureStore'
-                ? 'No se pudo guardar el emparejamiento. Inténtalo de nuevo.'
-                : 'No se pudo comprobar el emparejamiento. Inténtalo de nuevo.',
+                ? l10n.settingsSavePairingFailed
+                : l10n.settingsCheckPairingFailed,
           ),
         ),
       );
@@ -123,25 +116,24 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   Future<void> _confirmDeletePending(PendingPairing pending) async {
+    final l10n = context.l10n;
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
         scrollable: true,
-        title: const Text('¿Borrar emparejamiento sin confirmar?'),
+        title: Text(l10n.settingsDeletePendingTitle),
         content: Text(
-          'Se borrará de este teléfono el emparejamiento con '
-          '${escapeUntrusted(pending.pcName)} y se intentará borrar el buzón '
-          'en el servidor.',
+          l10n.settingsDeletePendingMessage(escapeUntrusted(pending.pcName)),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(dialogContext).pop(false),
-            child: const Text('Cancelar'),
+            child: Text(l10n.settingsCancel),
           ),
           FilledButton(
             key: const ValueKey('confirm-delete-pending-pairing-button'),
             onPressed: () => Navigator.of(dialogContext).pop(true),
-            child: const Text('Borrar'),
+            child: Text(l10n.settingsDelete),
           ),
         ],
       ),
@@ -160,9 +152,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
           SnackBar(
             content: Text(
               remoteOk
-                  ? 'Se borró el emparejamiento sin confirmar.'
-                  : 'Se borraron los datos en este teléfono, pero no se pudo '
-                        'avisar al servidor. Cancela también en el PC.',
+                  ? l10n.settingsPendingDeleted
+                  : l10n.settingsPendingDeletedLocalOnly,
             ),
           ),
         );
@@ -173,11 +164,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(switch (error.code) {
-            'stateUnavailable' =>
-              'No se pudieron leer los datos guardados. No se borró.',
-            'keyDeleteFailed' =>
-              'No se pudieron borrar las llaves del teléfono. No se borró.',
-            _ => 'No se pudo borrar en este teléfono. No se canceló el emparejamiento.',
+            'stateUnavailable' => l10n.settingsDeleteStateUnavailable,
+            'keyDeleteFailed' => l10n.settingsDeleteKeyDeleteFailed,
+            _ => l10n.settingsDeleteFailed,
           }),
         ),
       );
@@ -190,10 +179,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
       listenable: controller,
       builder: (context, _) {
         final colors = CsColors.of(context);
+        final l10n = context.l10n;
         return Scaffold(
           appBar: AppBar(
             title: Text(
-              controller.requiresRepair ? 'Vuelve a emparejar' : 'PC',
+              controller.requiresRepair
+                  ? l10n.settingsPairAgain
+                  : l10n.settingsTitlePc,
             ),
           ),
           body: controller.requiresRepair
@@ -202,14 +194,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   padding: const EdgeInsets.all(CsSpace.screenPadding),
                   children: [
                     Text(
-                      'Los datos de cada emparejamiento y sus credenciales '
-                      'viven solo en este celular.',
+                      l10n.settingsIntro,
                       style: CsType.secondary.copyWith(color: colors.secondary),
                     ),
                     const SizedBox(height: CsSpace.s16),
                     if (controller.pendingPairings.isNotEmpty) ...[
                       Text(
-                        'Emparejamientos sin confirmar',
+                        l10n.settingsPendingPairingsTitle,
                         style: CsType.label.copyWith(
                           color: colors.text,
                           fontWeight: FontWeight.w700,
@@ -243,8 +234,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                 ),
                                 const SizedBox(height: CsSpace.s4),
                                 Text(
-                                  'Sin confirmar. Escribe el código en el PC o '
-                                  'comprueba si ya lo aceptó.',
+                                  l10n.settingsPendingPairingHint,
                                   style: CsType.secondary.copyWith(
                                     color: colors.secondary,
                                   ),
@@ -266,7 +256,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                         'check-pending-${pending.mailbox}',
                                       ),
                                       onPressed: () => _checkPending(pending),
-                                      child: const Text('Comprobar'),
+                                      child: Text(l10n.settingsCheckButton),
                                     ),
                                     OutlinedButton(
                                       key: ValueKey(
@@ -274,7 +264,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                       ),
                                       onPressed: () =>
                                           _confirmDeletePending(pending),
-                                      child: const Text('Borrar'),
+                                      child: Text(l10n.settingsDelete),
                                     ),
                                   ],
                                 ),
@@ -294,7 +284,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                 const SizedBox(width: CsSpace.s12),
                                 Expanded(
                                   child: Text(
-                                    'No hay PCs emparejados',
+                                    l10n.settingsNoPairedPcs,
                                     style: CsType.title.copyWith(
                                       color: colors.text,
                                     ),
@@ -304,7 +294,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                             ),
                             const SizedBox(height: CsSpace.s8),
                             Text(
-                              'Empareja un PC escaneando su código QR.',
+                              l10n.settingsPairPcHint,
                               style: CsType.body.copyWith(
                                 color: colors.secondary,
                               ),
@@ -313,7 +303,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                             FilledButton.icon(
                               onPressed: _openPairing,
                               icon: const Icon(Icons.qr_code_scanner),
-                              label: const Text('Emparejar PC'),
+                              label: Text(l10n.settingsPairPcButton),
                             ),
                           ],
                         ),
@@ -353,7 +343,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                   key: ValueKey('unpair-${pairing.mailbox}'),
                                   onPressed: () => _confirmUnpair(pairing),
                                   icon: const Icon(Icons.link_off),
-                                  label: const Text('Desemparejar'),
+                                  label: Text(l10n.settingsUnpairButton),
                                 ),
                               ],
                             ),
@@ -365,7 +355,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         child: FilledButton.tonalIcon(
                           onPressed: _openPairing,
                           icon: const Icon(Icons.add),
-                          label: const Text('Emparejar otro PC'),
+                          label: Text(l10n.settingsPairAnotherPc),
                         ),
                       ),
                     ],
