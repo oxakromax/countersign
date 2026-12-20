@@ -1,0 +1,15 @@
+{
+  "@@locale": "es",
+  "appLoading": "Cargando Countersign",
+  "appRequestCheckFailed": "No se pudo comprobar la solicitud. Revisa la conexión.",
+  "appRequestGone": "La solicitud ya no está disponible (venció o ya se respondió).",
+  "momentToday": "hoy a las {time}",
+  "@momentToday": {"placeholders": {"time": {"type": "String"}}},
+  "momentTomorrow": "mañana a las {time}",
+  "@momentTomorrow": {"placeholders": {"time": {"type": "String"}}},
+  "momentDate": "el {date} a las {time}",
+  "@momentDate": {"placeholders": {"date": {"type": "String"}, "time": {"type": "String"}}},
+  "credentialsAutoForever": "Entrega sin preguntar, hasta que la quites",
+  "credentialsAutoUntil": "Entrega sin preguntar hasta {moment}",
+  "@credentialsAutoUntil": {"placeholders": {"moment": {"type": "String"}}}
+}

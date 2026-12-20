@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../l10n/l10n.dart';
 import '../protocol/protocol.dart'
     show inputTypeSecret, inputTypeText, isValidCredentialName;
 import '../state/app_controller.dart';
@@ -382,7 +383,8 @@ class _CredentialRow extends StatelessWidget {
                           color: colors.secondary,
                         ),
                       ),
-                      if (_autoRuleLabel(credential) case final label?) ...[
+                      if (_autoRuleLabel(context, credential)
+                          case final label?) ...[
                         const SizedBox(height: CsSpace.s4),
                         Row(
                           key: ValueKey(
@@ -854,21 +856,20 @@ class _RenameCredentialDialogState extends State<_RenameCredentialDialog> {
 }
 
 /// Texto de la regla automática vigente, o null si no hay.
-String? _autoRuleLabel(StoredCredential credential) {
+String? _autoRuleLabel(BuildContext context, StoredCredential credential) {
   final rule = credential.autoRule;
   if (rule == null) {
     return null;
   }
   final expiresAt = rule.expiresAt;
   if (expiresAt == null) {
-    return 'Entrega sin preguntar, hasta que la quites';
+    return context.l10n.credentialsAutoForever;
   }
   final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
   if (!rule.isActiveAt(now)) {
     return null;
   }
-  final t = DateTime.fromMillisecondsSinceEpoch(expiresAt * 1000);
-  final hh = t.hour.toString().padLeft(2, '0');
-  final mm = t.minute.toString().padLeft(2, '0');
-  return 'Entrega sin preguntar hasta las $hh:$mm';
+  return context.l10n.credentialsAutoUntil(
+    context.formatMoment(DateTime.fromMillisecondsSinceEpoch(expiresAt * 1000)),
+  );
 }

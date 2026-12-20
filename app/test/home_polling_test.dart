@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:countersign/l10n/l10n.dart';
 import 'package:countersign/protocol/protocol.dart';
 import 'package:countersign/services/connectivity_service.dart';
 import 'package:countersign/state/app_controller.dart';
@@ -128,6 +129,9 @@ Future<void> pumpHome(
   await tester.pumpWidget(
     MaterialApp(
       theme: buildCsTheme(Brightness.light),
+      locale: const Locale('es'),
+      supportedLocales: AppLocalizations.supportedLocales,
+      localizationsDelegates: AppLocalizations.localizationsDelegates,
       home: HomeScreen(controller: h.controller, connectivity: connectivity),
     ),
   );

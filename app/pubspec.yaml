@@ -21,6 +21,7 @@ dependencies:
   pointycastle: ^4.0.0
   countersign_security:
     path: packages/countersign_security
+  intl: any
 
 dev_dependencies:
   flutter_test:
@@ -28,6 +29,7 @@ dev_dependencies:
   flutter_lints: ^6.0.0
 
 flutter:
+  generate: true
   uses-material-design: true
   fonts:
     - family: Roboto

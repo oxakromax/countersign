@@ -2,8 +2,8 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:countersign/l10n/l10n.dart';
 import 'package:countersign/protocol/protocol.dart';
 import 'package:countersign/services/security_service.dart';
 import 'package:countersign/services/worker_client.dart';
@@ -170,9 +170,9 @@ Future<void> pumpScreen(
     MaterialApp(
       debugShowCheckedModeBanner: false,
       theme: buildCsTheme(brightness),
-      locale: const Locale('es', 'CL'),
-      supportedLocales: const [Locale('es', 'CL'), Locale('es')],
-      localizationsDelegates: GlobalMaterialLocalizations.delegates,
+      locale: const Locale('es'),
+      supportedLocales: AppLocalizations.supportedLocales,
+      localizationsDelegates: AppLocalizations.localizationsDelegates,
       builder: (context, child) => MediaQuery(
         data: MediaQuery.of(context)
             .copyWith(textScaler: TextScaler.linear(textScale)),

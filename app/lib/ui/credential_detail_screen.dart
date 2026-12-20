@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../l10n/l10n.dart';
 import '../protocol/protocol.dart' show inputTypeText;
 import '../state/app_controller.dart';
 import '../state/stored_state.dart';
@@ -21,9 +22,6 @@ const List<_RuleDuration> _ruleDurations = <_RuleDuration>[
   _RuleDuration(604800, '7 días'),
   _RuleDuration(null, 'Hasta que la quite'),
 ];
-
-String _clock(DateTime t) =>
-    '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
 
 String _autoRuleErrorMessage(String code) {
   return switch (code) {
@@ -112,7 +110,7 @@ class _CredentialDetailScreenState extends State<CredentialDetailScreen> {
           null;
       final until = seconds == null
           ? 'hasta que la quites'
-          : 'hasta las ${_clock(DateTime.now().add(Duration(seconds: seconds)))}';
+          : 'hasta ${context.formatMoment(DateTime.now().add(Duration(seconds: seconds)))}';
       ScaffoldMessenger.of(context)
         ..clearSnackBars()
         ..showSnackBar(
@@ -204,7 +202,10 @@ class _CredentialDetailScreenState extends State<CredentialDetailScreen> {
     if (remaining <= 0) {
       return 'Vencida';
     }
-    return 'Vence en ${_formatRuleRemaining(remaining)}';
+    final moment = context.formatMoment(
+      DateTime.fromMillisecondsSinceEpoch(expiresAt * 1000),
+    );
+    return 'Vence $moment (en ${_formatRuleRemaining(remaining)})';
   }
 
   @override

@@ -1,0 +1,11 @@
+{
+  "@@locale": "en",
+  "appLoading": "Loading Countersign",
+  "appRequestCheckFailed": "Couldn't check the request. Check your connection.",
+  "appRequestGone": "This request is no longer available (it expired or was already answered).",
+  "momentToday": "today at {time}",
+  "momentTomorrow": "tomorrow at {time}",
+  "momentDate": "{date} at {time}",
+  "credentialsAutoForever": "Delivered without asking, until you turn it off",
+  "credentialsAutoUntil": "Delivered without asking until {moment}"
+}

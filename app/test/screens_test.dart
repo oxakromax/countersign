@@ -2,8 +2,8 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
-import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:countersign/l10n/l10n.dart';
 import 'package:countersign/app.dart';
 import 'package:countersign/protocol/protocol.dart';
 import 'package:countersign/services/push_service.dart';
@@ -135,6 +135,8 @@ void setViewport(WidgetTester tester, Size size) {
 }
 
 Future<void> pumpApp(WidgetTester tester, AppController controller) async {
+  tester.platformDispatcher.localesTestValue = const <Locale>[Locale('es')];
+  addTearDown(tester.platformDispatcher.clearLocalesTestValue);
   await tester.pumpWidget(CountersignApp(controller: controller));
   await tester.pump();
   await tester.pumpAndSettle();
@@ -149,9 +151,9 @@ Future<void> pumpScreen(
   await tester.pumpWidget(
     MaterialApp(
       theme: buildCsTheme(brightness),
-      locale: const Locale('es', 'CL'),
-      supportedLocales: const [Locale('es', 'CL'), Locale('es')],
-      localizationsDelegates: GlobalMaterialLocalizations.delegates,
+      locale: const Locale('es'),
+      supportedLocales: AppLocalizations.supportedLocales,
+      localizationsDelegates: AppLocalizations.localizationsDelegates,
       builder: (context, child) => MediaQuery(
         data: MediaQuery.of(context)
             .copyWith(textScaler: TextScaler.linear(textScale)),
@@ -1052,6 +1054,9 @@ void main() {
       await tester.pumpWidget(
         MaterialApp(
           theme: buildCsTheme(Brightness.light),
+          locale: const Locale('es'),
+          supportedLocales: AppLocalizations.supportedLocales,
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
           home: Builder(
             builder: (context) => Center(
               child: ElevatedButton(
@@ -1171,6 +1176,9 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         theme: buildCsTheme(Brightness.light),
+        locale: const Locale('es'),
+        supportedLocales: AppLocalizations.supportedLocales,
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
         home: PairScreen(
           controller: h.controller,
           scannerBuilder: (context, onDetected) => ElevatedButton(

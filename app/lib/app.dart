@@ -1,8 +1,8 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-import 'package:flutter_localizations/flutter_localizations.dart';
 
+import 'l10n/l10n.dart';
 import 'services/push_service.dart';
 import 'state/app_controller.dart';
 import 'ui/request_screen.dart';
@@ -65,8 +65,8 @@ class _CountersignAppState extends State<CountersignApp>
         SnackBar(
           content: Text(
             result.status == PushResolveStatus.unavailable
-                ? 'No se pudo comprobar la solicitud. Revisa la conexión.'
-                : 'La solicitud ya no está disponible (venció o ya se respondió).',
+                ? deviceL10n.appRequestCheckFailed
+                : deviceL10n.appRequestGone,
           ),
         ),
       );
@@ -89,9 +89,8 @@ class _CountersignAppState extends State<CountersignApp>
       theme: buildCsTheme(Brightness.light),
       darkTheme: buildCsTheme(Brightness.dark),
       themeMode: ThemeMode.system,
-      locale: const Locale('es', 'CL'),
-      supportedLocales: const [Locale('es', 'CL'), Locale('es')],
-      localizationsDelegates: GlobalMaterialLocalizations.delegates,
+      supportedLocales: AppLocalizations.supportedLocales,
+      localizationsDelegates: AppLocalizations.localizationsDelegates,
       home: ListenableBuilder(
         listenable: controller,
         builder: (context, _) {
@@ -99,7 +98,7 @@ class _CountersignAppState extends State<CountersignApp>
             return Scaffold(
               body: Center(
                 child: Semantics(
-                  label: 'Cargando countersign',
+                  label: context.l10n.appLoading,
                   child: const CircularProgressIndicator(),
                 ),
               ),
