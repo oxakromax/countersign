@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:qr/qr.dart';
 
 import '../agent/pairing.dart';
+import '../l10n/l10n.dart';
 import '../state/csign_controller.dart';
 import 'common.dart';
 import 'theme.dart';
@@ -44,7 +45,7 @@ class _PairingCardState extends State<PairingCard> {
     if (!RegExp(r'^[0-9]{6}$').hasMatch(code)) {
       // No se envía: un código incompleto gastaría uno de los intentos.
       setState(() {
-        _codeError = 'Escribe los 6 dígitos que muestra el celular.';
+        _codeError = context.l10n.pairingCodeInvalidDigits;
       });
       return;
     }
@@ -63,8 +64,8 @@ class _PairingCardState extends State<PairingCard> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: switch (controller.pairing) {
           PairingIdle() => _idle(context),
-          PairingStarting() => _waiting(context, 'Preparando el código…'),
-          PairingChecking() => _waiting(context, 'Comprobando el código…'),
+          PairingStarting() => _waiting(context, context.l10n.pairingPreparing),
+          PairingChecking() => _waiting(context, context.l10n.pairingChecking),
           PairingShowing(progress: final PairingQr qr) => _qr(context, qr),
           PairingShowing(progress: final PairingCode code) => _code(
             context,
@@ -98,35 +99,28 @@ class _PairingCardState extends State<PairingCard> {
     );
   }
 
-  Widget _cancelButton() {
+  Widget _cancelButton(BuildContext context) {
     return TextButton(
       key: const ValueKey('pair-cancel'),
       onPressed: controller.cancelPairing,
-      child: const Text('Cancelar'),
+      child: Text(context.l10n.pairingCancel),
     );
   }
 
   List<Widget> _idle(BuildContext context) {
     return [
-      _title(context, 'Conecta tu celular'),
+      _title(context, context.l10n.pairingIdleTitle),
       const SizedBox(height: CsSpace.s4),
-      _detail(
-        context,
-        'Escanea un código con la app Countersign. No necesitas crear una '
-        'cuenta.',
-      ),
+      _detail(context, context.l10n.pairingIdleDetail),
       const SizedBox(height: CsSpace.s12),
       FilledButton.icon(
         key: const ValueKey('pair-start'),
         onPressed: _start,
         icon: const Icon(Icons.qr_code_2),
-        label: const Text('Mostrar código QR'),
+        label: Text(context.l10n.pairingShowQr),
       ),
       const SizedBox(height: CsSpace.s12),
-      _detail(
-        context,
-        '¿Aún no tienes la app? Abre esta página en el celular:',
-      ),
+      _detail(context, context.l10n.pairingInstallHint),
       SelectableText(
         installPage,
         key: const ValueKey('install-page'),
@@ -141,30 +135,27 @@ class _PairingCardState extends State<PairingCard> {
       const SizedBox(height: CsSpace.s12),
       const LinearProgressIndicator(),
       const SizedBox(height: CsSpace.s4),
-      _cancelButton(),
+      _cancelButton(context),
     ];
   }
 
   List<Widget> _qr(BuildContext context, PairingQr qr) {
     final left = qr.expires.difference(DateTime.now()).inSeconds;
     return [
-      _title(context, 'Escanea este código con tu celular'),
+      _title(context, context.l10n.pairingQrTitle),
       const SizedBox(height: CsSpace.s4),
-      _detail(
-        context,
-        'En la app Countersign, toca «Emparejar PC» y apunta aquí.',
-      ),
+      _detail(context, context.l10n.pairingQrDetail),
       const SizedBox(height: CsSpace.s16),
       Center(child: QrView(data: qr.uri)),
       const SizedBox(height: CsSpace.s12),
       Center(
         child: _detail(
           context,
-          'Vence en ${formatRemaining(left)}',
+          context.l10n.pairingExpiresIn(formatRemaining(left)),
           key: const ValueKey('pair-time'),
         ),
       ),
-      _cancelButton(),
+      _cancelButton(context),
     ];
   }
 
@@ -172,26 +163,20 @@ class _PairingCardState extends State<PairingCard> {
     final colors = CsColors.of(context);
     final wrong = code.left < controller.pairingAttempts;
     final error =
-        _codeError ??
-        (wrong
-            ? 'El código no coincide. '
-                  '${code.left == 1 ? 'Queda 1 intento.' : 'Quedan ${code.left} intentos.'}'
-            : null);
+        _codeError ?? (wrong ? context.l10n.pairingCodeWrong(code.left) : null);
     return [
-      _title(context, 'Escribe el código del celular'),
+      _title(context, context.l10n.pairingCodeTitle),
       const SizedBox(height: CsSpace.s4),
       Text(
         code.phone.isEmpty
-            ? 'Un celular escaneó el código.'
-            : 'Respondió «${escapeUntrusted(code.phone)}».',
+            ? context.l10n.pairingCodePhoneUnknown
+            : context.l10n.pairingCodePhoneResponded(
+                escapeUntrusted(code.phone),
+              ),
         key: const ValueKey('pair-phone'),
         style: CsType.secondary.copyWith(color: colors.secondary),
       ),
-      _detail(
-        context,
-        'Si no es el tuyo, cancela. Los 6 dígitos confirman que nadie se metió '
-        'en medio.',
-      ),
+      _detail(context, context.l10n.pairingCodeDetail),
       const SizedBox(height: CsSpace.s12),
       TextField(
         key: const ValueKey('pair-code'),
@@ -211,7 +196,7 @@ class _PairingCardState extends State<PairingCard> {
           letterSpacing: 4,
         ),
         decoration: InputDecoration(
-          labelText: 'Código de 6 dígitos',
+          labelText: context.l10n.pairingCodeLabel,
           errorText: error,
         ),
       ),
@@ -219,40 +204,39 @@ class _PairingCardState extends State<PairingCard> {
       FilledButton(
         key: const ValueKey('pair-confirm'),
         onPressed: _sendCode,
-        child: const Text('Confirmar'),
+        child: Text(context.l10n.pairingConfirm),
       ),
       const SizedBox(height: CsSpace.s4),
-      _cancelButton(),
+      _cancelButton(context),
     ];
   }
 
   List<Widget> _done(BuildContext context, PairingDone done) {
     return [
-      _title(context, 'Celular conectado'),
+      _title(context, context.l10n.pairingDoneTitle),
       const SizedBox(height: CsSpace.s4),
       _detail(
         context,
         done.phone.isEmpty
-            ? 'Desde ahora las solicitudes llegan a tu celular.'
-            : 'Desde ahora las solicitudes llegan a '
-                  '«${escapeUntrusted(done.phone)}».',
+            ? context.l10n.pairingDoneDetail
+            : context.l10n.pairingDoneDetailPhone(escapeUntrusted(done.phone)),
         key: const ValueKey('pair-done'),
       ),
       const SizedBox(height: CsSpace.s12),
       FilledButton(
         key: const ValueKey('pair-close'),
         onPressed: controller.cancelPairing,
-        child: const Text('Listo'),
+        child: Text(context.l10n.pairingDoneButton),
       ),
     ];
   }
 
   List<Widget> _failed(BuildContext context, PairingFailed failed) {
     return [
-      _title(context, 'No se pudo emparejar'),
+      _title(context, context.l10n.pairingFailedTitle),
       const SizedBox(height: CsSpace.s4),
       Text(
-        pairingErrorMessage(failed.reason),
+        pairingErrorMessage(failed.reason, context.l10n),
         key: const ValueKey('pair-error'),
         style: CsType.secondary.copyWith(color: CsColors.of(context).bad),
       ),
@@ -260,35 +244,30 @@ class _PairingCardState extends State<PairingCard> {
       FilledButton(
         key: const ValueKey('pair-retry'),
         onPressed: _start,
-        child: const Text('Intentar de nuevo'),
+        child: Text(context.l10n.pairingRetry),
       ),
       const SizedBox(height: CsSpace.s4),
       TextButton(
         key: const ValueKey('pair-cancel'),
         onPressed: controller.cancelPairing,
-        child: const Text('Cerrar'),
+        child: Text(context.l10n.pairingClose),
       ),
     ];
   }
 }
 
-String pairingErrorMessage(String reason) {
+String pairingErrorMessage(String reason, AppLocalizations l10n) {
   return switch (reason) {
-    'pair_busy' => 'Ya hay otro emparejamiento en curso en este PC.',
-    'paired' => 'Este PC ya está emparejado con un celular.',
-    'keyring' =>
-      'El llavero del sistema no está disponible. Desbloquéalo e intenta de '
-          'nuevo.',
-    'network' => 'No se pudo conectar con el servidor. Revisa tu conexión.',
-    'worker_busy' =>
-      'El servidor está recibiendo demasiados emparejamientos. Intenta en unos '
-          'minutos.',
-    'expired' => 'El código venció antes de terminar.',
-    'verification' =>
-      'La respuesta del celular no pasó la verificación. No se guardó nada.',
-    'denied' => 'El código no coincidió. No se guardó nada.',
-    'offline' => 'Se perdió la conexión con el agente.',
-    _ => 'Ocurrió un problema inesperado. No se guardó nada.',
+    'pair_busy' => l10n.pairingErrorBusy,
+    'paired' => l10n.pairingErrorPaired,
+    'keyring' => l10n.pairingErrorKeyring,
+    'network' => l10n.pairingErrorNetwork,
+    'worker_busy' => l10n.pairingErrorWorkerBusy,
+    'expired' => l10n.pairingErrorExpired,
+    'verification' => l10n.pairingErrorVerification,
+    'denied' => l10n.pairingErrorDenied,
+    'offline' => l10n.pairingErrorOffline,
+    _ => l10n.pairingErrorUnexpected,
   };
 }
 
@@ -325,7 +304,7 @@ class _QrViewState extends State<QrView> {
   @override
   Widget build(BuildContext context) {
     return Semantics(
-      label: 'Código QR para emparejar el celular',
+      label: context.l10n.pairingQrSemantics,
       image: true,
       child: CustomPaint(
         size: Size.square(widget.size),

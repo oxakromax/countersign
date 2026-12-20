@@ -1,0 +1,336 @@
+{
+  "@@locale": "es",
+  "appLoading": "Cargando Countersign",
+  "appRequestCheckFailed": "No se pudo comprobar la solicitud. Revisa la conexión.",
+  "appRequestGone": "La solicitud ya no está disponible (venció o ya se respondió).",
+  "momentToday": "hoy a las {time}",
+  "@momentToday": {
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "momentTomorrow": "mañana a las {time}",
+  "@momentTomorrow": {
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "momentDate": "el {date} a las {time}",
+  "@momentDate": {
+    "placeholders": {
+      "date": {
+        "type": "String"
+      },
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "credentialsAutoForever": "Entrega sin preguntar, hasta que la quites",
+  "credentialsAutoUntil": "Entrega sin preguntar hasta {moment}",
+  "@credentialsAutoUntil": {
+    "placeholders": {
+      "moment": {
+        "type": "String"
+      }
+    }
+  },
+  "appTitle": "Countersign",
+  "commonSpokenSeconds": "{count, plural, =0{0 segundos} =1{1 segundo} other{{count} segundos}}",
+  "@commonSpokenSeconds": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "commonSpokenMinutes": "{count, plural, =0{0 minutos} =1{1 minuto} other{{count} minutos}}",
+  "@commonSpokenMinutes": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "commonSpokenMinutesSeconds": "{minutes, plural, =0{0 minutos} =1{1 minuto} other{{minutes} minutos}} y {seconds, plural, =0{0 segundos} =1{1 segundo} other{{seconds} segundos}}",
+  "@commonSpokenMinutesSeconds": {
+    "placeholders": {
+      "minutes": {
+        "type": "int"
+      },
+      "seconds": {
+        "type": "int"
+      }
+    }
+  },
+  "commonErrorWrongPin": "PIN incorrecto.",
+  "commonErrorRateLimited": "Demasiados intentos. Espera un momento antes de intentar de nuevo.",
+  "commonErrorNoVault": "No hay bóveda en este PC. Créala desde la pantalla principal.",
+  "commonErrorInvalidPin": "El PIN debe tener entre 6 y 64 caracteres.",
+  "commonErrorVaultExists": "Ya existe una bóveda en este PC.",
+  "commonErrorEntryExists": "Ya existe una entrada con ese nombre.",
+  "commonErrorNotFound": "La solicitud ya no está pendiente.",
+  "commonErrorInvalid": "Los datos de la solicitud no son válidos.",
+  "commonErrorUnavailable": "La bóveda está cerrada. Ábrela para poder aprobar.",
+  "commonErrorLocked": "La bóveda está cerrada.",
+  "commonErrorOffline": "No se pudo conectar con el agente. Revisa que esté en ejecución.",
+  "commonErrorMalformed": "El agente respondió de una forma inesperada.",
+  "commonErrorRejected": "El agente rechazó la operación.",
+  "commonErrorUnexpected": "Ocurrió un problema inesperado.",
+  "homeAppTitle": "Countersign",
+  "homePinEmpty": "Escribe el PIN de la bóveda.",
+  "homePinInvalid": "El PIN debe tener entre 6 y 64 caracteres.",
+  "homeVaultOpened": "Bóveda abierta.",
+  "homeVaultCreated": "Bóveda creada y abierta.",
+  "homePinMismatch": "Los dos PIN no coinciden.",
+  "homeVaultExistsOpen": "Ya existe una bóveda en este PC. Ábrela con tu PIN.",
+  "homeVaultLocked": "Bóveda bloqueada.",
+  "homeForgotten": "Se olvidó lo recordado.",
+  "homeTabHome": "Inicio",
+  "homeTabVault": "Bóveda",
+  "homeRememberedStatus": "{count, plural, =0{No hay valores recordados.} =1{1 valor recordado.} other{{count} valores recordados.}}",
+  "@homeRememberedStatus": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "homeAgentRunning": "Agente en ejecución",
+  "homeAgentStopped": "El agente no está en ejecución",
+  "homeAgentStartHint": "Para iniciarlo, ejecuta en una terminal:",
+  "homePairedNoPhone": "Emparejado con un celular.",
+  "homePairedWithPhone": "Emparejado con «{phone}».",
+  "@homePairedWithPhone": {
+    "placeholders": {
+      "phone": {
+        "type": "String"
+      }
+    }
+  },
+  "homeVaultOpenStatus": "Bóveda abierta",
+  "homeVaultClosedStatus": "Bóveda cerrada",
+  "homeLockVault": "Bloquear bóveda",
+  "homeForgetting": "Olvidando…",
+  "homeForgetRemembered": "Olvidar lo recordado",
+  "homePendingRequests": "Solicitudes pendientes",
+  "homeNoPending": "No hay solicitudes pendientes.",
+  "homeUnlockTitle": "Abrir la bóveda",
+  "homeUnlockDescription": "Escribe el PIN para aprobar solicitudes y administrar la bóveda.",
+  "homePinLabel": "PIN de la bóveda",
+  "homeOpening": "Abriendo…",
+  "homeUnlockButton": "Abrir bóveda",
+  "homeCreateVaultLink": "¿No tienes bóveda? Crear una",
+  "homeCreateVault": "Crear bóveda",
+  "homeCreating": "Creando…",
+  "homeCreateVaultDescription": "No hay bóveda en este PC. Elige un PIN de 6 a 64 caracteres; si lo olvidas no se puede recuperar.",
+  "homeNewPinLabel": "PIN nuevo",
+  "homeRepeatPinLabel": "Repite el PIN",
+  "homeCancel": "Cancelar",
+  "homeExpired": "Venció",
+  "homeExpiresIn": "Vence en {time}",
+  "@homeExpiresIn": {
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "homeRequestedBy": "Pide: {name}",
+  "@homeRequestedBy": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "homeRequestedByUnknown": "Pide: sin nombre",
+  "pairingCodeInvalidDigits": "Escribe los 6 dígitos que muestra el celular.",
+  "pairingPreparing": "Preparando el código…",
+  "pairingChecking": "Comprobando el código…",
+  "pairingCancel": "Cancelar",
+  "pairingIdleTitle": "Conecta tu celular",
+  "pairingIdleDetail": "Escanea un código con la app Countersign. No necesitas crear una cuenta.",
+  "pairingShowQr": "Mostrar código QR",
+  "pairingInstallHint": "¿Aún no tienes la app? Abre esta página en el celular:",
+  "pairingQrTitle": "Escanea este código con tu celular",
+  "pairingQrDetail": "En la app Countersign, toca «Emparejar PC» y apunta aquí.",
+  "pairingExpiresIn": "Vence en {time}",
+  "@pairingExpiresIn": {
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "pairingCodeTitle": "Escribe el código del celular",
+  "pairingCodePhoneUnknown": "Un celular escaneó el código.",
+  "pairingCodePhoneResponded": "Respondió «{phone}».",
+  "@pairingCodePhoneResponded": {
+    "placeholders": {
+      "phone": {
+        "type": "String"
+      }
+    }
+  },
+  "pairingCodeDetail": "Si no es el tuyo, cancela. Los 6 dígitos confirman que nadie se metió en medio.",
+  "pairingCodeLabel": "Código de 6 dígitos",
+  "pairingConfirm": "Confirmar",
+  "pairingDoneTitle": "Celular conectado",
+  "pairingDoneDetail": "Desde ahora las solicitudes llegan a tu celular.",
+  "pairingDoneDetailPhone": "Desde ahora las solicitudes llegan a «{phone}».",
+  "@pairingDoneDetailPhone": {
+    "placeholders": {
+      "phone": {
+        "type": "String"
+      }
+    }
+  },
+  "pairingDoneButton": "Listo",
+  "pairingFailedTitle": "No se pudo emparejar",
+  "pairingErrorBusy": "Ya hay otro emparejamiento en curso en este PC.",
+  "pairingErrorPaired": "Este PC ya está emparejado con un celular.",
+  "pairingErrorKeyring": "El llavero del sistema no está disponible. Desbloquéalo e intenta de nuevo.",
+  "pairingErrorNetwork": "No se pudo conectar con el servidor. Revisa tu conexión.",
+  "pairingErrorWorkerBusy": "El servidor está recibiendo demasiados emparejamientos. Intenta en unos minutos.",
+  "pairingErrorExpired": "El código venció antes de terminar.",
+  "pairingErrorVerification": "La respuesta del celular no pasó la verificación. No se guardó nada.",
+  "pairingErrorDenied": "El código no coincidió. No se guardó nada.",
+  "pairingErrorOffline": "Se perdió la conexión con el agente.",
+  "pairingErrorUnexpected": "Ocurrió un problema inesperado. No se guardó nada.",
+  "pairingCodeWrong": "{attempts, plural, =0{El código no coincide. No quedan intentos.} =1{El código no coincide. Queda 1 intento.} other{El código no coincide. Quedan {attempts} intentos.}}",
+  "@pairingCodeWrong": {
+    "placeholders": {
+      "attempts": {
+        "type": "int"
+      }
+    }
+  },
+  "pairingRetry": "Intentar de nuevo",
+  "pairingClose": "Cerrar",
+  "pairingQrSemantics": "Código QR para emparejar el celular",
+  "requestTitle": "Solicitud",
+  "requestBackTooltip": "Volver a las solicitudes",
+  "requestPinEmpty": "Escribe el PIN de la bóveda.",
+  "requestPinInvalid": "El PIN debe tener entre 6 y 64 caracteres.",
+  "requestReasonLabel": "Motivo",
+  "requestRequestedByLabel": "Pide",
+  "requestUnnamed": "Sin nombre",
+  "requestCommandLabel": "Comando",
+  "requestNoCommand": "Sin comando (solo aprobación)",
+  "requestFolderLabel": "Carpeta",
+  "requestNoFolder": "Sin carpeta",
+  "requestInputsTitle": "Datos que necesita",
+  "requestFromVault": "Se usará «{name}» de la bóveda",
+  "@requestFromVault": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "requestInputHiddenHint": "Se enviará oculto al agente.",
+  "requestInputVariable": "Variable {name}",
+  "@requestInputVariable": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "requestUnlockToApprove": "Abre la bóveda para aprobar",
+  "requestPinPrompt": "Escribe el PIN de la bóveda. Se pedirá solo esta vez.",
+  "requestPinLabel": "PIN de la bóveda",
+  "requestCancel": "Cancelar",
+  "requestOpening": "Abriendo…",
+  "requestOpenAndApprove": "Abrir y aprobar",
+  "requestVaultClosedHint": "La bóveda está cerrada. Para aprobar se pedirá el PIN.",
+  "requestDeny": "Rechazar",
+  "requestSending": "Enviando…",
+  "requestApprove": "Aprobar",
+  "requestExpired": "Venció",
+  "requestExpiresIn": "Vence en {time}",
+  "@requestExpiresIn": {
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "requestTimeLeftExpired": "Tiempo restante: vencido",
+  "requestTimeLeft": "Tiempo restante: {time}",
+  "@requestTimeLeft": {
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "requestApprovedTitle": "Solicitud aprobada",
+  "requestApprovedMessage": "El agente recibió la aprobación y los valores.",
+  "requestDeniedTitle": "Solicitud rechazada",
+  "requestDeniedMessage": "No se envió ningún valor al agente.",
+  "requestCancelledTitle": "Solicitud cancelada",
+  "requestCancelledMessage": "Se respondió desde otro lado, por ejemplo el celular. Esta ventana ya no puede responderla.",
+  "requestExpiredTitle": "Solicitud vencida",
+  "requestExpiredMessage": "Pasó el tiempo para responder. No se aprobó ni se rechazó.",
+  "requestBackButton": "Volver",
+  "vaultNameError": "Usa minúsculas, números, puntos, guiones o guion bajo. Empieza con letra o número (máx. 64).",
+  "vaultValueEmpty": "Escribe el valor.",
+  "vaultEntryAdded": "Entrada agregada a la bóveda.",
+  "vaultRemoveTitle": "¿Quitar «{name}» de la bóveda?",
+  "@vaultRemoveTitle": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "vaultRemoveBody": "La entrada se borrará de la bóveda. No se puede deshacer.",
+  "vaultCancel": "Cancelar",
+  "vaultRemoveConfirm": "Quitar",
+  "vaultEntryRemoved": "Entrada quitada de la bóveda.",
+  "vaultClosedTitle": "La bóveda está cerrada",
+  "vaultClosedDetail": "Ábrela desde Inicio para ver y administrar sus entradas.",
+  "vaultGoHome": "Ir a Inicio",
+  "vaultEntriesTitle": "Entradas de la bóveda",
+  "vaultRefreshTooltip": "Actualizar",
+  "vaultEmptyTitle": "La bóveda no tiene entradas.",
+  "vaultEmptyDetail": "Agrega una abajo para usarla en las solicitudes.",
+  "vaultTypeSecret": "Secreto",
+  "vaultTypeText": "Texto",
+  "vaultRemoveTooltip": "Quitar {name}",
+  "@vaultRemoveTooltip": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "vaultAddTitle": "Agregar a la bóveda",
+  "vaultNameLabel": "Nombre",
+  "vaultNameHelper": "Minúsculas, números, puntos, guiones y guion bajo.",
+  "vaultTypeLabel": "Tipo",
+  "vaultValueLabel": "Valor",
+  "vaultValueHelper": "No se mostrará después de guardarlo.",
+  "vaultAdding": "Agregando…",
+  "vaultAddButton": "Agregar",
+  "hostAppTitle": "Countersign",
+  "hostTrayPending": "{count, plural, =0{Countersign} =1{Countersign — 1 solicitud pendiente} other{Countersign — {count} solicitudes pendientes}}",
+  "@hostTrayPending": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "hostOpen": "Abrir Countersign",
+  "hostOpenVault": "Abrir bóveda…",
+  "hostLockVault": "Bloquear bóveda",
+  "hostForgetRemembered": "Olvidar lo recordado",
+  "hostQuit": "Salir"
+}

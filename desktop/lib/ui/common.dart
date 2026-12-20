@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../agent/models.dart';
+import '../l10n/l10n.dart';
 import '../text/untrusted.dart';
 import 'theme.dart';
 
@@ -71,17 +72,19 @@ String formatRemaining(int seconds) {
   return '$minutes:${rest.toString().padLeft(2, '0')}';
 }
 
-String spokenRemaining(int seconds) {
+String spokenRemaining(int seconds, AppLocalizations l10n) {
   if (seconds <= 0) {
-    return '0 segundos';
+    return l10n.commonSpokenSeconds(0);
   }
   final minutes = seconds ~/ 60;
   final rest = seconds % 60;
-  final parts = <String>[
-    if (minutes > 0) '$minutes ${minutes == 1 ? 'minuto' : 'minutos'}',
-    if (rest > 0) '$rest ${rest == 1 ? 'segundo' : 'segundos'}',
-  ];
-  return parts.join(' y ');
+  if (minutes > 0 && rest > 0) {
+    return l10n.commonSpokenMinutesSeconds(minutes, rest);
+  }
+  if (minutes > 0) {
+    return l10n.commonSpokenMinutes(minutes);
+  }
+  return l10n.commonSpokenSeconds(rest);
 }
 
 String inputTitle(PendingInput input) {
@@ -91,26 +94,23 @@ String inputTitle(PendingInput input) {
 
 /// Traduce los códigos del agente a textos claros. Nunca muestra contenido
 /// crudo de una respuesta.
-String agentErrorMessage(Object error) {
+String agentErrorMessage(Object error, AppLocalizations l10n) {
   if (error is AgentException) {
     return switch (error.code) {
-      'wrong_pin' => 'PIN incorrecto.',
-      'rate_limited' =>
-        'Demasiados intentos. Espera un momento antes de intentar de nuevo.',
-      'no_vault' =>
-        'No hay bóveda en este PC. Créala desde la pantalla principal.',
-      'invalid_pin' => 'El PIN debe tener entre 6 y 64 caracteres.',
-      'vault_exists' => 'Ya existe una bóveda en este PC.',
-      'entry_exists' => 'Ya existe una entrada con ese nombre.',
-      'not_found' => 'La solicitud ya no está pendiente.',
-      'invalid' => 'Los datos de la solicitud no son válidos.',
-      'unavailable' => 'La bóveda está cerrada. Ábrela para poder aprobar.',
-      'locked' || 'vault_locked' => 'La bóveda está cerrada.',
-      'offline' =>
-        'No se pudo conectar con el agente. Revisa que esté en ejecución.',
-      'malformed' => 'El agente respondió de una forma inesperada.',
-      _ => 'El agente rechazó la operación.',
+      'wrong_pin' => l10n.commonErrorWrongPin,
+      'rate_limited' => l10n.commonErrorRateLimited,
+      'no_vault' => l10n.commonErrorNoVault,
+      'invalid_pin' => l10n.commonErrorInvalidPin,
+      'vault_exists' => l10n.commonErrorVaultExists,
+      'entry_exists' => l10n.commonErrorEntryExists,
+      'not_found' => l10n.commonErrorNotFound,
+      'invalid' => l10n.commonErrorInvalid,
+      'unavailable' => l10n.commonErrorUnavailable,
+      'locked' || 'vault_locked' => l10n.commonErrorLocked,
+      'offline' => l10n.commonErrorOffline,
+      'malformed' => l10n.commonErrorMalformed,
+      _ => l10n.commonErrorRejected,
     };
   }
-  return 'Ocurrió un problema inesperado.';
+  return l10n.commonErrorUnexpected;
 }

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import 'l10n/l10n.dart';
 import 'state/csign_controller.dart';
 import 'ui/home_screen.dart';
 import 'ui/request_screen.dart';
@@ -13,7 +14,9 @@ class CsApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'Countersign',
+      onGenerateTitle: (context) => context.l10n.appTitle,
+      supportedLocales: AppLocalizations.supportedLocales,
+      localizationsDelegates: AppLocalizations.localizationsDelegates,
       debugShowCheckedModeBanner: false,
       theme: buildCsTheme(Brightness.light),
       darkTheme: buildCsTheme(Brightness.dark),

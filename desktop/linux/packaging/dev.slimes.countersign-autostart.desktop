@@ -2,7 +2,9 @@
 Type=Application
 Version=1.0
 Name=Countersign
-Comment=Inicia Countersign en la bandeja del escritorio
+Comment=Starts Countersign in the desktop tray
+Comment[es]=Inicia Countersign en la bandeja del escritorio
+Comment[pt]=Inicia o Countersign na bandeja da área de trabalho
 Exec=@HOME@/.local/share/countersign/escritorio/countersign_desktop --oculta
 Icon=@HOME@/.local/share/countersign/escritorio/data/flutter_assets/assets/icons/app_icon.png
 Terminal=false

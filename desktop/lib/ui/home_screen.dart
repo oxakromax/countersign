@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../agent/models.dart';
+import '../l10n/l10n.dart';
 import '../state/csign_controller.dart';
 import 'common.dart';
 import 'pairing_card.dart';
@@ -73,8 +74,8 @@ class _HomeScreenState extends State<HomeScreen> {
     if (pin.length < 6 || pin.length > 64) {
       setState(() {
         _unlockError = pin.isEmpty
-            ? 'Escribe el PIN de la bóveda.'
-            : 'El PIN debe tener entre 6 y 64 caracteres.';
+            ? context.l10n.homePinEmpty
+            : context.l10n.homePinInvalid;
       });
       return;
     }
@@ -88,7 +89,7 @@ class _HomeScreenState extends State<HomeScreen> {
         setState(() {
           _unlocking = false;
         });
-        _showMessage('Bóveda abierta.');
+        _showMessage(context.l10n.homeVaultOpened);
       }
     } on Object catch (error) {
       if (!mounted) {
@@ -104,7 +105,7 @@ class _HomeScreenState extends State<HomeScreen> {
       } else {
         setState(() {
           _unlocking = false;
-          _unlockError = agentErrorMessage(error);
+          _unlockError = agentErrorMessage(error, context.l10n);
         });
       }
     }
@@ -140,13 +141,13 @@ class _HomeScreenState extends State<HomeScreen> {
     _confirmPinController.clear();
     if (pin.length < 6 || pin.length > 64) {
       setState(() {
-        _createError = 'El PIN debe tener entre 6 y 64 caracteres.';
+        _createError = context.l10n.homePinInvalid;
       });
       return;
     }
     if (pin != confirmation) {
       setState(() {
-        _createError = 'Los dos PIN no coinciden.';
+        _createError = context.l10n.homePinMismatch;
       });
       return;
     }
@@ -163,7 +164,7 @@ class _HomeScreenState extends State<HomeScreen> {
         _creating = false;
         _showCreate = false;
       });
-      _showMessage('Bóveda creada y abierta.');
+      _showMessage(context.l10n.homeVaultCreated);
     } on Object catch (error) {
       if (!mounted) {
         return;
@@ -173,10 +174,10 @@ class _HomeScreenState extends State<HomeScreen> {
         _creating = false;
         if (exists) {
           _showCreate = false;
-          _unlockError = 'Ya existe una bóveda en este PC. Ábrela con tu PIN.';
+          _unlockError = context.l10n.homeVaultExistsOpen;
           _createError = null;
         } else {
-          _createError = agentErrorMessage(error);
+          _createError = agentErrorMessage(error, context.l10n);
         }
       });
     }
@@ -186,11 +187,11 @@ class _HomeScreenState extends State<HomeScreen> {
     try {
       await controller.lock();
       if (mounted) {
-        _showMessage('Bóveda bloqueada.');
+        _showMessage(context.l10n.homeVaultLocked);
       }
     } on Object catch (error) {
       if (mounted) {
-        _showMessage(agentErrorMessage(error));
+        _showMessage(agentErrorMessage(error, context.l10n));
       }
     }
   }
@@ -205,11 +206,11 @@ class _HomeScreenState extends State<HomeScreen> {
     try {
       await controller.forget();
       if (mounted) {
-        _showMessage('Se olvidó lo recordado.');
+        _showMessage(context.l10n.homeForgotten);
       }
     } on Object catch (error) {
       if (mounted) {
-        _showMessage(agentErrorMessage(error));
+        _showMessage(agentErrorMessage(error, context.l10n));
       }
     } finally {
       if (mounted) {
@@ -233,7 +234,7 @@ class _HomeScreenState extends State<HomeScreen> {
               children: [
                 Image.asset('assets/icons/app_icon.png', width: 30, height: 30),
                 const SizedBox(width: CsSpace.s10),
-                const Text('Countersign'),
+                Text(context.l10n.homeAppTitle),
               ],
             ),
           ),
@@ -258,16 +259,16 @@ class _HomeScreenState extends State<HomeScreen> {
                 _tabIndex = index;
               });
             },
-            destinations: const <NavigationDestination>[
+            destinations: <NavigationDestination>[
               NavigationDestination(
-                icon: Icon(Icons.home_outlined),
-                selectedIcon: Icon(Icons.home),
-                label: 'Inicio',
+                icon: const Icon(Icons.home_outlined),
+                selectedIcon: const Icon(Icons.home),
+                label: context.l10n.homeTabHome,
               ),
               NavigationDestination(
-                icon: Icon(Icons.lock_outline),
-                selectedIcon: Icon(Icons.lock),
-                label: 'Bóveda',
+                icon: const Icon(Icons.lock_outline),
+                selectedIcon: const Icon(Icons.lock),
+                label: context.l10n.homeTabVault,
               ),
             ],
           ),
@@ -280,11 +281,7 @@ class _HomeScreenState extends State<HomeScreen> {
     final colors = CsColors.of(context);
     final pending = controller.pendingRequests;
     final remembered = controller.remembered;
-    final rememberedText = remembered == 0
-        ? 'No hay valores recordados.'
-        : remembered == 1
-        ? '1 valor recordado.'
-        : '$remembered valores recordados.';
+    final rememberedText = context.l10n.homeRememberedStatus(remembered);
     return ListView(
       padding: const EdgeInsets.fromLTRB(
         CsSpace.screenPadding,
@@ -308,8 +305,8 @@ class _HomeScreenState extends State<HomeScreen> {
                   Expanded(
                     child: Text(
                       controller.agentOnline
-                          ? 'Agente en ejecución'
-                          : 'El agente no está en ejecución',
+                          ? context.l10n.homeAgentRunning
+                          : context.l10n.homeAgentStopped,
                       key: const ValueKey('agent-status'),
                       style: CsType.body.copyWith(
                         color: colors.text,
@@ -322,7 +319,7 @@ class _HomeScreenState extends State<HomeScreen> {
               if (!controller.agentOnline) ...[
                 const SizedBox(height: CsSpace.s8),
                 Text(
-                  'Para iniciarlo, ejecuta en una terminal:',
+                  context.l10n.homeAgentStartHint,
                   style: CsType.secondary.copyWith(color: colors.secondary),
                 ),
                 const SizedBox(height: CsSpace.s6),
@@ -345,9 +342,10 @@ class _HomeScreenState extends State<HomeScreen> {
                 const SizedBox(height: CsSpace.s6),
                 Text(
                   controller.status.phone.isEmpty
-                      ? 'Emparejado con un celular.'
-                      : 'Emparejado con '
-                            '«${escapeUntrusted(controller.status.phone)}».',
+                      ? context.l10n.homePairedNoPhone
+                      : context.l10n.homePairedWithPhone(
+                          escapeUntrusted(controller.status.phone),
+                        ),
                   key: const ValueKey('paired-status'),
                   style: CsType.secondary.copyWith(color: colors.secondary),
                 ),
@@ -370,8 +368,8 @@ class _HomeScreenState extends State<HomeScreen> {
                   Expanded(
                     child: Text(
                       controller.vaultOpen
-                          ? 'Bóveda abierta'
-                          : 'Bóveda cerrada',
+                          ? context.l10n.homeVaultOpenStatus
+                          : context.l10n.homeVaultClosedStatus,
                       key: const ValueKey('vault-status'),
                       style: CsType.body.copyWith(
                         color: colors.text,
@@ -400,7 +398,7 @@ class _HomeScreenState extends State<HomeScreen> {
             key: const ValueKey('lock-button'),
             onPressed: _lock,
             icon: const Icon(Icons.lock_outline),
-            label: const Text('Bloquear bóveda'),
+            label: Text(context.l10n.homeLockVault),
           )
         else if (_showCreate)
           _buildCreateForm(context)
@@ -413,14 +411,18 @@ class _HomeScreenState extends State<HomeScreen> {
               ? _forget
               : null,
           icon: const Icon(Icons.delete_sweep_outlined),
-          label: Text(_forgetting ? 'Olvidando…' : 'Olvidar lo recordado'),
+          label: Text(
+            _forgetting
+                ? context.l10n.homeForgetting
+                : context.l10n.homeForgetRemembered,
+          ),
         ),
         const SizedBox(height: CsSpace.s24),
         Row(
           children: [
             Expanded(
               child: Text(
-                'Solicitudes pendientes',
+                context.l10n.homePendingRequests,
                 style: CsType.title.copyWith(color: colors.text),
               ),
             ),
@@ -446,7 +448,7 @@ class _HomeScreenState extends State<HomeScreen> {
           Padding(
             padding: const EdgeInsets.symmetric(vertical: CsSpace.s8),
             child: Text(
-              'No hay solicitudes pendientes.',
+              context.l10n.homeNoPending,
               key: const ValueKey('no-pending'),
               style: CsType.body.copyWith(color: colors.secondary),
             ),
@@ -471,12 +473,12 @@ class _HomeScreenState extends State<HomeScreen> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Text(
-            'Abrir la bóveda',
+            context.l10n.homeUnlockTitle,
             style: CsType.cardTitle.copyWith(color: colors.text),
           ),
           const SizedBox(height: CsSpace.s4),
           Text(
-            'Escribe el PIN para aprobar solicitudes y administrar la bóveda.',
+            context.l10n.homeUnlockDescription,
             style: CsType.secondary.copyWith(color: colors.secondary),
           ),
           const SizedBox(height: CsSpace.s12),
@@ -489,7 +491,7 @@ class _HomeScreenState extends State<HomeScreen> {
             autocorrect: false,
             onSubmitted: (_) => _unlock(),
             decoration: InputDecoration(
-              labelText: 'PIN de la bóveda',
+              labelText: context.l10n.homePinLabel,
               errorText: _unlockError,
             ),
           ),
@@ -497,13 +499,17 @@ class _HomeScreenState extends State<HomeScreen> {
           FilledButton(
             key: const ValueKey('unlock-button'),
             onPressed: _unlocking ? null : _unlock,
-            child: Text(_unlocking ? 'Abriendo…' : 'Abrir bóveda'),
+            child: Text(
+              _unlocking
+                  ? context.l10n.homeOpening
+                  : context.l10n.homeUnlockButton,
+            ),
           ),
           const SizedBox(height: CsSpace.s4),
           TextButton(
             key: const ValueKey('show-create'),
             onPressed: _unlocking ? null : _startCreate,
-            child: const Text('¿No tienes bóveda? Crear una'),
+            child: Text(context.l10n.homeCreateVaultLink),
           ),
         ],
       ),
@@ -517,13 +523,12 @@ class _HomeScreenState extends State<HomeScreen> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Text(
-            'Crear bóveda',
+            context.l10n.homeCreateVault,
             style: CsType.cardTitle.copyWith(color: colors.text),
           ),
           const SizedBox(height: CsSpace.s4),
           Text(
-            'No hay bóveda en este PC. Elige un PIN de 6 a 64 caracteres; '
-            'si lo olvidas no se puede recuperar.',
+            context.l10n.homeCreateVaultDescription,
             style: CsType.secondary.copyWith(color: colors.secondary),
           ),
           const SizedBox(height: CsSpace.s12),
@@ -534,7 +539,9 @@ class _HomeScreenState extends State<HomeScreen> {
             enabled: !_creating,
             enableSuggestions: false,
             autocorrect: false,
-            decoration: const InputDecoration(labelText: 'PIN nuevo'),
+            decoration: InputDecoration(
+              labelText: context.l10n.homeNewPinLabel,
+            ),
           ),
           const SizedBox(height: CsSpace.s12),
           TextField(
@@ -546,7 +553,7 @@ class _HomeScreenState extends State<HomeScreen> {
             autocorrect: false,
             onSubmitted: (_) => _createVault(),
             decoration: InputDecoration(
-              labelText: 'Repite el PIN',
+              labelText: context.l10n.homeRepeatPinLabel,
               errorText: _createError,
             ),
           ),
@@ -557,7 +564,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 child: OutlinedButton(
                   key: const ValueKey('create-cancel'),
                   onPressed: _creating ? null : _cancelCreate,
-                  child: const Text('Cancelar'),
+                  child: Text(context.l10n.homeCancel),
                 ),
               ),
               const SizedBox(width: CsSpace.s12),
@@ -565,7 +572,11 @@ class _HomeScreenState extends State<HomeScreen> {
                 child: FilledButton(
                   key: const ValueKey('create-button'),
                   onPressed: _creating ? null : _createVault,
-                  child: Text(_creating ? 'Creando…' : 'Crear bóveda'),
+                  child: Text(
+                    _creating
+                        ? context.l10n.homeCreating
+                        : context.l10n.homeCreateVault,
+                  ),
                 ),
               ),
             ],
@@ -587,8 +598,8 @@ class _PendingCard extends StatelessWidget {
     final colors = CsColors.of(context);
     final remaining = request.expires.difference(DateTime.now()).inSeconds;
     final remainingText = remaining <= 0
-        ? 'Venció'
-        : 'Vence en ${formatRemaining(remaining)}';
+        ? context.l10n.homeExpired
+        : context.l10n.homeExpiresIn(formatRemaining(remaining));
     return Material(
       color: colors.surface,
       shape: RoundedRectangleBorder(
@@ -617,7 +628,11 @@ class _PendingCard extends StatelessWidget {
                     ),
                     const SizedBox(height: CsSpace.s4),
                     Text(
-                      'Pide: ${escapeUntrusted(request.requester.isEmpty ? 'sin nombre' : request.requester)}',
+                      request.requester.isEmpty
+                          ? context.l10n.homeRequestedByUnknown
+                          : context.l10n.homeRequestedBy(
+                              escapeUntrusted(request.requester),
+                            ),
                       style: CsType.secondary.copyWith(color: colors.secondary),
                     ),
                     const SizedBox(height: CsSpace.s4),

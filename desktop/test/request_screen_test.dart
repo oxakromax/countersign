@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:countersign_desktop/agent/models.dart';
+import 'package:countersign_desktop/l10n/l10n.dart';
 import 'package:countersign_desktop/state/csign_controller.dart';
 import 'package:countersign_desktop/ui/request_screen.dart';
 import 'package:countersign_desktop/ui/theme.dart';
@@ -34,6 +35,9 @@ Future<void> pumpRequest(
 ) async {
   await tester.pumpWidget(
     MaterialApp(
+      locale: const Locale('es'),
+      supportedLocales: AppLocalizations.supportedLocales,
+      localizationsDelegates: AppLocalizations.localizationsDelegates,
       theme: buildCsTheme(Brightness.light),
       home: RequestScreen(controller: controller, request: request),
     ),
