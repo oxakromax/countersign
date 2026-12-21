@@ -32,7 +32,7 @@ class TerminalStateView extends StatelessWidget {
         Expanded(
           child: SingleChildScrollView(
             padding: const EdgeInsets.symmetric(
-              horizontal: CsSpace.s28,
+              horizontal: CsSpace.screenPadding,
               vertical: CsSpace.s16,
             ),
             child: Column(
@@ -193,7 +193,7 @@ class _RepairViewState extends State<RepairView> {
         Expanded(
           child: SingleChildScrollView(
             padding: const EdgeInsets.symmetric(
-              horizontal: CsSpace.s28,
+              horizontal: CsSpace.screenPadding,
               vertical: CsSpace.s16,
             ),
             child: Column(

@@ -903,11 +903,7 @@ class _RequestScreenState extends State<RequestScreen>
           child: Text(
             l10n.requestExpiresIn(formatRemaining(remaining)),
             key: const ValueKey('request-countdown'),
-            style: CsType.secondary.copyWith(
-              color: colors.secondary,
-              fontFamily: CsType.mono,
-              fontWeight: FontWeight.w500,
-            ),
+            style: CsType.countdownFor(colors, remaining),
           ),
         );
         if (!_commandSeen && payload.command.isNotEmpty) {
@@ -974,7 +970,7 @@ class _RequestScreenState extends State<RequestScreen>
                         Padding(
                           padding: const EdgeInsets.only(bottom: CsSpace.s8),
                           child: Align(
-                            alignment: Alignment.centerRight,
+                            alignment: Alignment.centerLeft,
                             child: countdown,
                           ),
                         ),

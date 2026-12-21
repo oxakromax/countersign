@@ -171,10 +171,7 @@ class _DeleteDialogState extends State<_DeleteDialog> {
             Text(
               l10n.credentialsDeleteShared(pcs, names),
               key: const ValueKey('delete-shared-note'),
-              style: CsType.body.copyWith(
-                color: colors.text,
-                fontWeight: FontWeight.w600,
-              ),
+              style: CsType.rowTitle.copyWith(color: colors.text),
             ),
           ],
           if (widget.others.isNotEmpty)

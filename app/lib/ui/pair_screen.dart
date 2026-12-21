@@ -362,7 +362,7 @@ class _PairScreenState extends State<PairScreen> {
         Expanded(
           child: SingleChildScrollView(
             padding: const EdgeInsets.symmetric(
-              horizontal: CsSpace.s28,
+              horizontal: CsSpace.screenPadding,
               vertical: CsSpace.s16,
             ),
             child: Column(

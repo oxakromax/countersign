@@ -166,9 +166,8 @@ class WarningNotice extends StatelessWidget {
                 if (title != null)
                   Text(
                     title!,
-                    style: CsType.label.copyWith(
+                    style: CsType.sectionTitle.copyWith(
                       color: colors.warningText,
-                      fontWeight: FontWeight.w700,
                     ),
                   ),
                 if (title != null) const SizedBox(height: CsSpace.s2),

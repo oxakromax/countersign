@@ -48,30 +48,38 @@ class _MainShellState extends State<MainShell> {
           updates: widget.updates,
         ),
       },
-      bottomNavigationBar: NavigationBar(
-        selectedIndex: _index,
-        onDestinationSelected: (value) {
-          setState(() {
-            _index = value;
-          });
-        },
-        destinations: [
-          NavigationDestination(
-            key: const ValueKey('nav-solicitudes'),
-            icon: const Icon(Icons.list),
-            label: l10n.shellRequests,
-          ),
-          NavigationDestination(
-            key: const ValueKey('nav-credenciales'),
-            icon: const Icon(Icons.key),
-            label: l10n.shellCredentials,
-          ),
-          NavigationDestination(
-            key: const ValueKey('nav-pc'),
-            icon: const Icon(Icons.computer),
-            label: l10n.shellPc,
-          ),
-        ],
+      bottomNavigationBar: DecoratedBox(
+        decoration: BoxDecoration(
+          border: Border(top: BorderSide(color: colors.line)),
+        ),
+        child: NavigationBar(
+          selectedIndex: _index,
+          onDestinationSelected: (value) {
+            setState(() {
+              _index = value;
+            });
+          },
+          destinations: [
+            NavigationDestination(
+              key: const ValueKey('nav-solicitudes'),
+              icon: const Icon(Icons.inbox_outlined),
+              selectedIcon: const Icon(Icons.inbox),
+              label: l10n.shellRequests,
+            ),
+            NavigationDestination(
+              key: const ValueKey('nav-credenciales'),
+              icon: const Icon(Icons.key_outlined),
+              selectedIcon: const Icon(Icons.key),
+              label: l10n.shellCredentials,
+            ),
+            NavigationDestination(
+              key: const ValueKey('nav-pc'),
+              icon: const Icon(Icons.settings_outlined),
+              selectedIcon: const Icon(Icons.settings),
+              label: l10n.shellPc,
+            ),
+          ],
+        ),
       ),
     );
   }

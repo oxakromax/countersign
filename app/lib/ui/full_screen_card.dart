@@ -76,10 +76,7 @@ class _FullScreenNoticeCardState extends State<FullScreenNoticeCard>
           children: [
             Text(
               l10n.fullScreenNotificationsTitle,
-              style: CsType.label.copyWith(
-                color: colors.text,
-                fontWeight: FontWeight.w700,
-              ),
+              style: CsType.sectionTitle.copyWith(color: colors.text),
             ),
             const SizedBox(height: CsSpace.s8),
             Text(
