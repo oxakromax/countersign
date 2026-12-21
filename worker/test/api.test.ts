@@ -760,8 +760,9 @@ describe("API del Worker", () => {
     ).json()) as { requests: { id: string }[] };
     expect(listAfterAnswer.requests.map((item) => item.id)).not.toContain(answeredId);
 
-    // Límite de 10 pendientes: tres ya existen, se agregan siete y el siguiente se rechaza.
-    for (let i = 0; i < MAX_PENDING_REQUESTS - 2; i++) {
+    // Límite de 10 guardadas: hay tres, y la respondida también ocupa lugar hasta
+    // que el PC la borra. Se agregan siete y la siguiente se rechaza.
+    for (let i = 0; i < MAX_PENDING_REQUESTS - 3; i++) {
       const created = await postRequest(mailbox, { expiresAt: now + 120 });
       expect(created.response.status).toBe(201);
     }
@@ -1415,8 +1416,12 @@ describe("API del Worker", () => {
     expect(created).toBe(10);
     await expectJsonError(limited!, 429, "rate_limited");
     expect(limited!.headers.get("retry-after")).toBe("60");
-    expect((await post(randomIp())).status).toBe(201);
     const limiter = env.ENROLL_LIMITER.get(env.ENROLL_LIMITER.idFromName("enroll"));
+    // El tope global por minuto también es 10: se libera para probar solo el de la IP.
+    await runInDurableObject(limiter, (_instance, state) => {
+      state.storage.kv.delete("minute");
+    });
+    expect((await post(randomIp())).status).toBe(201);
     const counted = await runInDurableObject(limiter, (_instance, state) =>
       state.storage.kv.get<{ count: number }>("day"),
     );

@@ -10,6 +10,7 @@ import {
   type CsignRelease,
 } from "./csign";
 import type { Env } from "./mailbox";
+import { publicOrigin } from "./origin";
 
 /** Ruta fija del APK vigente; el objeto real cambia de nombre en cada versión. */
 export const APK_PATH = "/countersign.apk";
@@ -89,7 +90,7 @@ export async function handleInstall(
     const language = pickLanguage(request.headers.get("accept-language"));
     headers.set("content-language", language);
     headers.set("vary", "accept-language");
-    return new Response(head ? null : installPage(release, csign, url.origin, language), {
+    return new Response(head ? null : installPage(release, csign, publicOrigin(url), language), {
       headers,
     });
   }
@@ -113,7 +114,7 @@ export async function handleInstall(
   if (file !== null) return serveFile(request, bucket, file, baseHeaders);
   const headers = new Headers(baseHeaders);
   headers.set("content-type", "text/plain; charset=utf-8");
-  return new Response(head ? null : installScript(url.pathname, csign, url.origin), { headers });
+  return new Response(head ? null : installScript(url.pathname, csign, publicOrigin(url)), { headers });
 }
 
 function notFound(baseHeaders: Headers): Response {

@@ -26,17 +26,32 @@ El celular sabe que el PC confirmó porque lo dice el Worker. Si miente, la app 
 el Worker no obtiene ninguna llave.
 
 **Alta abierta:** cualquiera puede crear un buzón, sin cuenta ni token. Un buzón ajeno no da acceso al tuyo: cada uno tiene
-sus propios tokens, y los IDs son de 128 bits al azar. El riesgo es que abusen del servicio. Hay topes por IP, por buzón y
-globales, y el buzón sin terminar de emparejar se borra solo. Esos topes frenan a un curioso, **no un ataque dedicado**:
+sus propios tokens, y los IDs son de 128 bits al azar. El riesgo es que abusen del servicio. El Worker no puede comprobar que
+lo que guarda esté cifrado, y como el alta es abierta, cualquiera puede emparejarse consigo mismo y usar un buzón propio como
+almacén o correo, dentro de los topes de abajo; el arreglo futuro es exigir Android Key Attestation al emparejar.
+
+Los topes, para que un buzón propio cueste poco:
+
+- **Por buzón:** 60 peticiones por minuto de cada lado, contadas en memoria, sin escribir; 10 solicitudes guardadas y 1,5 MiB
+  entre solicitudes y respuestas; 40 cambios de la bóveda por sentido y 256 KiB entre los dos, que se borran a los 30 días si
+  nadie los confirma; 30 minutos de espera larga y 300 avisos de FCM por día. El `pushToken` solo puede ser un token de FCM.
+- **Globales:** 6 horas de espera larga por día entre todos los buzones, y 300 buzones nuevos por día (10 por minuto).
+- **Por IP:** 30 buzones nuevos por día y 10 por minuto (en IPv6, por red /48). Solo cuenta un buzón que se crea.
+- La API solo responde por https, y el buzón sin terminar de emparejar se borra solo.
+
+Esos topes frenan a un curioso, **no un ataque dedicado**:
 
 - Agotar el tope global de buzones nuevos deja a otros sin emparejar hasta el día siguiente.
+- Agotar las 6 horas de espera del día hace que los PC consulten cada pocos segundos en vez de esperar: funciona, pero gasta
+  más peticiones.
 - Toda petición a la dirección cuenta para la cuota diaria de la cuenta de Cloudflare, aunque el Worker la rechace. Con
   suficientes peticiones, o muchos buzones propios esperando, alguien puede agotarla y dejar **sin servicio a todos, también a
   los ya emparejados**, hasta que se renueve. No expone secretos ni aprueba nada: las solicitudes fallan o vencen.
 
 Quien opere un Worker público debería poner una alerta de uso y una regla de límite en el firewall (WAF) de su zona, que
-corta antes de gastar la cuota. Quien no quiera depender del público puede usar el suyo: `csign emparejar --url`, o la
-variable `CSIGN_WORKER_URL` para el agente y la app de escritorio.
+corta antes de gastar la cuota. Por eso el Worker no publica la dirección `workers.dev`, que se saltaría esas reglas. Quien
+no quiera depender del público puede usar el suyo: `csign emparejar --url`, o la variable `CSIGN_WORKER_URL` para el agente y
+la app de escritorio.
 
 **Instalar la app:** la página de descarga y el APK salen del mismo Worker. Quien controle el dominio o la cuenta de
 Cloudflare puede ofrecer una app falsa a quien instale **por primera vez**; la huella del certificado que muestra la página

@@ -1,18 +1,21 @@
 import { hashToken, randomToken } from "./crypto";
 import { handleInstall, isInstallPath } from "./install";
+import { isLoopbackHost } from "./origin";
 import { handleSkill, isSkillPath } from "./skill";
 import {
   IP_RATE_LIMIT_PERIOD_SECONDS,
+  IPV6_ENROLL_PREFIX_BITS,
+  IPV6_RATE_PREFIX_BITS,
   MAX_BODY_BYTES,
   MAX_SYNC_PUSH_CHARS,
   MAX_WAIT_SECONDS,
   SYNC_PUSH_TTL_SECONDS,
 } from "./limits";
-import { EnrollLimiter, Mailbox, type Env } from "./mailbox";
+import { EnrollLimiter, LIMITER_NAME, Mailbox, type Env } from "./mailbox";
 import { getSharedNotifier, type PushContent } from "./notifier";
 import type { DoResult, RequestEnvelope } from "./types";
 import {
-  bodyWithinLimit,
+  bodyIsEmpty,
   isValidId,
   isValidMailbox,
   readJsonBody,
@@ -34,6 +37,13 @@ const BASE_HEADERS: Record<string, string> = {
   "x-content-type-options": "nosniff",
 };
 
+/** Las respuestas de la API no son páginas: nada las puede cargar, enmarcar ni seguir. */
+const API_HEADERS: Record<string, string> = {
+  "content-security-policy": "default-src 'none'; frame-ancestors 'none'",
+  "cross-origin-resource-policy": "same-origin",
+  "referrer-policy": "no-referrer",
+};
+
 function buildHeaders(extra?: Record<string, string>): Headers {
   const headers = new Headers();
   for (const [key, value] of Object.entries(BASE_HEADERS)) headers.set(key, value);
@@ -43,14 +53,22 @@ function buildHeaders(extra?: Record<string, string>): Headers {
   return headers;
 }
 
+function apiHeaders(extra?: Record<string, string>): Headers {
+  const headers = buildHeaders(API_HEADERS);
+  if (extra !== undefined) {
+    for (const [key, value] of Object.entries(extra)) headers.set(key, value);
+  }
+  return headers;
+}
+
 function jsonResponse(status: number, body: unknown, extra?: Record<string, string>): Response {
-  const headers = buildHeaders(extra);
+  const headers = apiHeaders(extra);
   headers.set("content-type", "application/json; charset=utf-8");
   return new Response(JSON.stringify(body), { status, headers });
 }
 
 function emptyResponse(status: number, extra?: Record<string, string>): Response {
-  return new Response(null, { status, headers: buildHeaders(extra) });
+  return new Response(null, { status, headers: apiHeaders(extra) });
 }
 
 function errorResponse(status: number, error: string, extra?: Record<string, string>): Response {
@@ -233,7 +251,8 @@ function parseSyncAck(url: URL): { ok: true; ack: number | null } | { ok: false 
  * el gasto, con topes por IP y globales.
  */
 async function handleCreateMailbox(request: Request, env: Env): Promise<Response> {
-  if (!(await allowByIp(request, env.ENROLL_RATE_LIMITER))) {
+  const ip = ipKey(request, IPV6_ENROLL_PREFIX_BITS);
+  if (!(await allowByIp(ip, env.ENROLL_RATE_LIMITER))) {
     return errorResponse(429, "rate_limited", {
       "retry-after": String(IP_RATE_LIMIT_PERIOD_SECONDS),
     });
@@ -247,18 +266,31 @@ async function handleCreateMailbox(request: Request, env: Env): Promise<Response
   const input = validateCreateMailboxBody(bodyResult.value);
   if (input === null) return badRequestResponse();
 
-  const limiter = env.ENROLL_LIMITER.get(env.ENROLL_LIMITER.idFromName("enroll"));
-  const { retryAfter } = await limiter.consume(ipKey(request));
-  if (retryAfter > 0) {
-    return errorResponse(429, "rate_limited", { "retry-after": String(retryAfter) });
+  const limiter = env.ENROLL_LIMITER.get(env.ENROLL_LIMITER.idFromName(LIMITER_NAME));
+  const { retryAfter, reservation } = await limiter.consume(ip);
+  if (retryAfter > 0 || reservation === undefined) {
+    return errorResponse(429, "rate_limited", { "retry-after": String(Math.max(1, retryAfter)) });
   }
 
-  const stub = mailboxStub(env, input.mailbox);
-  const result = await stub.create({
-    pcTokenHash: input.pcTokenHash,
-    pairTokenHash: input.pairTokenHash,
-  });
-  return mapDoResult(result);
+  // Solo cuenta lo que se creó: un 409 o un error devuelve el cupo reservado.
+  let created = false;
+  try {
+    const stub = mailboxStub(env, input.mailbox);
+    const result = await stub.create({
+      pcTokenHash: input.pcTokenHash,
+      pairTokenHash: input.pairTokenHash,
+    });
+    created = result.status === 201;
+    return mapDoResult(result);
+  } finally {
+    if (!created) {
+      try {
+        await limiter.release(reservation);
+      } catch {
+        // Si no se puede devolver, el cupo queda gastado: falla del lado seguro.
+      }
+    }
+  }
 }
 
 async function sendPush(
@@ -287,8 +319,11 @@ async function sendPush(
   }
 }
 
-/** Una red IPv6 doméstica es un /64: cambiar el resto no da un cupo nuevo. */
-export function ipKey(request: Request): string {
+/**
+ * Una red IPv6 doméstica es un /64, y quien tiene una suele tener un /48:
+ * cambiar el resto no da un cupo nuevo. Crear buzones agrupa por /48.
+ */
+export function ipKey(request: Request, prefixBits: 48 | 64 = IPV6_RATE_PREFIX_BITS): string {
   const ip = request.headers.get("cf-connecting-ip")?.trim().toLowerCase() || "unknown";
   if (!ip.includes(":") || ip.includes(".")) return ip;
   const [head = "", tail = ""] = ip.split("::");
@@ -296,15 +331,15 @@ export function ipKey(request: Request): string {
   const right = tail === "" ? [] : tail.split(":");
   const zeros = ip.includes("::") ? Math.max(0, 8 - left.length - right.length) : 0;
   return `${[...left, ...Array<string>(zeros).fill("0"), ...right]
-    .slice(0, 4)
+    .slice(0, prefixBits / 16)
     .map((part) => part.replace(/^0+(?=.)/, ""))
-    .join(":")}::/64`;
+    .join(":")}::/${prefixBits}`;
 }
 
-async function allowByIp(request: Request, limiter: RateLimit | undefined): Promise<boolean> {
+async function allowByIp(key: string, limiter: RateLimit | undefined): Promise<boolean> {
   if (limiter === undefined) return true;
   try {
-    const outcome = await limiter.limit({ key: ipKey(request) });
+    const outcome = await limiter.limit({ key });
     return outcome.success !== false;
   } catch {
     return true;
@@ -521,14 +556,23 @@ export async function handleFetch(request: Request, env: Env): Promise<Response>
       if (request.method !== "GET" && request.method !== "HEAD") {
         return errorResponse(405, "method_not_allowed", { allow: "GET, HEAD" });
       }
-      if (!(await allowByIp(request, env.IP_RATE_LIMITER))) {
+      if (!(await allowByIp(ipKey(request), env.IP_RATE_LIMITER))) {
         return errorResponse(429, "rate_limited", {
           "retry-after": String(IP_RATE_LIMIT_PERIOD_SECONDS),
         });
       }
+      if (!(await bodyIsEmpty(request))) return badRequestResponse();
       return skill
         ? await handleSkill(request, buildHeaders())
         : await handleInstall(request, env, buildHeaders());
+    }
+    // Los tokens no viajan sin cifrar: la API solo responde por https.
+    if (
+      (url.pathname === "/v1" || url.pathname.startsWith("/v1/")) &&
+      url.protocol !== "https:" &&
+      !(url.protocol === "http:" && isLoopbackHost(url.hostname))
+    ) {
+      return errorResponse(400, "https_required");
     }
     const match = matchRoute(request.method, url.pathname);
     if (!match.ok) {
@@ -539,15 +583,14 @@ export async function handleFetch(request: Request, env: Env): Promise<Response>
       return errorResponse(404, "not_found");
     }
     routeName = match.route.name;
-    if (!(await allowByIp(request, env.IP_RATE_LIMITER))) {
+    if (!(await allowByIp(ipKey(request), env.IP_RATE_LIMITER))) {
       return errorResponse(429, "rate_limited", {
         "retry-after": String(IP_RATE_LIMIT_PERIOD_SECONDS),
       });
     }
-    if (!BODY_ROUTES.has(match.route.name)) {
-      if (!(await bodyWithinLimit(request))) {
-        return errorResponse(413, "payload_too_large");
-      }
+    // GET y DELETE no llevan cuerpo: uno con bytes, o ilegible, se rechaza.
+    if (!BODY_ROUTES.has(match.route.name) && !(await bodyIsEmpty(request))) {
+      return badRequestResponse();
     }
     return await handleRoute(request, env, match.route);
   } catch (error) {

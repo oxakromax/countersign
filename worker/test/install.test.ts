@@ -1,4 +1,4 @@
-import { env } from "cloudflare:test";
+import { env, SELF } from "cloudflare:test";
 import { beforeEach, describe, expect, it } from "vitest";
 import { installText, pickLanguage, type Language } from "../src/install-text";
 import { CSIGN_RELEASE_KEY, CSIGN_TARGETS, parseCsignRelease } from "../src/csign";
@@ -68,6 +68,25 @@ describe("instalación", () => {
     expect(html.replaceAll(" ", "")).toContain(release.sha256);
     expect(html.replaceAll(" ", "")).toContain(release.certSha256);
     expect(html).toContain("csign emparejar --url https://worker.test<");
+  });
+
+  it("publica enlaces y comandos con https aunque la página llegue por http", async () => {
+    await publish();
+    await publishCsign();
+    const page = await SELF.fetch("http://worker.test/", SPANISH);
+    const html = await page.text();
+    expect(html).toContain("csign emparejar --url https://worker.test<");
+    expect(html).toContain("curl -fsSL https://worker.test/install.sh | sh");
+    expect(html).toContain("irm https://worker.test/install.ps1 | iex");
+    expect(html).not.toContain("http://worker.test");
+    for (const path of ["/install.sh", "/install.ps1"]) {
+      const script = await (await SELF.fetch(`http://worker.test${path}`)).text();
+      expect(script).toContain("https://worker.test/csign-");
+      expect(script).not.toContain("http://worker.test");
+    }
+    // En el propio equipo (`wrangler dev`) se queda con http.
+    const local = await (await SELF.fetch("http://localhost:8787/", SPANISH)).text();
+    expect(local).toContain("csign emparejar --url http://localhost:8787<");
   });
 
   it("responde en el idioma del navegador", async () => {

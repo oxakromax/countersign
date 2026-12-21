@@ -108,10 +108,11 @@ export function isValidDeviceName(value: unknown): value is string {
   return true;
 }
 
+/** Vacío (sin avisos) o un token de FCM. Otra cosa no se guarda. */
 export function isValidPushToken(value: unknown): value is string {
   if (typeof value !== "string") return false;
   if (value.length > MAX_PUSH_TOKEN_LENGTH) return false;
-  return /^[\x21-\x7e]*$/.test(value);
+  return /^[A-Za-z0-9_:-]*$/.test(value);
 }
 
 export async function isValidSpki(value: string): Promise<boolean> {
@@ -195,30 +196,29 @@ async function readLimitedBytes(
   return result;
 }
 
-export async function bodyWithinLimit(request: Request): Promise<boolean> {
+/**
+ * Las rutas GET, HEAD y DELETE no llevan cuerpo. Un cuerpo vacío vale; uno con
+ * bytes, o que no se pueda leer, se rechaza.
+ */
+export async function bodyIsEmpty(request: Request): Promise<boolean> {
   if (request.body === null) return true;
   const reader = request.body.getReader();
-  let total = 0;
   try {
     for (;;) {
       const { done, value } = await reader.read();
-      if (done) break;
-      if (value !== undefined) {
-        total += value.byteLength;
-        if (total > MAX_BODY_BYTES) {
-          try {
-            await reader.cancel();
-          } catch {
-            // La petición ya se rechaza.
-          }
-          return false;
+      if (done) return true;
+      if (value !== undefined && value.byteLength > 0) {
+        try {
+          await reader.cancel();
+        } catch {
+          // La petición ya se rechaza.
         }
+        return false;
       }
     }
   } catch {
-    return true;
+    return false;
   }
-  return true;
 }
 
 export function validateCreateMailboxBody(body: Record<string, unknown>): CreateMailboxInput | null {

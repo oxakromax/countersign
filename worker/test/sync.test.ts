@@ -123,7 +123,11 @@ describe("sincronización de la bóveda", () => {
     }
     await withMailboxDo(mailbox.mailbox, (_instance, state) => {
       for (let seq = 100; seq < 100 + MAX_SYNC_PENDING - 1; seq++) {
-        state.storage.sql.exec("INSERT INTO sync_messages VALUES ('pc', ?, 'n', 'b')", seq);
+        state.storage.sql.exec(
+          "INSERT INTO sync_messages (side, seq, nonce, box, created_at) VALUES ('pc', ?, 'n', 'b', ?)",
+          seq,
+          Math.floor(Date.now() / 1000),
+        );
       }
     });
     await expectJsonError(

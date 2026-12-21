@@ -8,8 +8,9 @@
   "rules": [{ "type": "Text", "globs": ["**/*.md", "**/*.sh", "**/*.ps1"], "fallthrough": true }],
   "compatibility_date": "2026-08-01",
   "compatibility_flags": ["enable_request_signal"],
-  // La dirección workers.dev sigue activa para emparejamientos anteriores al dominio propio.
-  "workers_dev": true,
+  // Sin dirección workers.dev: se saltaría las reglas del firewall (WAF) de la zona. Todo
+  // emparejamiento vigente usa el dominio propio.
+  "workers_dev": false,
   "routes": [{ "pattern": "countersign.slimes.dev", "custom_domain": true }],
   "preview_urls": false,
   "observability": {

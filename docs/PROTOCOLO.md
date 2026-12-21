@@ -350,7 +350,8 @@ agente los borra de memoria en cuanto puede y aplica la misma verificación de U
 
 ## API del Worker
 
-JSON, `Authorization: Bearer <token>`. Errores: `{"error":"codigo"}`. Cuerpo máximo 64 KiB.
+JSON, `Authorization: Bearer <token>`. Errores: `{"error":"codigo"}`. Cuerpo máximo 64 KiB; `GET` y `DELETE` van sin
+cuerpo (si no, 400). Solo por https: por http responde 400 `https_required`, salvo en `localhost`, `127.0.0.1` y `[::1]`.
 
 | Método y ruta | Token | Cuerpo → respuesta |
 |---|---|---|
@@ -367,21 +368,30 @@ JSON, `Authorization: Bearer <token>`. Errores: `{"error":"codigo"}`. Cuerpo má
 | `PUT /v1/mailboxes/:m/requests/:id/response` | celular | `{body, alg, sig}` → 204; 409 si ya respondida; 410 si venció |
 | `GET /v1/mailboxes/:m/requests/:id/response?wait=0..25` | PC | 200 `{body, alg, sig}`, más `"sync":true` si el celular dejó cambios; 204 si sigue pendiente; 410 si venció; 404 si no existe |
 | `DELETE /v1/mailboxes/:m/requests/:id` | PC | → 204 (confirma recepción o cancela) |
-| `POST /v1/mailboxes/:m/sync` | PC o celular | `{ack, message}` (`message` puede ser `null`) → 200 `{messages:[{seq, nonce, box}], pushed}`. Confirma lo del otro lado hasta `ack` y devuelve lo que falte, por páginas; 409 si `seq` no es mayor que el último guardado; 429 con 40 sin confirmar |
+| `POST /v1/mailboxes/:m/sync` | PC o celular | `{ack, message}` (`message` puede ser `null`) → 200 `{messages:[{seq, nonce, box}], pushed}`. Confirma lo del otro lado hasta `ack` y devuelve lo que falte, por páginas; 409 si `seq` no es mayor que el último guardado; 429 con 40 sin confirmar de ese lado o 256 KiB entre los dos |
 
-`wait` es una petición, no una garantía: un buzón tiene como máximo 4 esperas a la vez y 2 horas de espera por día (UTC). Al pasarse,
-el Worker contesta 204 de inmediato y el PC consulta cada vez más espaciado, hasta cada 4 s.
+`wait` es una petición, no una garantía: un buzón tiene como máximo 4 esperas a la vez y 30 minutos de espera por día (UTC), y
+todos los buzones juntos, 6 horas por día. Al pasarse de cualquiera, el Worker contesta 204 de inmediato y el PC consulta cada vez
+más espaciado, hasta cada 4 s.
 
-`body` es b64(`B`), `box` es b64 y `sig` es b64. Límites: vigencia de 30 a 900 s (el Worker tolera 5 s de diferencia de reloj), 10 pendientes por buzón.
+`body` es b64(`B`), `box` es b64 y `sig` es b64. Límites: vigencia de 30 a 900 s (el Worker tolera 5 s de diferencia de reloj) y
+10 solicitudes guardadas por buzón. Una respondida sigue ocupando su lugar hasta que el PC la borra con `DELETE` o vence. Lo guardado
+en solicitudes y respuestas de un buzón no pasa de 1,5 MiB. Al pasarse de cualquiera de los dos, 429 `too_many_pending`.
 Al vencer, una alarma borra la solicitud y su respuesta. Emparejamiento sin confirmar en 5 minutos: se borra
 el buzón. Al confirmar se borran `pairToken`, la oferta y lo revelado. 401 para token ausente o inválido **y también** para buzón inexistente, sin distinguirlos.
 
+Cambios de la bóveda: hasta 40 sin confirmar por sentido y 256 KiB entre los dos. Uno que nadie confirma en 30 días se borra.
+
+`pushToken` es `""` o un token de FCM: hasta 512 caracteres, solo letras, dígitos, `_`, `:` y `-` (si no, 400).
+
 Crear un buzón no pide credencial: el ID son 16 bytes aleatorios del PC y solo lo usa quien tiene sus tokens. Se limita
-a 10 por minuto y 30 por día por IP (en IPv6, por /64) y a 30 por minuto y 2.000 por día en todo el Worker; al pasarse responde 429
-con `Retry-After`. Exige `Content-Type: application/json` (si no, 415), para que una página web ajena no pueda crear buzones desde
-el navegador de quien la visita. Las demás rutas también se limitan por IP antes de llegar al buzón, y un buzón confirmado que nadie
-usa en 180 días se borra.
+a 10 por minuto y 30 por día por IP (en IPv6, por /48) y a 10 por minuto y 300 por día en todo el Worker; al pasarse responde 429
+con `Retry-After`. Solo cuenta para el cupo del día un buzón que se crea (201), no un 409 ni un error. Exige
+`Content-Type: application/json` (si no, 415), para que una página web ajena no pueda crear buzones desde
+el navegador de quien la visita. Las demás rutas también se limitan por IP antes de llegar al buzón, y cada lado de un buzón (PC
+y celular) a 60 peticiones por minuto. Un buzón confirmado que nadie usa en 180 días se borra.
 
 Push (FCM, opcional): mensaje de datos `{"m":mailbox,"id":id}`, prioridad alta, TTL hasta el vencimiento. Nunca
-lleva motivo, comando ni etiqueta. Un fallo de push no hace fallar la solicitud: devuelve `pushed:false`. Para sincronizar es
+lleva motivo, comando ni etiqueta. Un fallo de push no hace fallar la solicitud: devuelve `pushed:false`. Un buzón manda
+como máximo 300 avisos por día (UTC); después la solicitud se guarda igual, sin aviso, con `pushed:false`. Para sincronizar es
 `{"m":mailbox,"sync":…}`, con el mensaje cifrado o `""`. Solo el PC genera estos avisos.

@@ -13,7 +13,7 @@ trap fin EXIT
 
 cd "$raiz/worker"
 [ -d node_modules ] || npm ci --silent
-setsid npx wrangler dev --port "$puerto" --persist-to "$tmp/estado" \
+setsid npx wrangler dev --port "$puerto" --local-upstream "127.0.0.1:$puerto" --persist-to "$tmp/estado" \
   --show-interactive-dev-session=false >"$tmp/worker.log" 2>&1 &
 pid=$!
 for _ in $(seq 60); do
