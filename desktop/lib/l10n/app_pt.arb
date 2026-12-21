@@ -18,7 +18,6 @@
   "commonErrorMalformed": "O agente respondeu de uma forma inesperada.",
   "commonErrorRejected": "O agente recusou a operação.",
   "commonErrorUnexpected": "Ocorreu um problema inesperado.",
-  "homeAppTitle": "Countersign",
   "homePinEmpty": "Digite o PIN do cofre.",
   "homePinInvalid": "O PIN deve ter entre 6 e 64 caracteres.",
   "homeVaultOpened": "Cofre aberto.",
@@ -27,7 +26,6 @@
   "homeVaultExistsOpen": "Já existe um cofre neste PC. Abra-o com seu PIN.",
   "homeVaultLocked": "Cofre bloqueado.",
   "homeForgotten": "Os valores lembrados foram esquecidos.",
-  "homeTabHome": "Início",
   "homeTabVault": "Cofre",
   "homeRememberedStatus": "{count, plural, =0{Nenhum valor lembrado.} =1{1 valor lembrado.} other{{count} valores lembrados.}}",
   "homeAgentRunning": "Agente em execução",
@@ -40,7 +38,6 @@
   "homeLockVault": "Bloquear cofre",
   "homeForgetting": "Esquecendo…",
   "homeForgetRemembered": "Esquecer valores lembrados",
-  "homePendingRequests": "Solicitações pendentes",
   "homeNoPending": "Não há solicitações pendentes.",
   "homeUnlockTitle": "Abrir o cofre",
   "homeUnlockDescription": "Digite o PIN para aprovar solicitações e administrar o cofre.",
@@ -56,15 +53,10 @@
   "homeCancel": "Cancelar",
   "homeExpired": "Expirou",
   "homeExpiresIn": "Expira em {time}",
-  "homeRequestedBy": "Solicitado por: {name}",
-  "homeRequestedByUnknown": "Solicitado por: sem nome",
   "pairingCodeInvalidDigits": "Digite os 6 dígitos que aparecem no celular.",
   "pairingPreparing": "Preparando o código…",
   "pairingChecking": "Verificando o código…",
   "pairingCancel": "Cancelar",
-  "pairingIdleTitle": "Conecte seu celular",
-  "pairingIdleDetail": "Escaneie um código com o app Countersign. Você não precisa criar uma conta.",
-  "pairingShowQr": "Mostrar código QR",
   "pairingInstallHint": "Ainda não tem o app? Abra esta página no celular:",
   "pairingQrTitle": "Escaneie este código com seu celular",
   "pairingQrDetail": "No app Countersign, toque em “Parear PC” e aponte para cá.",
@@ -102,14 +94,11 @@
   "requestReasonLabel": "Motivo",
   "requestRequestedByLabel": "Solicitado por",
   "requestUnnamed": "Sem nome",
-  "requestCommandLabel": "Comando",
   "requestNoCommand": "Sem comando (só aprovação)",
-  "requestFolderLabel": "Pasta",
   "requestNoFolder": "Sem pasta",
   "requestInputsTitle": "Dados que precisa",
   "requestFromVault": "Será usado “{name}” do cofre",
   "requestInputHiddenHint": "Será enviado oculto ao agente.",
-  "requestInputVariable": "Variável {name}",
   "requestUnlockToApprove": "Abra o cofre para aprovar",
   "requestPinPrompt": "Digite o PIN do cofre. Só será pedido desta vez.",
   "requestPinLabel": "PIN do cofre",
@@ -141,16 +130,12 @@
   "vaultCancel": "Cancelar",
   "vaultRemoveConfirm": "Remover",
   "vaultEntryRemoved": "Entrada removida do cofre.",
-  "vaultClosedTitle": "O cofre está fechado",
-  "vaultClosedDetail": "Abra-o em Início para ver e administrar suas entradas.",
-  "vaultGoHome": "Ir para Início",
   "vaultEntriesTitle": "Entradas do cofre",
-  "vaultRefreshTooltip": "Atualizar",
+  "vaultRefreshTooltip": "Atualizar (F5)",
   "vaultEmptyTitle": "O cofre não tem entradas.",
-  "vaultEmptyDetail": "Adicione uma abaixo para usá-la nas solicitações.",
+  "vaultEmptyDetail": "Adicione uma para usá-la nas solicitações.",
   "vaultTypeSecret": "Segredo",
   "vaultTypeText": "Texto",
-  "vaultRemoveTooltip": "Remover {name}",
   "vaultAddTitle": "Adicionar ao cofre",
   "vaultNameLabel": "Nome",
   "vaultNameHelper": "Letras minúsculas, números, pontos, hífens e sublinhado.",
@@ -231,5 +216,68 @@
       }
     }
   },
-  "vaultSyncError": "Não foi possível sincronizar com o celular"
+  "vaultSyncError": "Não foi possível sincronizar com o celular",
+  "homeTabRequests": "Solicitações",
+  "homeTabThisPc": "Este PC",
+  "homeNavLockTooltip": "Bloquear cofre (Ctrl+L)",
+  "homeCopyCommand": "Copiar comando",
+  "homeCommandCopied": "Comando copiado.",
+  "requestsPendingCount": "{count, plural, =1{1 para responder} other{{count} para responder}}",
+  "@requestsPendingCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "requestsEmptyDetail": "Quando um programa pedir uma permissão ou um dado, aparecerá aqui.",
+  "requestsPairInvite": "Ainda não há um celular pareado. Pareie um para aprovar também por ele.",
+  "thisPcPairButton": "Parear celular",
+  "thisPcPhoneTitle": "Celular",
+  "thisPcNoPhone": "Nenhum celular pareado",
+  "thisPcMoreTooltip": "Mais ações",
+  "requestCommandHeading": "Se você aprovar, isto é executado",
+  "requestInFolder": "em",
+  "requestsAsksInputs": "{count, plural, =1{Pede 1 dado} other{Pede {count} dados}}",
+  "@requestsAsksInputs": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "requestsAsksPermission": "Pede permissão, sem comando",
+  "requestsChoose": "Escolha uma solicitação",
+  "requestsChooseDetail": "Aqui você verá quem pede, o comando completo e a pasta.",
+  "vaultAddEntryButton": "Adicionar entrada",
+  "vaultRemoveMore": "e mais {count}",
+  "@vaultRemoveMore": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "vaultMoreTooltip": "Mais ações de {name}",
+  "@vaultMoreTooltip": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "requestApproveTooltip": "Aprovar (Ctrl+Enter)",
+  "requestDenyTooltip": "Rejeitar (Ctrl+Shift+Del)",
+  "vaultAddTooltip": "Adicionar ao cofre (Ctrl+N)",
+  "homeNavShortcutTooltip": "{name} (Ctrl+{number})",
+  "@homeNavShortcutTooltip": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      },
+      "number": {
+        "type": "int"
+      }
+    }
+  }
 }

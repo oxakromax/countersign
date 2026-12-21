@@ -18,7 +18,6 @@
   "commonErrorMalformed": "The agent responded in an unexpected way.",
   "commonErrorRejected": "The agent rejected the operation.",
   "commonErrorUnexpected": "Something unexpected went wrong.",
-  "homeAppTitle": "Countersign",
   "homePinEmpty": "Enter the vault PIN.",
   "homePinInvalid": "The PIN must be 6 to 64 characters long.",
   "homeVaultOpened": "Vault opened.",
@@ -27,7 +26,6 @@
   "homeVaultExistsOpen": "There's already a vault on this PC. Open it with your PIN.",
   "homeVaultLocked": "Vault locked.",
   "homeForgotten": "Forgot the remembered values.",
-  "homeTabHome": "Home",
   "homeTabVault": "Vault",
   "homeRememberedStatus": "{count, plural, =0{No remembered values.} =1{1 remembered value.} other{{count} remembered values.}}",
   "homeAgentRunning": "Agent running",
@@ -40,7 +38,6 @@
   "homeLockVault": "Lock vault",
   "homeForgetting": "Forgetting…",
   "homeForgetRemembered": "Forget remembered values",
-  "homePendingRequests": "Pending requests",
   "homeNoPending": "No pending requests.",
   "homeUnlockTitle": "Open the vault",
   "homeUnlockDescription": "Enter the PIN to approve requests and manage the vault.",
@@ -56,15 +53,10 @@
   "homeCancel": "Cancel",
   "homeExpired": "Expired",
   "homeExpiresIn": "Expires in {time}",
-  "homeRequestedBy": "Requested by: {name}",
-  "homeRequestedByUnknown": "Requested by: unnamed",
   "pairingCodeInvalidDigits": "Enter the 6 digits shown on the phone.",
   "pairingPreparing": "Preparing the code…",
   "pairingChecking": "Checking the code…",
   "pairingCancel": "Cancel",
-  "pairingIdleTitle": "Connect your phone",
-  "pairingIdleDetail": "Scan a code with the Countersign app. You don't need to create an account.",
-  "pairingShowQr": "Show QR code",
   "pairingInstallHint": "Don't have the app yet? Open this page on your phone:",
   "pairingQrTitle": "Scan this code with your phone",
   "pairingQrDetail": "In the Countersign app, tap “Pair PC” and point it here.",
@@ -102,14 +94,11 @@
   "requestReasonLabel": "Reason",
   "requestRequestedByLabel": "Requested by",
   "requestUnnamed": "Unnamed",
-  "requestCommandLabel": "Command",
   "requestNoCommand": "No command (approval only)",
-  "requestFolderLabel": "Folder",
   "requestNoFolder": "No folder",
   "requestInputsTitle": "Data it needs",
   "requestFromVault": "It will use “{name}” from the vault",
   "requestInputHiddenHint": "It will be sent hidden to the agent.",
-  "requestInputVariable": "Variable {name}",
   "requestUnlockToApprove": "Open the vault to approve",
   "requestPinPrompt": "Enter the vault PIN. You'll only be asked this once.",
   "requestPinLabel": "Vault PIN",
@@ -141,16 +130,12 @@
   "vaultCancel": "Cancel",
   "vaultRemoveConfirm": "Remove",
   "vaultEntryRemoved": "Entry removed from the vault.",
-  "vaultClosedTitle": "The vault is closed",
-  "vaultClosedDetail": "Open it from Home to view and manage its entries.",
-  "vaultGoHome": "Go to Home",
   "vaultEntriesTitle": "Vault entries",
-  "vaultRefreshTooltip": "Refresh",
+  "vaultRefreshTooltip": "Refresh (F5)",
   "vaultEmptyTitle": "The vault has no entries.",
-  "vaultEmptyDetail": "Add one below to use it in requests.",
+  "vaultEmptyDetail": "Add one to use it in requests.",
   "vaultTypeSecret": "Secret",
   "vaultTypeText": "Text",
-  "vaultRemoveTooltip": "Remove {name}",
   "vaultAddTitle": "Add to the vault",
   "vaultNameLabel": "Name",
   "vaultNameHelper": "Lowercase letters, numbers, periods, hyphens and underscores.",
@@ -231,5 +216,68 @@
       }
     }
   },
-  "vaultSyncError": "Couldn't sync with the phone"
+  "vaultSyncError": "Couldn't sync with the phone",
+  "homeTabRequests": "Requests",
+  "homeTabThisPc": "This PC",
+  "homeNavLockTooltip": "Lock vault (Ctrl+L)",
+  "homeCopyCommand": "Copy command",
+  "homeCommandCopied": "Command copied.",
+  "requestsPendingCount": "{count, plural, =1{1 to answer} other{{count} to answer}}",
+  "@requestsPendingCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "requestsEmptyDetail": "When a program asks for permission or a value, it will show up here.",
+  "requestsPairInvite": "No phone is paired yet. Pair one to approve from it too.",
+  "thisPcPairButton": "Pair phone",
+  "thisPcPhoneTitle": "Phone",
+  "thisPcNoPhone": "No phone paired",
+  "thisPcMoreTooltip": "More actions",
+  "requestCommandHeading": "If you approve, this runs",
+  "requestInFolder": "in",
+  "requestsAsksInputs": "{count, plural, =1{Asks for 1 value} other{Asks for {count} values}}",
+  "@requestsAsksInputs": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "requestsAsksPermission": "Asks for permission, no command",
+  "requestsChoose": "Choose a request",
+  "requestsChooseDetail": "You will see who is asking, the full command and the folder here.",
+  "vaultAddEntryButton": "Add entry",
+  "vaultRemoveMore": "and {count} more",
+  "@vaultRemoveMore": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "vaultMoreTooltip": "More actions for {name}",
+  "@vaultMoreTooltip": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "requestApproveTooltip": "Approve (Ctrl+Enter)",
+  "requestDenyTooltip": "Reject (Ctrl+Shift+Delete)",
+  "vaultAddTooltip": "Add to the vault (Ctrl+N)",
+  "homeNavShortcutTooltip": "{name} (Ctrl+{number})",
+  "@homeNavShortcutTooltip": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      },
+      "number": {
+        "type": "int"
+      }
+    }
+  }
 }

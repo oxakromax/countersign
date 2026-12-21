@@ -7,12 +7,13 @@ import 'package:countersign_desktop/agent/pairing.dart';
 import 'package:countersign_desktop/l10n/l10n.dart';
 import 'package:countersign_desktop/state/csign_controller.dart';
 import 'package:countersign_desktop/ui/home_screen.dart';
-import 'package:countersign_desktop/ui/pairing_card.dart';
+import 'package:countersign_desktop/ui/pairing_dialog.dart';
 import 'package:countersign_desktop/ui/theme.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'support/fake_api.dart';
+import 'support/nav.dart';
 import 'support/unix_test_server.dart';
 
 const String fakeUri = 'countersign://pair?d=ZmFsc28';
@@ -198,7 +199,7 @@ void main() {
     });
   });
 
-  group('tarjeta', () {
+  group('diálogo', () {
     late FakeAgentApi api;
     late CsignController controller;
 
@@ -225,6 +226,7 @@ void main() {
         ),
       );
       await tester.pump();
+      await tester.pump();
     }
 
     Future<void> send(WidgetTester tester, PairingProgress progress) async {
@@ -242,19 +244,37 @@ void main() {
       tester,
     ) async {
       await pump(tester, paired: true);
-      expect(find.byType(PairingCard), findsNothing);
+      await goToSection(tester, 'Este PC');
+      expect(find.byKey(const ValueKey('pair-open')), findsNothing);
       expect(find.text('Emparejado con «Mi [U+202E]celular».'), findsOneWidget);
       await finish(tester);
       await pump(tester, paired: null);
-      expect(find.byType(PairingCard), findsNothing);
+      await goToSection(tester, 'Este PC');
+      expect(find.byKey(const ValueKey('pair-open')), findsNothing);
       expect(find.byKey(const ValueKey('paired-status')), findsNothing);
+      expect(find.byKey(const ValueKey('no-phone-status')), findsNothing);
+      await finish(tester);
+    });
+
+    testWidgets('sin celular se invita a emparejar en Solicitudes y Este PC', (
+      tester,
+    ) async {
+      await pump(tester);
+      expect(find.byKey(const ValueKey('pair-open-empty')), findsOneWidget);
+      await goToSection(tester, 'Este PC');
+      expect(find.text('Sin celular emparejado'), findsOneWidget);
+      expect(find.byKey(const ValueKey('install-page')), findsOneWidget);
+      expect(find.byKey(const ValueKey('pair-open')), findsOneWidget);
       await finish(tester);
     });
 
     testWidgets('empareja de punta a punta', (tester) async {
       await pump(tester);
-      await tester.tap(find.byKey(const ValueKey('pair-start')));
+      await goToSection(tester, 'Este PC');
+      await tester.tap(find.byKey(const ValueKey('pair-open')));
       await tester.pump();
+      await tester.pump();
+      expect(find.byKey(const ValueKey('pairing-dialog')), findsOneWidget);
       await send(tester, qr());
       expect(find.byType(QrView), findsOneWidget);
       expect(find.textContaining('Vence en '), findsOneWidget);
@@ -302,8 +322,9 @@ void main() {
       await tester.pump();
       expect(find.text('Celular conectado'), findsOneWidget);
       await tester.tap(find.byKey(const ValueKey('pair-close')));
-      await tester.pump();
-      expect(find.byType(PairingCard), findsNothing);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('pairing-dialog')), findsNothing);
+      expect(find.byKey(const ValueKey('pair-open')), findsNothing);
       expect(find.text('Emparejado con «Mi celular».'), findsOneWidget);
       await finish(tester);
     });
@@ -312,8 +333,9 @@ void main() {
       tester,
     ) async {
       await pump(tester);
+      await goToSection(tester, 'Este PC');
       api.pairError = const AgentException('keyring');
-      await tester.tap(find.byKey(const ValueKey('pair-start')));
+      await tester.tap(find.byKey(const ValueKey('pair-open')));
       await tester.pump();
       await tester.pump();
       expect(find.textContaining('El llavero del sistema'), findsOneWidget);
@@ -322,9 +344,10 @@ void main() {
       await tester.pump();
       await send(tester, qr());
       await tester.tap(find.byKey(const ValueKey('pair-cancel')));
-      await tester.pump();
+      await tester.pumpAndSettle();
       expect(api.pairings.single.closed, isTrue);
-      expect(find.byKey(const ValueKey('pair-start')), findsOneWidget);
+      expect(find.byKey(const ValueKey('pairing-dialog')), findsNothing);
+      expect(find.byKey(const ValueKey('pair-open')), findsOneWidget);
       await finish(tester);
     });
   });

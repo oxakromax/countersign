@@ -34,7 +34,7 @@ La app no guarda PIN ni valores en disco; solo habla con el socket Unix de
 
 ## Capturas (goldens)
 
-`test/golden_test.dart` guarda capturas de la ventana (1100x720, claro, oscuro y
+`test/golden_test.dart` guarda capturas de la ventana (1100x720, o 600x720 y 760x720 para las estrechas; claro, oscuro y
 algunas con texto al 200 %) en `test/goldens/`, con datos de ejemplo y reloj fijo.
 Para revisar la estética basta abrir esas imágenes. Tras un cambio de diseño
 intencional, regenéralas con:
