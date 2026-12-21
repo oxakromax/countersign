@@ -418,7 +418,7 @@
   "credentialDetailUnshareTitle": "Remover de {pc}?",
   "credentialDetailUnshareMessage": "Será excluída do cofre desse PC e ficará só neste celular.",
   "credentialDetailUnshare": "Remover do PC",
-  "updateBannerTitle": "Há uma versão nova ({version})",
+  "updateBannerTitle": "Versão {version}",
   "@updateBannerTitle": {
     "placeholders": {
       "version": {
@@ -468,7 +468,7 @@
   },
   "updateCheckHint": "Verifique se há versão nova",
   "updateCheckShort": "Verificar",
-  "updateInstalledIs": "Você tem a {version}",
+  "updateInstalledIs": "Nova · você tem a {version}",
   "@updateInstalledIs": {
     "placeholders": {
       "version": {
