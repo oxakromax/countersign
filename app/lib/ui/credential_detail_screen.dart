@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../l10n/l10n.dart';
@@ -55,6 +57,8 @@ String _formatRuleRemaining(AppLocalizations l10n, int seconds) {
   return l10n.credentialDetailRemainingLessThanMinute;
 }
 
+enum _DetailAction { rename, replace, delete }
+
 class CredentialDetailScreen extends StatefulWidget {
   const CredentialDetailScreen({
     super.key,
@@ -76,6 +80,13 @@ class _CredentialDetailScreenState extends State<CredentialDetailScreen> {
   bool _busy = false;
   String? _error;
 
+  /// Nombre actual: cambia si se renombra desde el menú.
+  late String _name = widget.credentialName;
+
+  /// Mientras el diálogo de renombrar está abierto, el nombre viejo deja de
+  /// existir antes de que esta pantalla conozca el nuevo.
+  bool _renaming = false;
+
   AppController get controller => widget.controller;
 
   Future<void> _enable() async {
@@ -89,7 +100,7 @@ class _CredentialDetailScreenState extends State<CredentialDetailScreen> {
     try {
       await controller.enableAutoRule(
         mailbox: widget.mailbox,
-        name: widget.credentialName,
+        name: _name,
         durationSeconds: _ruleDurations[_selectedDuration].seconds,
       );
       if (!mounted) {
@@ -102,7 +113,7 @@ class _CredentialDetailScreenState extends State<CredentialDetailScreen> {
               ?.activeDeliveredAutoKey !=
           null;
       final l10n = context.l10n;
-      final name = widget.credentialName;
+      final name = _name;
       final String message;
       if (seconds == null) {
         message = ready
@@ -156,10 +167,7 @@ class _CredentialDetailScreenState extends State<CredentialDetailScreen> {
       _error = null;
     });
     try {
-      await controller.removeAutoRule(
-        mailbox: widget.mailbox,
-        name: widget.credentialName,
-      );
+      await controller.removeAutoRule(mailbox: widget.mailbox, name: _name);
       if (!mounted) {
         return;
       }
@@ -167,9 +175,7 @@ class _CredentialDetailScreenState extends State<CredentialDetailScreen> {
         ..clearSnackBars()
         ..showSnackBar(
           SnackBar(
-            content: Text(
-              context.l10n.credentialDetailRuleRemoved(widget.credentialName),
-            ),
+            content: Text(context.l10n.credentialDetailRuleRemoved(_name)),
           ),
         );
       Navigator.of(context).maybePop();
@@ -203,10 +209,8 @@ class _CredentialDetailScreenState extends State<CredentialDetailScreen> {
     setState(() => _busy = true);
     final done = await runCredentialAction(
       context,
-      () => controller.shareCredentials(
-        mailbox: widget.mailbox,
-        names: {widget.credentialName},
-      ),
+      () =>
+          controller.shareCredentials(mailbox: widget.mailbox, names: {_name}),
     );
     if (!mounted) {
       return;
@@ -216,7 +220,7 @@ class _CredentialDetailScreenState extends State<CredentialDetailScreen> {
       showMessage(
         context,
         context.l10n.credentialDetailShared(
-          escapeUntrusted(widget.credentialName),
+          escapeUntrusted(_name),
           escapeUntrusted(pairing.pcName),
         ),
       );
@@ -252,13 +256,43 @@ class _CredentialDetailScreenState extends State<CredentialDetailScreen> {
     setState(() => _busy = true);
     await runCredentialAction(
       context,
-      () => controller.unshareCredential(
-        mailbox: widget.mailbox,
-        name: widget.credentialName,
-      ),
+      () => controller.unshareCredential(mailbox: widget.mailbox, name: _name),
     );
     if (mounted) {
       setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _menuAction(
+    _DetailAction action,
+    StoredPairing pairing,
+    StoredCredential credential,
+  ) async {
+    if (_busy) {
+      return;
+    }
+    final entry = CredentialEntry(pairing: pairing, credential: credential);
+    switch (action) {
+      case _DetailAction.rename:
+        setState(() => _renaming = true);
+        final newName = await showRenameCredential(context, controller, entry);
+        if (mounted) {
+          setState(() {
+            _renaming = false;
+            if (newName != null) {
+              _name = newName;
+            }
+          });
+        }
+      case _DetailAction.replace:
+        await showReplaceCredential(context, controller, entry);
+      case _DetailAction.delete:
+        final deleted = await confirmDeleteCredentials(context, controller, [
+          entry,
+        ]);
+        if (deleted && mounted) {
+          await Navigator.of(context).maybePop();
+        }
     }
   }
 
@@ -281,10 +315,7 @@ class _CredentialDetailScreenState extends State<CredentialDetailScreen> {
             : (value) => value ? _share() : _unshare(pairing),
         title: Text(
           l10n.credentialDetailShare,
-          style: CsType.title.copyWith(
-            color: colors.text,
-            fontWeight: FontWeight.w700,
-          ),
+          style: CsType.cardHeading.copyWith(color: colors.text),
         ),
         subtitle: Text(
           active
@@ -336,11 +367,16 @@ class _CredentialDetailScreenState extends State<CredentialDetailScreen> {
         final colors = CsColors.of(context);
         final l10n = context.l10n;
         final pairing = controller.pairingForMailbox(widget.mailbox);
-        final credential = pairing?.credentialByName(widget.credentialName);
+        final credential = pairing?.credentialByName(_name);
         if (controller.requiresRepair) {
           return Scaffold(
             appBar: AppBar(title: Text(l10n.credentialDetailTitle)),
             body: RepairView(controller: controller),
+          );
+        }
+        if (_renaming && (pairing == null || credential == null)) {
+          return Scaffold(
+            appBar: AppBar(title: Text(l10n.credentialDetailTitle)),
           );
         }
         if (pairing == null || credential == null) {
@@ -361,7 +397,48 @@ class _CredentialDetailScreenState extends State<CredentialDetailScreen> {
         final rule = credential.autoRule;
         final active = rule != null && rule.isActiveAt(now);
         return Scaffold(
-          appBar: AppBar(title: Text(l10n.credentialDetailTitle)),
+          appBar: AppBar(
+            title: Text(l10n.credentialDetailTitle),
+            actions: [
+              PopupMenuButton<_DetailAction>(
+                key: const ValueKey('credential-detail-menu'),
+                tooltip: l10n.credentialsOptionsFor(escapeUntrusted(_name)),
+                icon: const Icon(Icons.more_vert),
+                iconSize: CsSpace.iconSize,
+                style: IconButton.styleFrom(
+                  minimumSize: const Size.square(CsSpace.iconTarget),
+                ),
+                color: colors.surface,
+                surfaceTintColor: Colors.transparent,
+                onSelected: (action) =>
+                    unawaited(_menuAction(action, pairing, credential)),
+                itemBuilder: (context) => [
+                  PopupMenuItem(
+                    key: const ValueKey('detail-rename'),
+                    value: _DetailAction.rename,
+                    height: CsSpace.optionMinHeight,
+                    child: Text(l10n.credentialsRename),
+                  ),
+                  PopupMenuItem(
+                    key: const ValueKey('detail-replace'),
+                    value: _DetailAction.replace,
+                    height: CsSpace.optionMinHeight,
+                    child: Text(l10n.credentialsReplaceValue),
+                  ),
+                  PopupMenuItem(
+                    key: const ValueKey('detail-delete'),
+                    value: _DetailAction.delete,
+                    height: CsSpace.optionMinHeight,
+                    child: Text(
+                      l10n.credentialsDelete,
+                      style: CsType.body.copyWith(color: colors.bad),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(width: CsSpace.s8),
+            ],
+          ),
           body: ListView(
             padding: const EdgeInsets.fromLTRB(
               CsSpace.screenPadding,
@@ -395,10 +472,7 @@ class _CredentialDetailScreenState extends State<CredentialDetailScreen> {
               Text(
                 l10n.credentialsAutoDeliver,
                 key: const ValueKey('auto-rule-title'),
-                style: CsType.title.copyWith(
-                  color: colors.text,
-                  fontWeight: FontWeight.w700,
-                ),
+                style: CsType.cardHeading.copyWith(color: colors.text),
               ),
               const SizedBox(height: CsSpace.s6),
               Text(
@@ -411,10 +485,7 @@ class _CredentialDetailScreenState extends State<CredentialDetailScreen> {
                 Text(
                   l10n.credentialDetailActive,
                   key: const ValueKey('auto-rule-active'),
-                  style: CsType.label.copyWith(
-                    color: colors.text,
-                    fontWeight: FontWeight.w700,
-                  ),
+                  style: CsType.sectionTitle.copyWith(color: colors.text),
                 ),
                 const SizedBox(height: CsSpace.s4),
                 Text(

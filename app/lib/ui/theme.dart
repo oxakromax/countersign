@@ -207,6 +207,54 @@ class CsType {
     height: 1.3,
     fontWeight: FontWeight.w500,
   );
+
+  /// Título de pantalla (barra superior).
+  static const TextStyle screenTitle = TextStyle(
+    fontFamily: sans,
+    fontSize: 22,
+    height: 1.25,
+    fontWeight: FontWeight.w600,
+  );
+  static const TextStyle rowTitle = TextStyle(
+    fontFamily: sans,
+    fontSize: 16,
+    height: 1.3,
+    fontWeight: FontWeight.w600,
+  );
+  static const TextStyle sectionTitle = TextStyle(
+    fontFamily: sans,
+    fontSize: 14,
+    height: 1.4,
+    fontWeight: FontWeight.w600,
+  );
+
+  /// Encabezado de una tarjeta o de un bloque dentro de una pantalla.
+  static const TextStyle cardHeading = TextStyle(
+    fontFamily: sans,
+    fontSize: 18,
+    height: 1.3,
+    fontWeight: FontWeight.w600,
+  );
+
+  /// Cuenta regresiva: cifras del mismo ancho para que no baile al contar.
+  static const TextStyle countdown = TextStyle(
+    fontFamily: sans,
+    fontSize: 14,
+    height: 1.4,
+    fontWeight: FontWeight.w500,
+    fontFeatures: <FontFeature>[FontFeature.tabularFigures()],
+  );
+
+  /// [countdown] con el color que toca: en el último minuto va en rojo y más
+  /// grueso.
+  static TextStyle countdownFor(CsColors colors, int remainingSeconds) {
+    final urgent = remainingSeconds < 60;
+    return countdown.copyWith(
+      color: urgent ? colors.bad : colors.secondary,
+      fontWeight: urgent ? FontWeight.w700 : FontWeight.w500,
+    );
+  }
+
   static const TextStyle button = TextStyle(
     fontFamily: sans,
     fontSize: 16,
@@ -305,7 +353,8 @@ ThemeData buildCsTheme(Brightness brightness) {
       elevation: 0,
       scrolledUnderElevation: 0,
       toolbarHeight: CsSpace.buttonHeight,
-      titleTextStyle: CsType.title.copyWith(color: colors.text),
+      titleSpacing: CsSpace.screenPadding,
+      titleTextStyle: CsType.screenTitle.copyWith(color: colors.text),
       iconTheme: IconThemeData(color: colors.text, size: CsSpace.iconSize),
     ),
     iconTheme: IconThemeData(color: colors.text, size: CsSpace.iconSize),
@@ -353,7 +402,7 @@ ThemeData buildCsTheme(Brightness brightness) {
         shape: const WidgetStatePropertyAll(StadiumBorder()),
         backgroundColor: WidgetStateProperty.resolveWith((states) {
           if (states.contains(WidgetState.disabled)) {
-            return colors.background;
+            return colors.selection;
           }
           return colors.primary;
         }),
@@ -365,7 +414,7 @@ ThemeData buildCsTheme(Brightness brightness) {
         }),
         side: WidgetStateProperty.resolveWith((states) {
           if (states.contains(WidgetState.disabled)) {
-            return BorderSide(color: colors.controlBorder);
+            return BorderSide.none;
           }
           return BorderSide(color: colors.primary);
         }),
@@ -421,7 +470,7 @@ ThemeData buildCsTheme(Brightness brightness) {
         final selected = states.contains(WidgetState.selected);
         return CsType.secondary.copyWith(
           color: selected ? colors.text : colors.secondary,
-          fontWeight: selected ? FontWeight.w700 : FontWeight.w400,
+          fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
           fontSize: 13,
         );
       }),

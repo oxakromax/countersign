@@ -11,6 +11,7 @@ import 'package:countersign/services/security_service.dart';
 import 'package:countersign/services/worker_client.dart';
 import 'package:countersign/state/app_controller.dart';
 import 'package:countersign/state/stored_state.dart';
+import 'package:countersign/ui/common.dart' show UntrustedText;
 import 'package:countersign/ui/credentials_screen.dart';
 import 'package:countersign/ui/home_screen.dart';
 import 'package:countersign/ui/pair_screen.dart';
@@ -231,6 +232,18 @@ Future<void> scrollAndTap(WidgetTester tester, Finder finder) async {
   await tester.pumpAndSettle();
 }
 
+/// Abre el menú ⋮ del PC de prueba y elige "Desemparejar".
+Future<void> openUnpair(WidgetTester tester) async {
+  await scrollAndTap(
+    tester,
+    find.byKey(ValueKey('pc-menu-${testStoredPairing().mailbox}')),
+  );
+  await tester.tap(
+    find.byKey(ValueKey('unpair-${testStoredPairing().mailbox}')),
+  );
+  await tester.pumpAndSettle();
+}
+
 Future<void> pumpRequest(WidgetTester tester, ScreenHarness h) async {
   await pumpScreen(
     tester,
@@ -252,7 +265,7 @@ void main() {
     expect(find.byKey(const ValueKey('empty-pair-button')), findsOneWidget);
     expect(find.byKey(const ValueKey('nav-solicitudes')), findsOneWidget);
     expect(find.byKey(const ValueKey('nav-credenciales')), findsOneWidget);
-    expect(find.byKey(const ValueKey('nav-pc')), findsOneWidget);
+    expect(find.byKey(const ValueKey('nav-ajustes')), findsOneWidget);
     expect(tester.takeException(), isNull);
     await cleanup(tester, empty.controller);
 
@@ -315,7 +328,7 @@ void main() {
       final envelope = await makeEnvelope(payload: payload);
       final h = await makeHarness(envelopes: [envelope]);
       await pumpApp(tester, h.controller);
-      expect(find.text('1 solicitud'), findsOneWidget);
+      expect(find.text('1 por responder'), findsOneWidget);
       expect(find.textContaining('NPM_TOKEN'), findsNothing);
       expect(find.text('Pide 1 secreto'), findsOneWidget);
       expect(find.text('Vence en 2:05'), findsOneWidget);
@@ -952,7 +965,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Credenciales'), findsWidgets);
       expect(find.text('npm-publicar'), findsOneWidget);
-      expect(find.textContaining('Guardada el'), findsOneWidget);
+      expect(find.textContaining('· guardada'), findsOneWidget);
       expect(find.textContaining('Usada'), findsOneWidget);
       for (final text in renderedTexts(tester)) {
         expect(text.contains('valor-super-secreto-falso'), isFalse);
@@ -961,7 +974,7 @@ void main() {
       // Agregar
       await scrollAndTap(
         tester,
-        find.byKey(const ValueKey('add-credential-button')),
+        find.byKey(const ValueKey('add-credential-action')),
       );
       await tester.enterText(
         find.byKey(const ValueKey('credential-name-field')),
@@ -1217,21 +1230,18 @@ void main() {
     setViewport(tester, const Size(412, 915));
     final h = await makeHarness();
     await pumpApp(tester, h.controller);
-    await tester.tap(find.byKey(const ValueKey('nav-pc')));
+    await tester.tap(find.byKey(const ValueKey('nav-ajustes')));
     await tester.pumpAndSettle();
-    expect(find.text('PC'), findsWidgets);
+    expect(find.text('Ajustes'), findsWidgets);
     expect(find.text('PC de prueba'), findsOneWidget);
-    final unpair = find.byKey(
-      ValueKey('unpair-${testStoredPairing().mailbox}'),
-    );
-    await scrollAndTap(tester, unpair);
+    await openUnpair(tester);
     expect(find.text('¿Desemparejar este PC?'), findsOneWidget);
     expect(find.textContaining('credenciales guardadas'), findsOneWidget);
     await scrollAndTap(tester, find.text('Cancelar'));
     expect(h.controller.pairings, hasLength(1));
     expect(h.worker.deleteCalls, 0);
 
-    await scrollAndTap(tester, unpair);
+    await openUnpair(tester);
     await scrollAndTap(
       tester,
       find.byKey(const ValueKey('confirm-unpair-button')),
@@ -1241,6 +1251,165 @@ void main() {
     expect(h.security.deleteKeyCalls, 1);
     expect(find.text('No hay PCs emparejados'), findsOneWidget);
     expect(find.text('PC desemparejado.'), findsOneWidget);
+    await cleanup(tester, h.controller);
+  });
+
+  testWidgets('Ajustes separa PC emparejados y Aplicación, y abre la bóveda', (
+    tester,
+  ) async {
+    setViewport(tester, const Size(412, 915));
+    final h = await makeHarness();
+    h.push
+      ..fullScreen = false
+      ..grantOnRequest = false;
+    await pumpApp(tester, h.controller);
+    await tester.tap(find.byKey(const ValueKey('nav-ajustes')));
+    await tester.pumpAndSettle();
+    expect(find.text('PC emparejados'), findsOneWidget);
+    expect(find.text('Aplicación'), findsOneWidget);
+    // Desemparejar ya no es un botón suelto en la tarjeta.
+    expect(
+      find.byKey(ValueKey('unpair-${testStoredPairing().mailbox}')),
+      findsNothing,
+    );
+    // Fila fija de avisos a pantalla completa, con su estado y su botón.
+    final fullScreenRow = find.byKey(const ValueKey('full-screen-row'));
+    await tester.ensureVisible(fullScreenRow);
+    await tester.pumpAndSettle();
+    expect(fullScreenRow, findsOneWidget);
+    expect(find.byKey(const ValueKey('full-screen-allow')), findsOneWidget);
+    // La fila de bóveda abre la pantalla de la bóveda de ese PC.
+    final vaultRow = find.byKey(
+      ValueKey('vault-row-${testStoredPairing().mailbox}'),
+    );
+    await scrollAndTap(tester, vaultRow);
+    expect(find.textContaining('Bóveda de'), findsWidgets);
+    await cleanup(tester, h.controller);
+  });
+
+  testWidgets('Ajustes muestra "Permitido" cuando los avisos están activos', (
+    tester,
+  ) async {
+    setViewport(tester, const Size(412, 915));
+    final h = await makeHarness();
+    await pumpApp(tester, h.controller);
+    await tester.tap(find.byKey(const ValueKey('nav-ajustes')));
+    await tester.pumpAndSettle();
+    final status = find.byKey(const ValueKey('full-screen-status'));
+    await tester.ensureVisible(status);
+    expect(find.text('Permitido'), findsOneWidget);
+    expect(find.byKey(const ValueKey('full-screen-allow')), findsNothing);
+    await cleanup(tester, h.controller);
+  });
+
+  testWidgets('Barra inferior cuenta las solicitudes por responder', (
+    tester,
+  ) async {
+    setViewport(tester, const Size(412, 915));
+    final none = await makeHarness();
+    await pumpApp(tester, none.controller);
+    Badge badgeAt(String key) =>
+        tester.widget<Badge>(find.byKey(ValueKey(key)));
+    expect(badgeAt('nav-requests-badge').isLabelVisible, isFalse);
+    await cleanup(tester, none.controller);
+
+    final payload = await testPayload(
+      createdAt: baseNow,
+      expiresAt: baseNow + 125,
+    );
+    final envelope = await makeEnvelope(payload: payload);
+    final one = await makeHarness(envelopes: [envelope]);
+    await pumpApp(tester, one.controller);
+    final badge = badgeAt('nav-requests-badge');
+    expect(badge.isLabelVisible, isTrue);
+    expect((badge.label! as Text).data, '1');
+    await cleanup(tester, one.controller);
+  });
+
+  testWidgets('Ajustes lleva un punto cuando hay un emparejamiento pendiente', (
+    tester,
+  ) async {
+    setViewport(tester, const Size(412, 915));
+    final quiet = await makeHarness();
+    await pumpApp(tester, quiet.controller);
+    expect(
+      tester
+          .widget<Badge>(find.byKey(const ValueKey('nav-settings-badge')))
+          .isLabelVisible,
+      isFalse,
+    );
+    await cleanup(tester, quiet.controller);
+
+    final h = await makeHarness(
+      pendingPairings: [
+        PendingPairing(
+          mailbox: 'ECESExQVFhcYGRobHB0eHw',
+          workerUrl: testWorkerUrl,
+          pcName: testPcName,
+          pcSigPub: testPcPub,
+          root: testRoot,
+          pairToken: '7jEbHd_Lz-kfFYiILCb6yeIBYzapG67EwqYJLAkiqJc',
+          createdAt: baseNow,
+        ),
+      ],
+    );
+    await pumpApp(tester, h.controller);
+    expect(
+      tester
+          .widget<Badge>(find.byKey(const ValueKey('nav-settings-badge')))
+          .isLabelVisible,
+      isTrue,
+    );
+    await cleanup(tester, h.controller);
+  });
+
+  testWidgets('Con texto grande, aprobar va arriba de rechazar', (
+    tester,
+  ) async {
+    setViewport(tester, const Size(412, 915));
+    final payload = await testPayload(
+      createdAt: baseNow,
+      expiresAt: baseNow + 300,
+    );
+    final envelope = await makeEnvelope(payload: payload);
+    final h = await makeHarness(envelopes: [envelope]);
+    final approve = find.byKey(const ValueKey('approve-button'));
+    final deny = find.byKey(const ValueKey('deny-button'));
+
+    await pumpScreen(
+      tester,
+      RequestScreen(
+        controller: h.controller,
+        request: h.controller.pending.single,
+      ),
+    );
+    // Tamaño normal: lado a lado, rechazar a la izquierda.
+    expect(tester.getTopLeft(deny).dy, tester.getTopLeft(approve).dy);
+    expect(tester.getTopLeft(deny).dx, lessThan(tester.getTopLeft(approve).dx));
+
+    await pumpScreen(
+      tester,
+      RequestScreen(
+        controller: h.controller,
+        request: h.controller.pending.single,
+      ),
+      textScale: 2.0,
+    );
+    // Texto grande: apiladas, la principal arriba.
+    expect(tester.getTopLeft(approve).dy, lessThan(tester.getTopLeft(deny).dy));
+    await cleanup(tester, h.controller);
+  });
+
+  testWidgets('El botón de actualizar de Inicio vuelve a pedir solicitudes', (
+    tester,
+  ) async {
+    setViewport(tester, const Size(412, 915));
+    final h = await makeHarness();
+    await pumpApp(tester, h.controller);
+    final before = h.worker.getRequestsCalls;
+    await tester.tap(find.byKey(const ValueKey('home-refresh')));
+    await tester.pumpAndSettle();
+    expect(h.worker.getRequestsCalls, greaterThan(before));
     await cleanup(tester, h.controller);
   });
 
@@ -2551,13 +2720,10 @@ void main() {
     setViewport(tester, const Size(412, 915));
     final h = await makeHarness();
     await pumpApp(tester, h.controller);
-    await tester.tap(find.byKey(const ValueKey('nav-pc')));
+    await tester.tap(find.byKey(const ValueKey('nav-ajustes')));
     await tester.pumpAndSettle();
     h.security.failWrite = true;
-    final unpair = find.byKey(
-      ValueKey('unpair-${testStoredPairing().mailbox}'),
-    );
-    await scrollAndTap(tester, unpair);
+    await openUnpair(tester);
     await scrollAndTap(
       tester,
       find.byKey(const ValueKey('confirm-unpair-button')),
@@ -2748,24 +2914,33 @@ void main() {
       await pumpApp(tester, h.controller);
       await tester.tap(find.byKey(const ValueKey('nav-credenciales')));
       await tester.pumpAndSettle();
+      // El tipo se ve como ícono y se lee como texto.
       expect(
         tester
-            .widget<Text>(
+            .widget<Icon>(
               find.byKey(
                 const ValueKey('credential-type-$testMailbox-npm-publicar'),
               ),
             )
-            .data,
-        'Tipo: secreto (oculto)',
+            .icon,
+        Icons.password,
       );
       expect(
         tester
-            .widget<Text>(
+            .widget<Icon>(
               find.byKey(const ValueKey('credential-type-$testMailbox-correo')),
             )
-            .data,
-        'Tipo: dato visible',
+            .icon,
+        Icons.text_fields,
       );
+      final semantics = tester.ensureSemantics();
+      await tester.pump();
+      expect(find.bySemanticsLabel(RegExp('Tipo: secreto')), findsOneWidget);
+      expect(
+        find.bySemanticsLabel(RegExp('Tipo: dato visible')),
+        findsOneWidget,
+      );
+      semantics.dispose();
 
       await scrollAndTap(
         tester,
@@ -3314,13 +3489,10 @@ void main() {
     setViewport(tester, const Size(412, 915));
     final h = await makeHarness();
     await pumpApp(tester, h.controller);
-    await tester.tap(find.byKey(const ValueKey('nav-pc')));
+    await tester.tap(find.byKey(const ValueKey('nav-ajustes')));
     await tester.pumpAndSettle();
     h.security.failDeleteKey = true;
-    final unpair = find.byKey(
-      ValueKey('unpair-${testStoredPairing().mailbox}'),
-    );
-    await scrollAndTap(tester, unpair);
+    await openUnpair(tester);
     await scrollAndTap(
       tester,
       find.byKey(const ValueKey('confirm-unpair-button')),
@@ -3372,6 +3544,215 @@ void main() {
         findsOneWidget,
       );
       expect(h.controller.pendingPairings, hasLength(1));
+      await cleanup(tester, h.controller);
+    },
+  );
+
+  testWidgets(
+    'Credenciales: agregar vive en la barra superior; el botón grande solo en el estado vacío',
+    (tester) async {
+      setViewport(tester, const Size(412, 915));
+      final withCredential = await makeHarness(
+        pairings: [
+          testStoredPairing(
+            credentials: [
+              credentialFor(name: 'npm-publicar', value: 'valor-falso'),
+            ],
+          ),
+        ],
+      );
+      await pumpApp(tester, withCredential.controller);
+      await tester.tap(find.byKey(const ValueKey('nav-credenciales')));
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('add-credential-action')),
+        findsOneWidget,
+      );
+      expect(find.byKey(const ValueKey('add-credential-button')), findsNothing);
+      await tester.tap(find.byKey(const ValueKey('add-credential-action')));
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('credential-name-field')),
+        findsOneWidget,
+      );
+      await cleanup(tester, withCredential.controller);
+
+      final empty = await makeHarness();
+      await pumpApp(tester, empty.controller);
+      await tester.tap(find.byKey(const ValueKey('nav-credenciales')));
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('add-credential-action')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('add-credential-button')),
+        findsOneWidget,
+      );
+      await cleanup(tester, empty.controller);
+
+      // Sin PC emparejado no hay dónde guardar: ninguno de los dos.
+      final unpaired = await makeHarness(preload: false);
+      await pumpApp(tester, unpaired.controller);
+      await tester.tap(find.byKey(const ValueKey('nav-credenciales')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('add-credential-action')), findsNothing);
+      expect(find.byKey(const ValueKey('add-credential-button')), findsNothing);
+      await cleanup(tester, unpaired.controller);
+    },
+  );
+
+  testWidgets('Menú de fila: hoja con íconos, sin Entregar sin preguntar', (
+    tester,
+  ) async {
+    setViewport(tester, const Size(412, 915));
+    final h = await makeHarness(
+      pairings: [
+        testStoredPairing(
+          credentials: [
+            credentialFor(name: 'npm-publicar', value: 'valor-falso'),
+          ],
+        ),
+      ],
+    );
+    await pumpApp(tester, h.controller);
+    await tester.tap(find.byKey(const ValueKey('nav-credenciales')));
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.byKey(const ValueKey('credential-menu-$testMailbox-npm-publicar')),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(BottomSheet), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('credential-rename-option')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey('credential-replace-option')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey('credential-select-option')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey('credential-delete-option')),
+      findsOneWidget,
+    );
+    expect(find.byKey(const ValueKey('credential-auto-option')), findsNothing);
+    expect(find.text('Entregar sin preguntar'), findsNothing);
+    // Lo destructivo va en el color de error.
+    final delete = tester.widget<Text>(
+      find.descendant(
+        of: find.byKey(const ValueKey('credential-delete-option')),
+        matching: find.text('Borrar'),
+      ),
+    );
+    expect(delete.style?.color, CsColors.light.bad);
+
+    await tester.tap(find.byKey(const ValueKey('credential-select-option')));
+    await tester.pumpAndSettle();
+    expect(find.text('1 elegida'), findsOneWidget);
+    await cleanup(tester, h.controller);
+  });
+
+  testWidgets(
+    'Detalle de credencial: el menú de la barra renombra, reemplaza y borra',
+    (tester) async {
+      setViewport(tester, const Size(412, 915));
+      final h = await makeHarness(
+        pairings: [
+          testStoredPairing(
+            credentials: [
+              credentialFor(name: 'npm-publicar', value: 'valor-falso'),
+            ],
+          ),
+        ],
+      );
+      await pumpApp(tester, h.controller);
+      await tester.tap(find.byKey(const ValueKey('nav-credenciales')));
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(const ValueKey('credential-row-$testMailbox-npm-publicar')),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('credential-detail-name')),
+        findsOneWidget,
+      );
+
+      Future<void> openMenu() async {
+        await tester.tap(find.byKey(const ValueKey('credential-detail-menu')));
+        await tester.pumpAndSettle();
+      }
+
+      await openMenu();
+      expect(find.byKey(const ValueKey('detail-rename')), findsOneWidget);
+      expect(find.byKey(const ValueKey('detail-replace')), findsOneWidget);
+      expect(find.byKey(const ValueKey('detail-delete')), findsOneWidget);
+      final delete = tester.widget<Text>(
+        find.descendant(
+          of: find.byKey(const ValueKey('detail-delete')),
+          matching: find.text('Borrar'),
+        ),
+      );
+      expect(delete.style?.color, CsColors.light.bad);
+
+      // Renombrar: la pantalla sigue con el nombre nuevo.
+      await tester.tap(find.byKey(const ValueKey('detail-rename')));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(const ValueKey('rename-credential-field')),
+        'npm-otra',
+      );
+      await tester.tap(
+        find.byKey(const ValueKey('confirm-rename-credential-button')),
+      );
+      await tester.pumpAndSettle();
+      expect(h.controller.credentialsFor(testMailbox).map((c) => c.name), [
+        'npm-otra',
+      ]);
+      expect(
+        tester
+            .widget<UntrustedText>(
+              find.byKey(const ValueKey('credential-detail-name')),
+            )
+            .text,
+        'npm-otra',
+      );
+      expect(find.text('Credencial no encontrada.'), findsNothing);
+
+      // Reemplazar abre el diálogo del valor.
+      await openMenu();
+      await tester.tap(find.byKey(const ValueKey('detail-replace')));
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('credential-value-field')),
+        findsOneWidget,
+      );
+      await tester.tap(find.text('Cancelar'));
+      await tester.pumpAndSettle();
+      expect(h.controller.credentialsFor(testMailbox), hasLength(1));
+
+      // Borrar pide confirmación y vuelve a la lista.
+      await openMenu();
+      await tester.tap(find.byKey(const ValueKey('detail-delete')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Cancelar'));
+      await tester.pumpAndSettle();
+      expect(h.controller.credentialsFor(testMailbox), hasLength(1));
+      await openMenu();
+      await tester.tap(find.byKey(const ValueKey('detail-delete')));
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(const ValueKey('confirm-delete-credential-button')),
+      );
+      await tester.pumpAndSettle();
+      expect(h.controller.credentialsFor(testMailbox), isEmpty);
+      expect(
+        find.byKey(const ValueKey('credential-detail-name')),
+        findsNothing,
+      );
       await cleanup(tester, h.controller);
     },
   );

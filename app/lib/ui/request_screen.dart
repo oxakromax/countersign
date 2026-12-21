@@ -903,11 +903,7 @@ class _RequestScreenState extends State<RequestScreen>
           child: Text(
             l10n.requestExpiresIn(formatRemaining(remaining)),
             key: const ValueKey('request-countdown'),
-            style: CsType.secondary.copyWith(
-              color: colors.secondary,
-              fontFamily: CsType.mono,
-              fontWeight: FontWeight.w500,
-            ),
+            style: CsType.countdownFor(colors, remaining),
           ),
         );
         if (!_commandSeen && payload.command.isNotEmpty) {
@@ -938,7 +934,7 @@ class _RequestScreenState extends State<RequestScreen>
                   child: WarningNotice(
                     icon: Icons.cloud_off,
                     message: l10n.requestOfflineRetrying,
-                    rounded: false,
+                    fullBleed: true,
                     liveRegion: true,
                   ),
                 ),
@@ -974,7 +970,7 @@ class _RequestScreenState extends State<RequestScreen>
                         Padding(
                           padding: const EdgeInsets.only(bottom: CsSpace.s8),
                           child: Align(
-                            alignment: Alignment.centerRight,
+                            alignment: Alignment.centerLeft,
                             child: countdown,
                           ),
                         ),
@@ -1074,6 +1070,7 @@ class _RequestScreenState extends State<RequestScreen>
       case _RequestState.approved:
         body = TerminalStateView(
           icon: Icons.check,
+          tone: TerminalTone.success,
           title: l10n.requestApprovedTitle,
           paragraphs: [l10n.requestApprovedBody(pcName)],
           onBack: () => Navigator.of(context).maybePop(),
@@ -1136,6 +1133,7 @@ class _RequestScreenState extends State<RequestScreen>
         }
         body = TerminalStateView(
           icon: Icons.help_outline,
+          tone: TerminalTone.warning,
           title: l10n.requestUnconfirmedTitle,
           paragraphs: [message, l10n.requestUnconfirmedPairedPc(pcName)],
           onBack: () => Navigator.of(context).maybePop(),
@@ -1672,61 +1670,40 @@ class _RequestScreenState extends State<RequestScreen>
               )
             else if (_busy)
               const SizedBox(height: CsSpace.s10),
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.center,
-              children: [
-                Expanded(
-                  child: OutlinedButton(
-                    key: const ValueKey('deny-button'),
-                    style: OutlinedButton.styleFrom(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: CsSpace.s8,
-                        vertical: CsSpace.s12,
+            ActionPair(
+              stacked: MediaQuery.textScalerOf(context).scale(14) > 18,
+              secondary: OutlinedButton(
+                key: const ValueKey('deny-button'),
+                onPressed: canDeny ? () => unawaited(_deny()) : null,
+                child: Text(
+                  l10n.requestDeny,
+                  textAlign: TextAlign.center,
+                  softWrap: true,
+                ),
+              ),
+              primary: FilledButton(
+                key: const ValueKey('approve-button'),
+                onPressed: canApprove ? () => unawaited(_approve()) : null,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Icon(
+                      Icons.fingerprint,
+                      size: CsSpace.iconSize,
+                      color: canApprove ? colors.onPrimary : colors.secondary,
+                    ),
+                    const SizedBox(width: CsSpace.s6),
+                    Flexible(
+                      child: Text(
+                        l10n.requestApprove,
+                        textAlign: TextAlign.center,
+                        softWrap: true,
                       ),
                     ),
-                    onPressed: canDeny ? () => unawaited(_deny()) : null,
-                    child: Text(
-                      l10n.requestDeny,
-                      textAlign: TextAlign.center,
-                      softWrap: true,
-                    ),
-                  ),
+                  ],
                 ),
-                const SizedBox(width: CsSpace.s12),
-                Expanded(
-                  child: FilledButton(
-                    key: const ValueKey('approve-button'),
-                    style: FilledButton.styleFrom(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: CsSpace.s8,
-                        vertical: CsSpace.s12,
-                      ),
-                    ),
-                    onPressed: canApprove ? () => unawaited(_approve()) : null,
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        Icon(
-                          Icons.fingerprint,
-                          size: CsSpace.iconSize,
-                          color: canApprove
-                              ? colors.onPrimary
-                              : colors.secondary,
-                        ),
-                        const SizedBox(width: CsSpace.s6),
-                        Flexible(
-                          child: Text(
-                            l10n.requestApprove,
-                            textAlign: TextAlign.center,
-                            softWrap: true,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ],
+              ),
             ),
           ],
         ),

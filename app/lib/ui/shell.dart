@@ -48,31 +48,90 @@ class _MainShellState extends State<MainShell> {
           updates: widget.updates,
         ),
       },
-      bottomNavigationBar: NavigationBar(
-        selectedIndex: _index,
-        onDestinationSelected: (value) {
-          setState(() {
-            _index = value;
-          });
+      bottomNavigationBar: ListenableBuilder(
+        listenable: Listenable.merge([
+          widget.controller,
+          if (widget.updates != null) widget.updates!,
+        ]),
+        builder: (context, _) {
+          final pendingCount = widget.controller.visiblePending.length;
+          final settingsNews =
+              widget.controller.pendingPairings.isNotEmpty ||
+              (widget.updates?.bannerVisible ?? false);
+          return DecoratedBox(
+            decoration: BoxDecoration(
+              border: Border(top: BorderSide(color: colors.line)),
+            ),
+            child: NavigationBar(
+              selectedIndex: _index,
+              onDestinationSelected: (value) {
+                setState(() {
+                  _index = value;
+                });
+              },
+              destinations: [
+                NavigationDestination(
+                  key: const ValueKey('nav-solicitudes'),
+                  icon: _countBadge(
+                    colors,
+                    pendingCount,
+                    const Icon(Icons.inbox_outlined),
+                  ),
+                  selectedIcon: _countBadge(
+                    colors,
+                    pendingCount,
+                    const Icon(Icons.inbox),
+                  ),
+                  label: l10n.shellRequests,
+                ),
+                NavigationDestination(
+                  key: const ValueKey('nav-credenciales'),
+                  icon: const Icon(Icons.key_outlined),
+                  selectedIcon: const Icon(Icons.key),
+                  label: l10n.shellCredentials,
+                ),
+                NavigationDestination(
+                  key: const ValueKey('nav-ajustes'),
+                  icon: _dotBadge(
+                    colors,
+                    settingsNews,
+                    const Icon(Icons.settings_outlined),
+                  ),
+                  selectedIcon: _dotBadge(
+                    colors,
+                    settingsNews,
+                    const Icon(Icons.settings),
+                  ),
+                  label: l10n.shellSettings,
+                ),
+              ],
+            ),
+          );
         },
-        destinations: [
-          NavigationDestination(
-            key: const ValueKey('nav-solicitudes'),
-            icon: const Icon(Icons.list),
-            label: l10n.shellRequests,
-          ),
-          NavigationDestination(
-            key: const ValueKey('nav-credenciales'),
-            icon: const Icon(Icons.key),
-            label: l10n.shellCredentials,
-          ),
-          NavigationDestination(
-            key: const ValueKey('nav-pc'),
-            icon: const Icon(Icons.computer),
-            label: l10n.shellPc,
-          ),
-        ],
       ),
+    );
+  }
+
+  /// Número de solicitudes por responder sobre el ícono.
+  Widget _countBadge(CsColors colors, int count, Widget icon) {
+    return Badge(
+      key: const ValueKey('nav-requests-badge'),
+      isLabelVisible: count > 0,
+      label: Text('$count'),
+      backgroundColor: colors.primary,
+      textColor: colors.onPrimary,
+      child: icon,
+    );
+  }
+
+  /// Punto ámbar: hay algo en Ajustes que pide atención.
+  Widget _dotBadge(CsColors colors, bool visible, Widget icon) {
+    return Badge(
+      key: const ValueKey('nav-settings-badge'),
+      isLabelVisible: visible,
+      smallSize: 8,
+      backgroundColor: colors.warningBorder,
+      child: icon,
     );
   }
 }

@@ -3,8 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../l10n/l10n.dart';
-import '../protocol/protocol.dart'
-    show inputTypeSecret, inputTypeText, isValidCredentialName;
+import '../protocol/protocol.dart' show inputTypeText;
 import '../state/app_controller.dart';
 import '../state/stored_state.dart';
 import 'common.dart';
@@ -84,42 +83,6 @@ class _CredentialsScreenState extends State<CredentialsScreen> {
         : l10n.credentialsUsedOnWithProgram(date, programText);
   }
 
-  Future<void> _openAdd() async {
-    if (controller.pairings.isEmpty) {
-      return;
-    }
-    await showDialog<void>(
-      context: context,
-      builder: (context) => _CredentialValueDialog(
-        controller: controller,
-        pairings: controller.pairings,
-        existing: null,
-      ),
-    );
-  }
-
-  Future<void> _openReplace(CredentialEntry entry) async {
-    await showDialog<void>(
-      context: context,
-      builder: (context) => _CredentialValueDialog(
-        controller: controller,
-        pairings: [entry.pairing],
-        existing: entry.credential,
-      ),
-    );
-  }
-
-  Future<void> _openRename(CredentialEntry entry) async {
-    await showDialog<void>(
-      context: context,
-      builder: (context) => _RenameCredentialDialog(
-        controller: controller,
-        pairing: entry.pairing,
-        credential: entry.credential,
-      ),
-    );
-  }
-
   Future<void> _openDetail(CredentialEntry entry) async {
     await Navigator.of(context).push<void>(
       MaterialPageRoute<void>(
@@ -133,87 +96,98 @@ class _CredentialsScreenState extends State<CredentialsScreen> {
   }
 
   Future<void> _openMenu(CredentialEntry entry) async {
-    await showDialog<void>(
+    final action = await showModalBottomSheet<_RowAction>(
       context: context,
-      builder: (dialogContext) => SimpleDialog(
-        title: UntrustedText(
-          entry.credential.name,
-          style: CsType.title.copyWith(color: CsColors.of(context).text),
-        ),
-        children: [
-          SimpleDialogOption(
-            key: const ValueKey('credential-rename-option'),
-            onPressed: () {
-              Navigator.of(dialogContext).pop();
-              _openRename(entry);
-            },
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(minHeight: CsSpace.iconTarget),
-              child: Align(
-                alignment: Alignment.centerLeft,
-                child: Text(dialogContext.l10n.credentialsRename),
-              ),
+      showDragHandle: true,
+      builder: (sheetContext) {
+        final colors = CsColors.of(sheetContext);
+        final l10n = sheetContext.l10n;
+        Widget option({
+          required Key key,
+          required IconData icon,
+          required String label,
+          required _RowAction action,
+          Color? color,
+        }) {
+          return ListTile(
+            key: key,
+            minTileHeight: CsSpace.optionMinHeight,
+            contentPadding: const EdgeInsets.symmetric(
+              horizontal: CsSpace.screenPadding,
+            ),
+            leading: Icon(icon, color: color ?? colors.text),
+            title: Text(
+              label,
+              style: CsType.body.copyWith(color: color ?? colors.text),
+            ),
+            onTap: () => Navigator.of(sheetContext).pop(action),
+          );
+        }
+
+        return SafeArea(
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(
+                    CsSpace.screenPadding,
+                    0,
+                    CsSpace.screenPadding,
+                    CsSpace.s8,
+                  ),
+                  child: UntrustedText(
+                    entry.credential.name,
+                    style: CsType.rowTitle.copyWith(color: colors.text),
+                  ),
+                ),
+                option(
+                  key: const ValueKey('credential-rename-option'),
+                  icon: Icons.drive_file_rename_outline,
+                  label: l10n.credentialsRename,
+                  action: _RowAction.rename,
+                ),
+                option(
+                  key: const ValueKey('credential-replace-option'),
+                  icon: Icons.swap_horiz,
+                  label: l10n.credentialsReplaceValue,
+                  action: _RowAction.replace,
+                ),
+                option(
+                  key: const ValueKey('credential-select-option'),
+                  icon: Icons.checklist,
+                  label: l10n.credentialsSelect,
+                  action: _RowAction.select,
+                ),
+                const Divider(height: CsSpace.divider),
+                option(
+                  key: const ValueKey('credential-delete-option'),
+                  icon: Icons.delete_outline,
+                  label: l10n.credentialsDelete,
+                  action: _RowAction.delete,
+                  color: colors.bad,
+                ),
+                const SizedBox(height: CsSpace.s8),
+              ],
             ),
           ),
-          SimpleDialogOption(
-            key: const ValueKey('credential-auto-option'),
-            onPressed: () {
-              Navigator.of(dialogContext).pop();
-              _openDetail(entry);
-            },
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(minHeight: CsSpace.iconTarget),
-              child: Align(
-                alignment: Alignment.centerLeft,
-                child: Text(dialogContext.l10n.credentialsAutoDeliver),
-              ),
-            ),
-          ),
-          SimpleDialogOption(
-            key: const ValueKey('credential-replace-option'),
-            onPressed: () {
-              Navigator.of(dialogContext).pop();
-              _openReplace(entry);
-            },
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(minHeight: CsSpace.iconTarget),
-              child: Align(
-                alignment: Alignment.centerLeft,
-                child: Text(dialogContext.l10n.credentialsReplaceValue),
-              ),
-            ),
-          ),
-          SimpleDialogOption(
-            key: const ValueKey('credential-select-option'),
-            onPressed: () {
-              Navigator.of(dialogContext).pop();
-              _toggle(entry);
-            },
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(minHeight: CsSpace.iconTarget),
-              child: Align(
-                alignment: Alignment.centerLeft,
-                child: Text(dialogContext.l10n.credentialsSelect),
-              ),
-            ),
-          ),
-          SimpleDialogOption(
-            key: const ValueKey('credential-delete-option'),
-            onPressed: () {
-              Navigator.of(dialogContext).pop();
-              unawaited(confirmDeleteCredentials(context, controller, [entry]));
-            },
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(minHeight: CsSpace.iconTarget),
-              child: Align(
-                alignment: Alignment.centerLeft,
-                child: Text(dialogContext.l10n.credentialsDelete),
-              ),
-            ),
-          ),
-        ],
-      ),
+        );
+      },
     );
+    if (action == null || !mounted) {
+      return;
+    }
+    switch (action) {
+      case _RowAction.rename:
+        await showRenameCredential(context, controller, entry);
+      case _RowAction.replace:
+        await showReplaceCredential(context, controller, entry);
+      case _RowAction.select:
+        _toggle(entry);
+      case _RowAction.delete:
+        await confirmDeleteCredentials(context, controller, [entry]);
+    }
   }
 
   @override
@@ -231,7 +205,21 @@ class _CredentialsScreenState extends State<CredentialsScreen> {
             .toList(growable: false);
         final screen = Scaffold(
           appBar: selection == null
-              ? AppBar(title: Text(l10n.credentialsTitle))
+              ? AppBar(
+                  title: Text(l10n.credentialsTitle),
+                  actions: [
+                    if (controller.pairings.isNotEmpty &&
+                        !controller.requiresRepair)
+                      CsIconButton(
+                        key: const ValueKey('add-credential-action'),
+                        icon: Icons.add,
+                        label: l10n.credentialsAdd,
+                        onPressed: () =>
+                            unawaited(showAddCredential(context, controller)),
+                      ),
+                    const SizedBox(width: CsSpace.s8),
+                  ],
+                )
               : AppBar(
                   leading: CsIconButton(
                     key: const ValueKey('selection-close'),
@@ -249,6 +237,7 @@ class _CredentialsScreenState extends State<CredentialsScreen> {
                           ? null
                           : () => _deleteSelected(chosen),
                     ),
+                    const SizedBox(width: CsSpace.s8),
                   ],
                 ),
           body: controller.requiresRepair
@@ -274,8 +263,12 @@ class _CredentialsScreenState extends State<CredentialsScreen> {
                       ),
                     ],
                     const SizedBox(height: CsSpace.s12),
-                    for (final pairing in controller.pairings)
-                      VaultCard(controller: controller, pairing: pairing),
+                    if (selection == null)
+                      for (final news in controller.vaultNews)
+                        VaultCard(
+                          controller: controller,
+                          pairing: news.pairing,
+                        ),
                     if (entries.isEmpty)
                       Padding(
                         padding: const EdgeInsets.symmetric(
@@ -308,6 +301,17 @@ class _CredentialsScreenState extends State<CredentialsScreen> {
                                 color: colors.secondary,
                               ),
                             ),
+                            if (controller.pairings.isNotEmpty) ...[
+                              const SizedBox(height: CsSpace.s20),
+                              FilledButton.icon(
+                                key: const ValueKey('add-credential-button'),
+                                onPressed: () => unawaited(
+                                  showAddCredential(context, controller),
+                                ),
+                                icon: const Icon(Icons.add),
+                                label: Text(l10n.credentialsAdd),
+                              ),
+                            ],
                           ],
                         ),
                       )
@@ -323,18 +327,6 @@ class _CredentialsScreenState extends State<CredentialsScreen> {
                           onLongPress: () => _toggle(entry),
                           onMenu: () => _openMenu(entry),
                         ),
-                    if (controller.pairings.isNotEmpty) ...[
-                      const SizedBox(height: CsSpace.s20),
-                      SizedBox(
-                        width: double.infinity,
-                        child: OutlinedButton.icon(
-                          key: const ValueKey('add-credential-button'),
-                          onPressed: _openAdd,
-                          icon: const Icon(Icons.add),
-                          label: Text(l10n.credentialsAdd),
-                        ),
-                      ),
-                    ],
                   ],
                 ),
         );
@@ -352,6 +344,8 @@ class _CredentialsScreenState extends State<CredentialsScreen> {
   }
 }
 
+enum _RowAction { rename, replace, select, delete }
+
 class _CredentialRow extends StatelessWidget {
   const _CredentialRow({
     required this.entry,
@@ -363,6 +357,8 @@ class _CredentialRow extends StatelessWidget {
   });
 
   final CredentialEntry entry;
+
+  /// Cuándo se usó por última vez («Usada hoy con npm»).
   final String lastUse;
 
   /// null fuera del modo de selección.
@@ -376,6 +372,9 @@ class _CredentialRow extends StatelessWidget {
     final colors = CsColors.of(context);
     final l10n = context.l10n;
     final credential = entry.credential;
+    final secondary = CsType.secondary.copyWith(color: colors.secondary);
+    final pc = escapeUntrusted(entry.pairing.pcName);
+    final outdated = credential.share == CredentialShare.outdated;
     return Container(
       constraints: const BoxConstraints(minHeight: CsSpace.rowMinHeight),
       decoration: BoxDecoration(
@@ -392,66 +391,82 @@ class _CredentialRow extends StatelessWidget {
           child: Padding(
             padding: const EdgeInsets.symmetric(vertical: CsSpace.s12),
             child: Row(
-              crossAxisAlignment: CrossAxisAlignment.center,
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 if (selected != null)
                   Checkbox(value: selected, onChanged: (_) => onTap()),
+                Semantics(
+                  label: credential.type == inputTypeText
+                      ? l10n.credentialsTypeVisible
+                      : l10n.credentialsTypeSecret,
+                  child: Padding(
+                    padding: const EdgeInsets.only(right: CsSpace.s12),
+                    child: Icon(
+                      credential.type == inputTypeText
+                          ? Icons.text_fields
+                          : Icons.password,
+                      key: ValueKey(
+                        'credential-type-${entry.pairing.mailbox}-${credential.name}',
+                      ),
+                      size: CsSpace.iconSize,
+                      color: colors.secondary,
+                    ),
+                  ),
+                ),
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       UntrustedText(
                         credential.name,
-                        style: CsType.body.copyWith(
-                          color: colors.text,
-                          fontWeight: FontWeight.w700,
-                        ),
+                        style: CsType.rowTitle.copyWith(color: colors.text),
                       ),
                       const SizedBox(height: CsSpace.s2),
                       Text(
-                        lastUse,
-                        style: CsType.secondary.copyWith(
-                          color: colors.secondary,
-                        ),
-                      ),
-                      const SizedBox(height: CsSpace.s2),
-                      Text(
-                        credential.type == inputTypeText
-                            ? l10n.credentialsTypeVisible
-                            : l10n.credentialsTypeSecret,
-                        key: ValueKey(
-                          'credential-type-${entry.pairing.mailbox}-${credential.name}',
-                        ),
-                        style: CsType.secondary.copyWith(
-                          color: colors.secondary,
-                        ),
-                      ),
-                      const SizedBox(height: CsSpace.s2),
-                      Text(
-                        l10n.credentialsSavedOn(
+                        l10n.credentialsUseAndSaved(
+                          lastUse,
                           formatShortDate(credential.savedAt, l10n),
                         ),
-                        style: CsType.secondary.copyWith(
-                          color: colors.secondary,
+                        key: ValueKey(
+                          'credential-use-${entry.pairing.mailbox}-${credential.name}',
                         ),
+                        style: secondary,
                       ),
                       if (credential.isShared) ...[
                         const SizedBox(height: CsSpace.s2),
-                        Text(
-                          credential.share == CredentialShare.outdated
-                              ? l10n.credentialsOutdated(
-                                  escapeUntrusted(entry.pairing.pcName),
-                                )
-                              : l10n.credentialsShared(
-                                  escapeUntrusted(entry.pairing.pcName),
+                        if (outdated)
+                          Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              ExcludeSemantics(
+                                child: Icon(
+                                  Icons.sync_problem,
+                                  size: 16,
+                                  color: colors.warningText,
                                 ),
-                          key: ValueKey(
-                            'credential-share-${entry.pairing.mailbox}-${credential.name}',
+                              ),
+                              const SizedBox(width: CsSpace.s4),
+                              Expanded(
+                                child: Text(
+                                  l10n.credentialsOutdated(pc),
+                                  key: ValueKey(
+                                    'credential-share-${entry.pairing.mailbox}-${credential.name}',
+                                  ),
+                                  style: secondary.copyWith(
+                                    color: colors.warningText,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          )
+                        else
+                          Text(
+                            l10n.credentialsShared(pc),
+                            key: ValueKey(
+                              'credential-share-${entry.pairing.mailbox}-${credential.name}',
+                            ),
+                            style: secondary,
                           ),
-                          style: CsType.secondary.copyWith(
-                            color: colors.secondary,
-                          ),
-                        ),
                       ],
                       if (credential.isSealed) ...[
                         const SizedBox(height: CsSpace.s2),
@@ -460,9 +475,7 @@ class _CredentialRow extends StatelessWidget {
                           key: ValueKey(
                             'credential-sealed-${entry.pairing.mailbox}-${credential.name}',
                           ),
-                          style: CsType.secondary.copyWith(
-                            color: colors.secondary,
-                          ),
+                          style: secondary,
                         ),
                       ],
                       if (_autoRuleLabel(context, credential)
@@ -478,9 +491,8 @@ class _CredentialRow extends StatelessWidget {
                             Flexible(
                               child: Text(
                                 label,
-                                style: CsType.secondary.copyWith(
+                                style: CsType.sectionTitle.copyWith(
                                   color: colors.text,
-                                  fontWeight: FontWeight.w600,
                                 ),
                               ),
                             ),
@@ -506,418 +518,6 @@ class _CredentialRow extends StatelessWidget {
           ),
         ),
       ),
-    );
-  }
-}
-
-class _CredentialValueDialog extends StatefulWidget {
-  const _CredentialValueDialog({
-    required this.controller,
-    required this.pairings,
-    required this.existing,
-  });
-
-  final AppController controller;
-  final List<StoredPairing> pairings;
-  final StoredCredential? existing;
-
-  @override
-  State<_CredentialValueDialog> createState() => _CredentialValueDialogState();
-}
-
-class _CredentialValueDialogState extends State<_CredentialValueDialog> {
-  final TextEditingController _nameController = TextEditingController();
-  final TextEditingController _valueController = TextEditingController();
-  late String _selectedMailbox;
-  bool _busy = false;
-  bool _visible = false;
-  String? _error;
-
-  bool get _replace => widget.existing != null;
-
-  @override
-  void initState() {
-    super.initState();
-    _selectedMailbox = widget.pairings.first.mailbox;
-    if (_replace) {
-      _nameController.text = widget.existing!.name;
-      _visible = widget.existing!.type == inputTypeText;
-    }
-  }
-
-  @override
-  void dispose() {
-    _nameController.clear();
-    _valueController.clear();
-    _nameController.dispose();
-    _valueController.dispose();
-    super.dispose();
-  }
-
-  Future<void> _save() async {
-    if (_busy) {
-      return;
-    }
-    final name = _replace ? widget.existing!.name : _nameController.text.trim();
-    final value = _valueController.text;
-    final newType = _visible ? inputTypeText : inputTypeSecret;
-    if (!_replace && !isValidCredentialName(name)) {
-      setState(() {
-        _error = credentialErrorMessage(context.l10n, 'invalidName');
-      });
-      return;
-    }
-    final existing = widget.existing;
-    final willReplaceValue = value.isNotEmpty;
-    if (_replace && !willReplaceValue) {
-      if (existing!.type != inputTypeText && newType == inputTypeText) {
-        setState(() {
-          _error = credentialErrorMessage(context.l10n, 'newValueRequired');
-        });
-        return;
-      }
-      if (existing.type == inputTypeText && newType == inputTypeText) {
-        setState(() {
-          _error = credentialErrorMessage(context.l10n, 'empty');
-        });
-        return;
-      }
-    }
-    if (!_replace && !willReplaceValue) {
-      setState(() {
-        _error = credentialErrorMessage(context.l10n, 'empty');
-      });
-      return;
-    }
-    setState(() {
-      _busy = true;
-      _error = null;
-    });
-    try {
-      if (_replace) {
-        if (willReplaceValue) {
-          await widget.controller.replaceCredential(
-            mailbox: widget.pairings.first.mailbox,
-            name: name,
-            value: value,
-            type: newType,
-          );
-        } else {
-          // Solo se cambia a secreto sin tocar el valor guardado.
-          await widget.controller.setCredentialType(
-            mailbox: widget.pairings.first.mailbox,
-            name: name,
-            type: newType,
-          );
-        }
-      } else {
-        await widget.controller.addCredential(
-          mailbox: _selectedMailbox,
-          name: name,
-          value: value,
-          type: newType,
-        );
-      }
-      if (!mounted) {
-        return;
-      }
-      _valueController.clear();
-      Navigator.of(context).pop();
-    } on CredentialException catch (error) {
-      if (!mounted) {
-        return;
-      }
-      setState(() {
-        _error = credentialErrorMessage(context.l10n, error.code);
-      });
-    } finally {
-      if (mounted) {
-        setState(() {
-          _busy = false;
-        });
-      }
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = CsColors.of(context);
-    final l10n = context.l10n;
-    return AlertDialog(
-      scrollable: true,
-      title: Text(
-        _replace ? l10n.credentialsReplaceValue : l10n.credentialsAdd,
-      ),
-      content: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          if (!_replace && widget.pairings.length > 1) ...[
-            DropdownButtonFormField<String>(
-              initialValue: _selectedMailbox,
-              decoration: InputDecoration(labelText: l10n.credentialsPcLabel),
-              items: [
-                for (final pairing in widget.pairings)
-                  DropdownMenuItem(
-                    value: pairing.mailbox,
-                    child: UntrustedText(pairing.pcName),
-                  ),
-              ],
-              onChanged: _busy
-                  ? null
-                  : (value) {
-                      if (value != null) {
-                        setState(() {
-                          _selectedMailbox = value;
-                        });
-                      }
-                    },
-            ),
-            const SizedBox(height: CsSpace.s12),
-          ],
-          if (_replace)
-            Text(
-              l10n.credentialsExistingName(
-                escapeUntrusted(widget.existing!.name),
-              ),
-              style: CsType.secondary.copyWith(color: colors.secondary),
-            )
-          else
-            TextField(
-              key: const ValueKey('credential-name-field'),
-              controller: _nameController,
-              enabled: !_busy,
-              enableSuggestions: false,
-              autocorrect: false,
-              decoration: InputDecoration(
-                labelText: l10n.credentialsNameLabel,
-                helperText: l10n.credentialsNameHelper,
-              ),
-            ),
-          const SizedBox(height: CsSpace.s12),
-          TextField(
-            key: const ValueKey('credential-value-field'),
-            controller: _valueController,
-            enabled: !_busy,
-            obscureText: true,
-            enableSuggestions: false,
-            autocorrect: false,
-            enableIMEPersonalizedLearning: false,
-            smartDashesType: SmartDashesType.disabled,
-            smartQuotesType: SmartQuotesType.disabled,
-            spellCheckConfiguration: const SpellCheckConfiguration.disabled(),
-            autofillHints: null,
-            decoration: InputDecoration(
-              labelText: l10n.credentialsValueLabel,
-              helperText: l10n.credentialsValueHelper,
-            ),
-          ),
-          const SizedBox(height: CsSpace.s8),
-          Text(
-            _visible ? l10n.credentialsTypeVisible : l10n.credentialsTypeSecret,
-            key: const ValueKey('credential-type-label'),
-            style: CsType.secondary.copyWith(
-              color: colors.secondary,
-              fontWeight: FontWeight.w500,
-            ),
-          ),
-          const SizedBox(height: CsSpace.s4),
-          Semantics(
-            toggled: _visible,
-            label: l10n.credentialsVisibleLabel,
-            child: InkWell(
-              key: const ValueKey('credential-visible-toggle'),
-              borderRadius: BorderRadius.circular(CsSpace.radiusField),
-              onTap: _busy
-                  ? null
-                  : () {
-                      setState(() {
-                        _visible = !_visible;
-                      });
-                    },
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(
-                  minHeight: CsSpace.iconTarget,
-                ),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        l10n.credentialsVisibleLabel,
-                        style: CsType.body.copyWith(color: colors.text),
-                      ),
-                    ),
-                    Switch(
-                      value: _visible,
-                      onChanged: _busy
-                          ? null
-                          : (value) {
-                              setState(() {
-                                _visible = value;
-                              });
-                            },
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ),
-          if (_replace &&
-              widget.existing!.type != inputTypeText &&
-              _visible) ...[
-            const SizedBox(height: CsSpace.s4),
-            Text(
-              l10n.credentialsNewValueForVisible,
-              style: CsType.secondary.copyWith(color: colors.secondary),
-            ),
-          ],
-          if (_error != null) ...[
-            const SizedBox(height: CsSpace.s10),
-            Semantics(
-              liveRegion: true,
-              child: Text(
-                _error!,
-                style: CsType.secondary.copyWith(color: colors.bad),
-              ),
-            ),
-          ],
-        ],
-      ),
-      actions: [
-        TextButton(
-          onPressed: _busy ? null : () => Navigator.of(context).pop(),
-          child: Text(l10n.credentialsCancel),
-        ),
-        FilledButton(
-          key: const ValueKey('save-credential-button'),
-          onPressed: _busy ? null : _save,
-          child: Text(
-            _replace ? l10n.credentialsReplace : l10n.credentialsSave,
-          ),
-        ),
-      ],
-    );
-  }
-}
-
-class _RenameCredentialDialog extends StatefulWidget {
-  const _RenameCredentialDialog({
-    required this.controller,
-    required this.pairing,
-    required this.credential,
-  });
-
-  final AppController controller;
-  final StoredPairing pairing;
-  final StoredCredential credential;
-
-  @override
-  State<_RenameCredentialDialog> createState() =>
-      _RenameCredentialDialogState();
-}
-
-class _RenameCredentialDialogState extends State<_RenameCredentialDialog> {
-  late final TextEditingController _nameController;
-  bool _busy = false;
-  String? _error;
-
-  @override
-  void initState() {
-    super.initState();
-    _nameController = TextEditingController(text: widget.credential.name);
-  }
-
-  @override
-  void dispose() {
-    _nameController.dispose();
-    super.dispose();
-  }
-
-  Future<void> _save() async {
-    if (_busy) {
-      return;
-    }
-    final newName = _nameController.text.trim();
-    if (!isValidCredentialName(newName)) {
-      setState(() {
-        _error = credentialErrorMessage(context.l10n, 'invalidName');
-      });
-      return;
-    }
-    setState(() {
-      _busy = true;
-      _error = null;
-    });
-    try {
-      await widget.controller.renameCredential(
-        mailbox: widget.pairing.mailbox,
-        oldName: widget.credential.name,
-        newName: newName,
-      );
-      if (!mounted) {
-        return;
-      }
-      Navigator.of(context).pop();
-    } on CredentialException catch (error) {
-      if (!mounted) {
-        return;
-      }
-      setState(() {
-        _error = credentialErrorMessage(context.l10n, error.code);
-      });
-    } finally {
-      if (mounted) {
-        setState(() {
-          _busy = false;
-        });
-      }
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = CsColors.of(context);
-    final l10n = context.l10n;
-    return AlertDialog(
-      scrollable: true,
-      title: Text(l10n.credentialsRenameTitle),
-      content: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          TextField(
-            key: const ValueKey('rename-credential-field'),
-            controller: _nameController,
-            enabled: !_busy,
-            enableSuggestions: false,
-            autocorrect: false,
-            decoration: InputDecoration(
-              labelText: l10n.credentialsNewNameLabel,
-            ),
-          ),
-          if (_error != null) ...[
-            const SizedBox(height: CsSpace.s10),
-            Semantics(
-              liveRegion: true,
-              child: Text(
-                _error!,
-                style: CsType.secondary.copyWith(color: colors.bad),
-              ),
-            ),
-          ],
-        ],
-      ),
-      actions: [
-        TextButton(
-          onPressed: _busy ? null : () => Navigator.of(context).pop(),
-          child: Text(l10n.credentialsCancel),
-        ),
-        FilledButton(
-          key: const ValueKey('confirm-rename-credential-button'),
-          onPressed: _busy ? null : _save,
-          child: Text(l10n.credentialsRename),
-        ),
-      ],
     );
   }
 }

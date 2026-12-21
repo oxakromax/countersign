@@ -353,7 +353,7 @@ void main() {
 
       h.clock.advance(const Duration(seconds: 130));
       await tester.pump(const Duration(seconds: 1));
-      expect(find.text('1 solicitud'), findsNothing);
+      expect(find.text('1 por responder'), findsNothing);
       final afterExpiry = h.controller.expireCalls;
       await tester.pump(const Duration(seconds: 5));
       expect(h.controller.expireCalls, afterExpiry);

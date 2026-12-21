@@ -20,7 +20,28 @@ Future<void> openVault(
   ),
 );
 
-/// Resumen de la bóveda de un PC; al tocarlo se abre para revisarla.
+/// Qué hay de nuevo con la bóveda de un PC o, si nada, en qué estado está.
+List<String> vaultStatusLines(AppLocalizations l10n, StoredPairing pairing) {
+  final news = VaultNews(pairing);
+  final lines = <String>[
+    if (news.offer)
+      news.changedVault ? l10n.vaultOfferChangedTitle : l10n.vaultNewsOffer,
+    if (news.deleted.isNotEmpty) l10n.vaultNewsDeleted(news.deleted.length),
+  ];
+  if (lines.isEmpty) {
+    lines.add(
+      !pairing.sync.active
+          ? l10n.vaultStatusInactive
+          : pairing.sync.outbox.isNotEmpty
+          ? l10n.vaultStatusSending
+          : l10n.vaultStatusActive,
+    );
+  }
+  return lines;
+}
+
+/// Resumen de la bóveda de un PC con novedades; al tocarlo se abre para
+/// revisarla. Sin novedades no se muestra: el acceso fijo está en Ajustes.
 class VaultCard extends StatelessWidget {
   const VaultCard({super.key, required this.controller, required this.pairing});
 
@@ -32,20 +53,7 @@ class VaultCard extends StatelessWidget {
     final l10n = context.l10n;
     final colors = CsColors.of(context);
     final news = VaultNews(pairing);
-    final lines = <String>[
-      if (news.offer)
-        news.changedVault ? l10n.vaultOfferChangedTitle : l10n.vaultNewsOffer,
-      if (news.deleted.isNotEmpty) l10n.vaultNewsDeleted(news.deleted.length),
-    ];
-    if (lines.isEmpty) {
-      lines.add(
-        !pairing.sync.active
-            ? l10n.vaultStatusInactive
-            : pairing.sync.outbox.isNotEmpty
-            ? l10n.vaultStatusSending
-            : l10n.vaultStatusActive,
-      );
-    }
+    final lines = vaultStatusLines(l10n, pairing);
     return Padding(
       padding: const EdgeInsets.only(bottom: CsSpace.s12),
       child: CsCard(
@@ -64,10 +72,7 @@ class VaultCard extends StatelessWidget {
                 children: [
                   Text(
                     l10n.vaultTitle(escapeUntrusted(pairing.pcName)),
-                    style: CsType.label.copyWith(
-                      color: colors.text,
-                      fontWeight: FontWeight.w700,
-                    ),
+                    style: CsType.sectionTitle.copyWith(color: colors.text),
                   ),
                   for (final line in lines)
                     Text(
@@ -205,10 +210,13 @@ class _VaultScreenState extends State<VaultScreen> {
       children: [
         Semantics(
           header: true,
-          child: Text(title, style: CsType.title.copyWith(color: colors.text)),
+          child: Text(
+            title,
+            style: CsType.cardHeading.copyWith(color: colors.text),
+          ),
         ),
         const SizedBox(height: CsSpace.s4),
-        Text(hint, style: CsType.secondary.copyWith(color: colors.secondary)),
+        Text(hint, style: CsType.body.copyWith(color: colors.secondary)),
         const SizedBox(height: CsSpace.s12),
       ],
     );
@@ -255,57 +263,73 @@ class _VaultScreenState extends State<VaultScreen> {
 
   List<Widget> _deleted(BuildContext context, StoredPairing pairing) {
     final l10n = context.l10n;
-    final colors = CsColors.of(context);
+    final large = MediaQuery.textScalerOf(context).scale(14) > 18;
     return [
       _heading(context, l10n.vaultDeletedTitle, l10n.vaultDeletedHint),
       for (final item in pairing.deleted.reversed)
         Padding(
           key: ValueKey('deleted-${item.name}'),
           padding: const EdgeInsets.only(bottom: CsSpace.s8),
-          child: Row(
-            children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    UntrustedText(
-                      item.name,
-                      style: CsType.body.copyWith(
-                        color: colors.text,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                    Text(
-                      l10n.vaultDeletedOn(
-                        formatShortDate(item.deletedAt, l10n),
-                      ),
-                      style: CsType.secondary.copyWith(color: colors.secondary),
-                    ),
-                  ],
-                ),
-              ),
-              TextButton(
-                key: ValueKey('restore-${item.name}'),
-                onPressed: _busy
-                    ? null
-                    : () => _run(
-                        () => controller.restoreDeleted(
-                          mailbox: widget.mailbox,
-                          name: item.name,
-                        ),
-                        l10n.vaultDeletedRestored(escapeUntrusted(item.name)),
-                      ),
-                child: Text(l10n.vaultDeletedRestore),
-              ),
-              CsIconButton(
-                key: ValueKey('purge-${item.name}'),
-                icon: Icons.delete_forever,
-                label: l10n.vaultDeletedPurge(escapeUntrusted(item.name)),
-                onPressed: _busy ? null : () => _purge(item.name),
-              ),
-            ],
-          ),
+          child: _deletedRow(context, item, large),
         ),
     ];
+  }
+
+  Widget _deletedRow(BuildContext context, DeletedCredential item, bool large) {
+    final l10n = context.l10n;
+    final colors = CsColors.of(context);
+    final info = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        UntrustedText(
+          item.name,
+          style: CsType.rowTitle.copyWith(color: colors.text),
+        ),
+        Text(
+          l10n.vaultDeletedOn(formatShortDate(item.deletedAt, l10n)),
+          style: CsType.secondary.copyWith(color: colors.secondary),
+        ),
+      ],
+    );
+    final restore = TextButton(
+      key: ValueKey('restore-${item.name}'),
+      onPressed: _busy
+          ? null
+          : () => _run(
+              () => controller.restoreDeleted(
+                mailbox: widget.mailbox,
+                name: item.name,
+              ),
+              l10n.vaultDeletedRestored(escapeUntrusted(item.name)),
+            ),
+      child: Text(l10n.vaultDeletedRestore),
+    );
+    final purge = CsIconButton(
+      key: ValueKey('purge-${item.name}'),
+      icon: Icons.delete_forever,
+      color: colors.bad,
+      label: l10n.vaultDeletedPurge(escapeUntrusted(item.name)),
+      onPressed: _busy ? null : () => _purge(item.name),
+    );
+    if (large) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          info,
+          Wrap(
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: CsSpace.s8,
+            children: [restore, purge],
+          ),
+        ],
+      );
+    }
+    return Row(
+      children: [
+        Expanded(child: info),
+        restore,
+        purge,
+      ],
+    );
   }
 }

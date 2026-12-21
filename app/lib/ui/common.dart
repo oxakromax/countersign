@@ -93,11 +93,15 @@ class CsIconButton extends StatelessWidget {
     required this.icon,
     required this.label,
     required this.onPressed,
+    this.color,
   });
 
   final IconData icon;
   final String label;
   final VoidCallback? onPressed;
+
+  /// Color del ícono; por omisión el del tema.
+  final Color? color;
 
   @override
   Widget build(BuildContext context) {
@@ -105,7 +109,7 @@ class CsIconButton extends StatelessWidget {
       width: CsSpace.iconTarget,
       height: CsSpace.iconTarget,
       child: IconButton(
-        icon: Icon(icon, size: CsSpace.iconSize),
+        icon: Icon(icon, size: CsSpace.iconSize, color: color),
         tooltip: label,
         onPressed: onPressed,
         padding: EdgeInsets.zero,
@@ -126,7 +130,7 @@ class WarningNotice extends StatelessWidget {
     this.title,
     this.action,
     this.liveRegion = false,
-    this.rounded = true,
+    this.fullBleed = false,
   });
 
   final IconData icon;
@@ -134,7 +138,10 @@ class WarningNotice extends StatelessWidget {
   final String message;
   final Widget? action;
   final bool liveRegion;
-  final bool rounded;
+
+  /// A todo el ancho de la pantalla, sin esquinas ni bordes laterales: solo
+  /// la línea de abajo. Es para avisos fijos pegados a la barra superior.
+  final bool fullBleed;
 
   @override
   Widget build(BuildContext context) {
@@ -142,12 +149,19 @@ class WarningNotice extends StatelessWidget {
     final content = Container(
       decoration: BoxDecoration(
         color: colors.warningBackground,
-        border: Border.all(color: colors.warningBorder),
-        borderRadius: rounded
-            ? BorderRadius.circular(CsSpace.radiusField)
-            : BorderRadius.zero,
+        border: fullBleed
+            ? Border(bottom: BorderSide(color: colors.warningBorder))
+            : Border.all(color: colors.warningBorder),
+        borderRadius: fullBleed
+            ? BorderRadius.zero
+            : BorderRadius.circular(CsSpace.radiusField),
       ),
-      padding: const EdgeInsets.all(CsSpace.s14),
+      padding: fullBleed
+          ? const EdgeInsets.symmetric(
+              horizontal: CsSpace.screenPadding,
+              vertical: CsSpace.s14,
+            )
+          : const EdgeInsets.all(CsSpace.s14),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -166,9 +180,8 @@ class WarningNotice extends StatelessWidget {
                 if (title != null)
                   Text(
                     title!,
-                    style: CsType.label.copyWith(
+                    style: CsType.sectionTitle.copyWith(
                       color: colors.warningText,
-                      fontWeight: FontWeight.w700,
                     ),
                   ),
                 if (title != null) const SizedBox(height: CsSpace.s2),
@@ -250,12 +263,45 @@ class CsSectionLabel extends StatelessWidget {
         header: true,
         child: Text(
           text,
-          style: CsType.secondary.copyWith(
-            color: colors.secondary,
-            fontWeight: FontWeight.w500,
-          ),
+          style: CsType.sectionTitle.copyWith(color: colors.secondary),
         ),
       ),
+    );
+  }
+}
+
+/// Acción principal y secundaria: lado a lado, o apiladas con texto grande
+/// (la principal arriba).
+class ActionPair extends StatelessWidget {
+  const ActionPair({
+    super.key,
+    required this.stacked,
+    required this.primary,
+    required this.secondary,
+  });
+
+  final bool stacked;
+  final Widget primary;
+  final Widget secondary;
+
+  @override
+  Widget build(BuildContext context) {
+    if (stacked) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          primary,
+          const SizedBox(height: CsSpace.s8),
+          secondary,
+        ],
+      );
+    }
+    return Row(
+      children: [
+        Expanded(child: secondary),
+        const SizedBox(width: CsSpace.s12),
+        Expanded(child: primary),
+      ],
     );
   }
 }

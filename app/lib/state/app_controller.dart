@@ -357,6 +357,26 @@ class AppController extends ChangeNotifier {
       List<PendingPairing>.unmodifiable(_pendingPairings);
   List<PendingRequest> get pending =>
       List<PendingRequest>.unmodifiable(_pending);
+
+  /// Solicitudes que la persona todavía puede abrir: sin vencer y sin
+  /// responder (o con la respuesta sin confirmar). Es lo que muestran la lista
+  /// de inicio y la insignia de la barra inferior.
+  List<PendingRequest> get visiblePending {
+    final now = nowSeconds();
+    return _pending
+        .where((pending) {
+          if (now >= pending.expiresAt) {
+            return false;
+          }
+          final finalState = finalStateFor(pending.mailbox, pending.id);
+          if (finalState != null) {
+            return finalState == RequestFinalState.unconfirmed;
+          }
+          return !isAnswered(pending.mailbox, pending.id);
+        })
+        .toList(growable: false);
+  }
+
   Stream<PushTarget> get openTargets => _openTargetController.stream;
 
   bool get biometricUnavailable =>
