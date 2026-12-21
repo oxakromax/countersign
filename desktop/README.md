@@ -31,3 +31,12 @@ e instala el acceso en el menú y el inicio automático (`--oculta`).
 
 La app no guarda PIN ni valores en disco; solo habla con el socket Unix de
 `csign agente` (`$XDG_RUNTIME_DIR/countersign/agente.sock`).
+
+## Capturas (goldens)
+
+`test/golden_test.dart` guarda capturas de la ventana (1100x720, claro, oscuro y
+algunas con texto al 200 %) en `test/goldens/`, con datos de ejemplo y reloj fijo.
+Para revisar la estética basta abrir esas imágenes. Tras un cambio de diseño
+intencional, regenéralas con:
+
+    flutter test --update-goldens test/golden_test.dart

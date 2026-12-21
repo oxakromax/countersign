@@ -596,7 +596,7 @@ class _PendingCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = CsColors.of(context);
-    final remaining = request.expires.difference(DateTime.now()).inSeconds;
+    final remaining = request.expires.difference(csNow()).inSeconds;
     final remainingText = remaining <= 0
         ? context.l10n.homeExpired
         : context.l10n.homeExpiresIn(formatRemaining(remaining));

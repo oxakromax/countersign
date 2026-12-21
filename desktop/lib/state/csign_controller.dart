@@ -7,6 +7,10 @@ import '../agent/agent_watch.dart';
 import '../agent/models.dart';
 import '../agent/pairing.dart';
 
+/// Reloj de la app. Solo las pruebas de capturas lo cambian, para que las
+/// cuentas regresivas salgan siempre iguales.
+DateTime Function() csNow = DateTime.now;
+
 /// Lo que muestra la tarjeta de emparejamiento.
 sealed class PairingView {
   const PairingView();
@@ -195,7 +199,7 @@ class CsignController extends ChangeNotifier {
   /// Marca como vencidas las solicitudes cuya hora ya pasó, por si el agente
   /// no alcanzó a mandar el evento `resolved`.
   void expireLocal([DateTime? now]) {
-    final current = now ?? DateTime.now();
+    final current = now ?? csNow();
     for (final request in _requests.values.toList(growable: false)) {
       if (_outcomes.containsKey(request.id)) {
         continue;
