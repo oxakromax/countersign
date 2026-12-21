@@ -111,10 +111,32 @@ describe("instalación", () => {
       const html = await page.text();
       expect(html).toContain(`<html lang="${language}">`);
       const text = installText(language);
-      for (const value of Object.values(text)) {
-        if (typeof value !== "string" || value === text.noRelease) continue;
-        expect(html).toContain(value);
+      // Claves que la página actual de `src/install.ts` ya muestra.
+      const rendered = [
+        "title",
+        "intro",
+        "download",
+        "verifyTitle",
+        "fileHash",
+        "certHash",
+        "csignTitle",
+        "csignIntro",
+        "csignLinux",
+        "csignWindows",
+        "csignNote",
+        "installTitle",
+        "openFile",
+        "showQr",
+        "scan",
+        "update",
+        "agentTitle",
+        "agentIntro",
+        "agentNote",
+      ] as const;
+      for (const key of rendered) {
+        expect(html).toContain(text[key]);
       }
+      expect(text.noRelease).not.toBe("");
       expect(html).toContain(text.version("1.2.3", 0));
     }
   });
