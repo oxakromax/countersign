@@ -5,16 +5,15 @@ import '../l10n/l10n.dart';
 import '../state/csign_controller.dart';
 import 'common.dart';
 import 'theme.dart';
+import 'vault_closed_view.dart';
 
 class VaultView extends StatefulWidget {
-  const VaultView({
-    super.key,
-    required this.controller,
-    required this.onGoHome,
-  });
+  const VaultView({super.key, required this.controller, this.focusTicket = 0});
 
   final CsignController controller;
-  final VoidCallback onGoHome;
+
+  /// Ver [VaultClosedView.focusTicket].
+  final int focusTicket;
 
   @override
   State<VaultView> createState() => _VaultViewState();
@@ -290,33 +289,9 @@ class _VaultViewState extends State<VaultView> {
       builder: (context, _) {
         final colors = CsColors.of(context);
         if (!controller.vaultOpen) {
-          return Center(
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.all(CsSpace.screenPadding),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(Icons.lock_outline, size: 48, color: colors.secondary),
-                  const SizedBox(height: CsSpace.s16),
-                  Text(
-                    context.l10n.vaultClosedTitle,
-                    style: CsType.cardHeading.copyWith(color: colors.text),
-                  ),
-                  const SizedBox(height: CsSpace.s8),
-                  Text(
-                    context.l10n.vaultClosedDetail,
-                    textAlign: TextAlign.center,
-                    style: CsType.body.copyWith(color: colors.secondary),
-                  ),
-                  const SizedBox(height: CsSpace.s20),
-                  OutlinedButton(
-                    key: const ValueKey('vault-go-home'),
-                    onPressed: widget.onGoHome,
-                    child: Text(context.l10n.vaultGoHome),
-                  ),
-                ],
-              ),
-            ),
+          return VaultClosedView(
+            controller: controller,
+            focusTicket: widget.focusTicket,
           );
         }
         final entries = controller.entries;

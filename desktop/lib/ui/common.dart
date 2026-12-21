@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../agent/models.dart';
 import '../l10n/l10n.dart';
@@ -33,6 +34,201 @@ class UntrustedText extends StatelessWidget {
       overflow: overflow,
       textDirection: TextDirection.ltr,
       softWrap: true,
+    );
+  }
+}
+
+/// Lista con scroll cuyo contenido no pasa de [maxWidth] y queda a la
+/// izquierda; la barra de desplazamiento sigue en el borde de la ventana.
+class ReadingList extends StatelessWidget {
+  const ReadingList({
+    super.key,
+    required this.children,
+    this.maxWidth = CsSpace.maxBodyWidth,
+    this.padding = const EdgeInsets.fromLTRB(
+      CsSpace.screenPadding,
+      CsSpace.s8,
+      CsSpace.screenPadding,
+      CsSpace.s24,
+    ),
+  });
+
+  final List<Widget> children;
+  final double maxWidth;
+  final EdgeInsets padding;
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final extra = constraints.maxWidth - padding.horizontal - maxWidth;
+        return ListView(
+          padding: padding.copyWith(
+            right: padding.right + (extra > 0 ? extra : 0),
+          ),
+          children: children,
+        );
+      },
+    );
+  }
+}
+
+/// Contenido fijo (sin scroll) con el mismo ancho y margen que [ReadingList].
+class ReadingBox extends StatelessWidget {
+  const ReadingBox({
+    super.key,
+    required this.child,
+    this.maxWidth = CsSpace.maxBodyWidth,
+    this.padding = const EdgeInsets.fromLTRB(
+      CsSpace.screenPadding,
+      CsSpace.s8,
+      CsSpace.screenPadding,
+      CsSpace.s24,
+    ),
+  });
+
+  final Widget child;
+  final double maxWidth;
+  final EdgeInsets padding;
+
+  @override
+  Widget build(BuildContext context) {
+    return Align(
+      alignment: Alignment.topLeft,
+      child: ConstrainedBox(
+        constraints: BoxConstraints(maxWidth: maxWidth),
+        child: Padding(padding: padding, child: child),
+      ),
+    );
+  }
+}
+
+/// Estado vacío: ícono, título y detalle, a la izquierda como el resto.
+class EmptyState extends StatelessWidget {
+  const EmptyState({
+    super.key,
+    required this.icon,
+    required this.title,
+    this.detail,
+    this.action,
+    this.titleKey,
+  });
+
+  final IconData icon;
+  final String title;
+  final String? detail;
+  final Widget? action;
+  final Key? titleKey;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = CsColors.of(context);
+    final iconSize = MediaQuery.textScalerOf(context)
+        .clamp(maxScaleFactor: 1.5)
+        .scale(40);
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: CsSpace.s24),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(icon, size: iconSize, color: colors.secondary),
+          const SizedBox(height: CsSpace.s12),
+          Text(
+            title,
+            key: titleKey,
+            style: CsType.cardHeading.copyWith(color: colors.text),
+          ),
+          if (detail != null) ...[
+            const SizedBox(height: CsSpace.s4),
+            Text(
+              detail!,
+              style: CsType.secondary.copyWith(color: colors.secondary),
+            ),
+          ],
+          if (action != null) ...[const SizedBox(height: CsSpace.s16), action!],
+        ],
+      ),
+    );
+  }
+}
+
+/// Franja ámbar bajo la barra cuando el agente no está en ejecución: dice cómo
+/// iniciarlo y deja copiar el comando.
+class AgentDownBanner extends StatelessWidget {
+  const AgentDownBanner({super.key});
+
+  static const String startCommand = 'systemctl --user start csign-agente';
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = CsColors.of(context);
+    final l10n = context.l10n;
+    return Container(
+      key: const ValueKey('agent-banner'),
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(
+        horizontal: CsSpace.screenPadding,
+        vertical: CsSpace.s10,
+      ),
+      decoration: BoxDecoration(
+        color: colors.warningBackground,
+        border: Border(
+          top: BorderSide(color: colors.warningBorder),
+          bottom: BorderSide(color: colors.warningBorder),
+        ),
+      ),
+      child: Wrap(
+        crossAxisAlignment: WrapCrossAlignment.center,
+        spacing: CsSpace.s12,
+        runSpacing: CsSpace.s4,
+        children: [
+          Icon(
+            Icons.warning_amber_rounded,
+            size: MediaQuery.textScalerOf(context)
+                .clamp(maxScaleFactor: 1.5)
+                .scale(20),
+            color: colors.warningText,
+          ),
+          Text(
+            l10n.homeAgentStopped,
+            style: CsType.sectionTitle.copyWith(color: colors.warningText),
+          ),
+          Text(
+            l10n.homeAgentStartHint,
+            style: CsType.secondary.copyWith(color: colors.warningText),
+          ),
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              SelectableText(
+                startCommand,
+                key: const ValueKey('agent-hint'),
+                style: CsType.monoSmall.copyWith(color: colors.warningText),
+              ),
+              IconButton(
+                key: const ValueKey('agent-hint-copy'),
+                tooltip: l10n.homeCopyCommand,
+                icon: Icon(
+                  Icons.copy_outlined,
+                  size: 18,
+                  color: colors.warningText,
+                ),
+                onPressed: () async {
+                  final messenger = ScaffoldMessenger.of(context);
+                  await Clipboard.setData(
+                    const ClipboardData(text: startCommand),
+                  );
+                  messenger
+                    ..hideCurrentSnackBar()
+                    ..showSnackBar(
+                      SnackBar(content: Text(l10n.homeCommandCopied)),
+                    );
+                },
+              ),
+            ],
+          ),
+        ],
+      ),
     );
   }
 }

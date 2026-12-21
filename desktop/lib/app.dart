@@ -3,7 +3,6 @@ import 'package:flutter/material.dart';
 import 'l10n/l10n.dart';
 import 'state/csign_controller.dart';
 import 'ui/home_screen.dart';
-import 'ui/request_screen.dart';
 import 'ui/theme.dart';
 
 class CsApp extends StatefulWidget {
@@ -42,20 +41,7 @@ class _CsAppState extends State<CsApp> {
       theme: buildCsTheme(Brightness.light),
       darkTheme: buildCsTheme(Brightness.dark),
       themeMode: ThemeMode.system,
-      home: ListenableBuilder(
-        listenable: controller,
-        builder: (context, _) {
-          final active = controller.activeRequest;
-          if (active != null) {
-            return RequestScreen(
-              key: ValueKey('request-${active.id}'),
-              controller: controller,
-              request: active,
-            );
-          }
-          return HomeScreen(controller: controller);
-        },
-      ),
+      home: HomeScreen(controller: controller),
     );
   }
 }

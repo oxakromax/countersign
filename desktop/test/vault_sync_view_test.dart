@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'support/fake_api.dart';
+import 'support/nav.dart';
 
 void main() {
   late FakeAgentApi api;
@@ -42,7 +43,7 @@ void main() {
     addTearDown(tester.platformDispatcher.clearLocalesTestValue);
     await tester.pumpWidget(CsApp(controller: controller));
     await tell(tester, sync);
-    await tester.tap(find.text('Bóveda'));
+    await goToSection(tester, 'Bóveda');
     await tester.pumpAndSettle();
   }
 

@@ -67,6 +67,7 @@ class CsignController extends ChangeNotifier {
   PairingConnection? _pairingConnection;
   StreamSubscription<PairingProgress>? _pairingSubscription;
   int _pairingAttempts = 0;
+  int _vaultFocusTicket = 0;
 
   /// Cambia con cada intento: lo que llegue de uno anterior se descarta.
   int _pairingRun = 0;
@@ -84,9 +85,14 @@ class CsignController extends ChangeNotifier {
   /// Intentos que dio el agente al empezar a pedir el código.
   int get pairingAttempts => _pairingAttempts;
 
-  /// La tarjeta sigue a la vista hasta cerrarla, aunque ya haya emparejado.
-  bool get showPairing =>
-      (_agentOnline && _status.paired == false) || _pairing is! PairingIdle;
+  /// Sube cada vez que algo (la bandeja) pide ver la bóveda para abrirla:
+  /// la ventana va a la sección Bóveda y pone el foco en el PIN.
+  int get vaultFocusTicket => _vaultFocusTicket;
+
+  void showVault() {
+    _vaultFocusTicket += 1;
+    notifyListeners();
+  }
 
   List<VaultEntry> get entries => List<VaultEntry>.unmodifiable(_entries);
 

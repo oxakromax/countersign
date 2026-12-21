@@ -222,6 +222,7 @@ class DesktopHost {
         unawaited(showWindow());
       }
     } else {
+      controller.showVault();
       await showWindow();
     }
   }

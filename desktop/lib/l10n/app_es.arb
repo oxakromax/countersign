@@ -51,7 +51,6 @@
   "homeVaultExistsOpen": "Ya existe una bóveda en este PC. Ábrela con tu PIN.",
   "homeVaultLocked": "Bóveda bloqueada.",
   "homeForgotten": "Se olvidó lo recordado.",
-  "homeTabHome": "Inicio",
   "homeTabVault": "Bóveda",
   "homeRememberedStatus": "{count, plural, =0{No hay valores recordados.} =1{1 valor recordado.} other{{count} valores recordados.}}",
   "@homeRememberedStatus": {
@@ -78,7 +77,6 @@
   "homeLockVault": "Bloquear bóveda",
   "homeForgetting": "Olvidando…",
   "homeForgetRemembered": "Olvidar lo recordado",
-  "homePendingRequests": "Solicitudes pendientes",
   "homeNoPending": "No hay solicitudes pendientes.",
   "homeUnlockTitle": "Abrir la bóveda",
   "homeUnlockDescription": "Escribe el PIN para aprobar solicitudes y administrar la bóveda.",
@@ -114,9 +112,6 @@
   "pairingPreparing": "Preparando el código…",
   "pairingChecking": "Comprobando el código…",
   "pairingCancel": "Cancelar",
-  "pairingIdleTitle": "Conecta tu celular",
-  "pairingIdleDetail": "Escanea un código con la app Countersign. No necesitas crear una cuenta.",
-  "pairingShowQr": "Mostrar código QR",
   "pairingInstallHint": "¿Aún no tienes la app? Abre esta página en el celular:",
   "pairingQrTitle": "Escanea este código con tu celular",
   "pairingQrDetail": "En la app Countersign, toca «Emparejar PC» y apunta aquí.",
@@ -256,9 +251,6 @@
   "vaultCancel": "Cancelar",
   "vaultRemoveConfirm": "Quitar",
   "vaultEntryRemoved": "Entrada quitada de la bóveda.",
-  "vaultClosedTitle": "La bóveda está cerrada",
-  "vaultClosedDetail": "Ábrela desde Inicio para ver y administrar sus entradas.",
-  "vaultGoHome": "Ir a Inicio",
   "vaultEntriesTitle": "Entradas de la bóveda",
   "vaultRefreshTooltip": "Actualizar",
   "vaultEmptyTitle": "La bóveda no tiene entradas.",
@@ -360,5 +352,24 @@
       }
     }
   },
-  "vaultSyncError": "No se pudo sincronizar con el celular"
+  "vaultSyncError": "No se pudo sincronizar con el celular",
+  "homeTabRequests": "Solicitudes",
+  "homeTabThisPc": "Este PC",
+  "homeNavLockTooltip": "Bloquear bóveda (Ctrl+L)",
+  "homeCopyCommand": "Copiar comando",
+  "homeCommandCopied": "Comando copiado.",
+  "requestsPendingCount": "{count, plural, =1{1 por responder} other{{count} por responder}}",
+  "@requestsPendingCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "requestsEmptyDetail": "Cuando un programa pida un permiso o un dato, aparecerá aquí.",
+  "requestsPairInvite": "Aún no hay un celular emparejado. Empareja uno para poder aprobar también desde allí.",
+  "thisPcPairButton": "Emparejar celular",
+  "thisPcPhoneTitle": "Celular",
+  "thisPcNoPhone": "Sin celular emparejado",
+  "thisPcMoreTooltip": "Más acciones"
 }

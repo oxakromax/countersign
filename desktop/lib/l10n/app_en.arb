@@ -27,7 +27,6 @@
   "homeVaultExistsOpen": "There's already a vault on this PC. Open it with your PIN.",
   "homeVaultLocked": "Vault locked.",
   "homeForgotten": "Forgot the remembered values.",
-  "homeTabHome": "Home",
   "homeTabVault": "Vault",
   "homeRememberedStatus": "{count, plural, =0{No remembered values.} =1{1 remembered value.} other{{count} remembered values.}}",
   "homeAgentRunning": "Agent running",
@@ -40,7 +39,6 @@
   "homeLockVault": "Lock vault",
   "homeForgetting": "Forgetting…",
   "homeForgetRemembered": "Forget remembered values",
-  "homePendingRequests": "Pending requests",
   "homeNoPending": "No pending requests.",
   "homeUnlockTitle": "Open the vault",
   "homeUnlockDescription": "Enter the PIN to approve requests and manage the vault.",
@@ -62,9 +60,6 @@
   "pairingPreparing": "Preparing the code…",
   "pairingChecking": "Checking the code…",
   "pairingCancel": "Cancel",
-  "pairingIdleTitle": "Connect your phone",
-  "pairingIdleDetail": "Scan a code with the Countersign app. You don't need to create an account.",
-  "pairingShowQr": "Show QR code",
   "pairingInstallHint": "Don't have the app yet? Open this page on your phone:",
   "pairingQrTitle": "Scan this code with your phone",
   "pairingQrDetail": "In the Countersign app, tap “Pair PC” and point it here.",
@@ -141,9 +136,6 @@
   "vaultCancel": "Cancel",
   "vaultRemoveConfirm": "Remove",
   "vaultEntryRemoved": "Entry removed from the vault.",
-  "vaultClosedTitle": "The vault is closed",
-  "vaultClosedDetail": "Open it from Home to view and manage its entries.",
-  "vaultGoHome": "Go to Home",
   "vaultEntriesTitle": "Vault entries",
   "vaultRefreshTooltip": "Refresh",
   "vaultEmptyTitle": "The vault has no entries.",
@@ -231,5 +223,24 @@
       }
     }
   },
-  "vaultSyncError": "Couldn't sync with the phone"
+  "vaultSyncError": "Couldn't sync with the phone",
+  "homeTabRequests": "Requests",
+  "homeTabThisPc": "This PC",
+  "homeNavLockTooltip": "Lock vault (Ctrl+L)",
+  "homeCopyCommand": "Copy command",
+  "homeCommandCopied": "Command copied.",
+  "requestsPendingCount": "{count, plural, =1{1 to answer} other{{count} to answer}}",
+  "@requestsPendingCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "requestsEmptyDetail": "When a program asks for permission or a value, it will show up here.",
+  "requestsPairInvite": "No phone is paired yet. Pair one to approve from it too.",
+  "thisPcPairButton": "Pair phone",
+  "thisPcPhoneTitle": "Phone",
+  "thisPcNoPhone": "No phone paired",
+  "thisPcMoreTooltip": "More actions"
 }

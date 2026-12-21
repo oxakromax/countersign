@@ -3,10 +3,12 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:countersign_desktop/agent/models.dart';
 import 'package:countersign_desktop/l10n/l10n.dart';
 import 'package:countersign_desktop/state/csign_controller.dart';
+import 'package:countersign_desktop/ui/common.dart';
 import 'package:countersign_desktop/ui/home_screen.dart';
 import 'package:countersign_desktop/ui/theme.dart';
 
 import 'support/fake_api.dart';
+import 'support/nav.dart';
 
 PendingRequest pending(String id, String reason) {
   return PendingRequest(
@@ -20,8 +22,12 @@ PendingRequest pending(String id, String reason) {
   );
 }
 
-Future<void> pumpHome(WidgetTester tester, CsignController controller) async {
-  await tester.binding.setSurfaceSize(const Size(900, 1600));
+Future<void> pumpHome(
+  WidgetTester tester,
+  CsignController controller, {
+  Size size = const Size(900, 1600),
+}) async {
+  await tester.binding.setSurfaceSize(size);
   addTearDown(() => tester.binding.setSurfaceSize(null));
   await tester.pumpWidget(
     MaterialApp(
@@ -42,7 +48,7 @@ Future<void> disposeHome(WidgetTester tester) async {
 
 void main() {
   testWidgets(
-    'muestra agente caído, comandos y solicitudes más recientes arriba',
+    'muestra agente caído, comando para iniciarlo y solicitudes recientes arriba',
     (tester) async {
       final api = FakeAgentApi();
       final controller = CsignController(api: api);
@@ -53,12 +59,13 @@ void main() {
       controller.handleWatchMessage(
         WatchPendingEvent(pending('nueva', 'Segunda')),
       );
+      controller.closeRequest();
       await pumpHome(tester, controller);
 
+      // La franja del agente caído se ve en todas las secciones.
       expect(find.text('El agente no está en ejecución'), findsOneWidget);
       expect(find.text('systemctl --user start csign-agente'), findsOneWidget);
-      expect(find.text('Bóveda cerrada'), findsOneWidget);
-      expect(find.text('No hay valores recordados.'), findsOneWidget);
+      expect(find.byKey(const ValueKey('agent-hint-copy')), findsOneWidget);
 
       final newer = tester.getTopLeft(
         find.byKey(const ValueKey('pending-reason-nueva')),
@@ -67,7 +74,14 @@ void main() {
         find.byKey(const ValueKey('pending-reason-vieja')),
       );
       expect(newer.dy, lessThan(older.dy));
+      expect(find.text('2 por responder'), findsOneWidget);
 
+      await goToSection(tester, 'Este PC');
+      expect(find.byType(AgentDownBanner), findsOneWidget);
+      expect(find.text('Bóveda cerrada'), findsOneWidget);
+      expect(find.text('No hay valores recordados.'), findsOneWidget);
+
+      await goToSection(tester, 'Solicitudes');
       await tester.tap(find.byKey(const ValueKey('pending-vieja')));
       await tester.pump();
       expect(controller.activeRequest?.id, 'vieja');
@@ -89,11 +103,16 @@ void main() {
     await pumpHome(tester, controller);
     await tester.pump();
 
+    expect(find.byType(AgentDownBanner), findsNothing);
+    await goToSection(tester, 'Este PC');
     expect(find.text('Agente en ejecución'), findsOneWidget);
     expect(find.text('2 valores recordados.'), findsOneWidget);
+    // Lo que borra va en un menú, no a la vista.
+    expect(find.byKey(const ValueKey('forget-button')), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('remembered-menu')));
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('forget-button')));
-    await tester.pump();
-    await tester.pump();
+    await tester.pumpAndSettle();
     expect(api.calls.contains('forget'), isTrue);
     expect(find.text('No hay valores recordados.'), findsOneWidget);
     expect(find.text('Se olvidó lo recordado.'), findsOneWidget);
@@ -108,6 +127,7 @@ void main() {
     final controller = CsignController(api: api);
     addTearDown(controller.dispose);
     await pumpHome(tester, controller);
+    await goToSection(tester, 'Bóveda');
 
     await tester.enterText(find.byKey(const ValueKey('unlock-pin')), '123456');
     await tester.tap(find.byKey(const ValueKey('unlock-button')));
@@ -142,8 +162,10 @@ void main() {
     expect(api.calls.contains('vault_create'), isTrue);
     expect(api.lastPin, '123456');
     expect(controller.vaultOpen, isTrue);
-    expect(find.text('Bóveda abierta'), findsOneWidget);
+    expect(find.byKey(const ValueKey('create-pin')), findsNothing);
     expect(find.text('Bóveda creada y abierta.'), findsOneWidget);
+    await goToSection(tester, 'Este PC');
+    expect(find.text('Bóveda abierta'), findsOneWidget);
     await disposeHome(tester);
   });
 
@@ -165,8 +187,7 @@ void main() {
     await pumpHome(tester, controller);
     await tester.pump();
 
-    await tester.tap(find.text('Bóveda'));
-    await tester.pump();
+    await goToSection(tester, 'Bóveda');
     expect(find.text('Entradas de la bóveda'), findsOneWidget);
     expect(find.text('npm-token'), findsOneWidget);
     expect(find.text('Secreto'), findsWidgets);
@@ -212,8 +233,7 @@ void main() {
     controller.handleWatchMessage(WatchStatusEvent(api.statusValue));
     await pumpHome(tester, controller);
     await tester.pump();
-    await tester.tap(find.text('Bóveda'));
-    await tester.pump();
+    await goToSection(tester, 'Bóveda');
 
     await tester.enterText(
       find.byKey(const ValueKey('vault-name')),
@@ -231,6 +251,80 @@ void main() {
     await tester.pump();
     expect(find.text('Escribe el valor.'), findsOneWidget);
     expect(api.calls.contains('vault_add'), isFalse);
+    await disposeHome(tester);
+  });
+
+  testWidgets('con ancho angosto hay barra inferior y con ancho el riel', (
+    tester,
+  ) async {
+    final controller = CsignController(api: FakeAgentApi());
+    addTearDown(controller.dispose);
+    await pumpHome(tester, controller, size: const Size(600, 720));
+    expect(find.byType(NavigationBar), findsOneWidget);
+    expect(find.byType(NavigationRail), findsNothing);
+    await disposeHome(tester);
+
+    await pumpHome(tester, controller, size: const Size(1100, 720));
+    expect(find.byType(NavigationRail), findsOneWidget);
+    expect(find.byType(NavigationBar), findsNothing);
+    // Los mismos tres destinos, en el mismo orden.
+    final labels = tester
+        .widgetList<Text>(
+          find.descendant(
+            of: find.byType(NavigationRail),
+            matching: find.byType(Text),
+          ),
+        )
+        .map((text) => text.data)
+        .toList();
+    expect(
+      labels,
+      containsAllInOrder(<String>['Solicitudes', 'Bóveda', 'Este PC']),
+    );
+    await disposeHome(tester);
+  });
+
+  testWidgets('la insignia de Solicitudes cuenta las pendientes', (
+    tester,
+  ) async {
+    final controller = CsignController(api: FakeAgentApi());
+    addTearDown(controller.dispose);
+    await pumpHome(tester, controller);
+    Finder badgeText(String text) => find.descendant(
+      of: find.byType(NavigationRail),
+      matching: find.text(text),
+    );
+    expect(badgeText('1'), findsNothing);
+    expect(badgeText('2'), findsNothing);
+
+    controller.handleWatchMessage(WatchPendingEvent(pending('a', 'Primera')));
+    controller.handleWatchMessage(WatchPendingEvent(pending('b', 'Segunda')));
+    controller.closeRequest();
+    await tester.pump();
+    expect(badgeText('2'), findsOneWidget);
+
+    controller.resolveRequest('a', 'denied');
+    await tester.pump();
+    expect(badgeText('1'), findsOneWidget);
+    await disposeHome(tester);
+  });
+
+  testWidgets('Abrir bóveda… de la bandeja va a Bóveda con el PIN a mano', (
+    tester,
+  ) async {
+    final controller = CsignController(api: FakeAgentApi());
+    addTearDown(controller.dispose);
+    await pumpHome(tester, controller);
+    expect(find.byKey(const ValueKey('unlock-pin')), findsNothing);
+
+    controller.showVault();
+    await tester.pump();
+    await tester.pump();
+    final pin = tester.widget<TextField>(
+      find.byKey(const ValueKey('unlock-pin')),
+    );
+    expect(pin.focusNode!.hasFocus, isTrue);
+    expect(pin.obscureText, isTrue);
     await disposeHome(tester);
   });
 }

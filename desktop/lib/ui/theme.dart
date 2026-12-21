@@ -276,6 +276,7 @@ class CsType {
       fontWeight: urgent ? FontWeight.w700 : FontWeight.w500,
     );
   }
+
   static const TextStyle button = TextStyle(
     fontFamily: sans,
     fontSize: 16,

@@ -17,6 +17,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'support/fake_api.dart';
+import 'support/nav.dart';
 
 /// Hora fija de las capturas (UTC).
 final DateTime fixedNow = DateTime.utc(2030, 1, 15, 12);
@@ -201,13 +202,25 @@ Future<void> scrollToTop(WidgetTester tester) async {
 }
 
 Future<void> openVaultTab(WidgetTester tester) async {
-  await tester.tap(
-    find.descendant(
-      of: find.byType(NavigationBar),
-      matching: find.text('Bóveda'),
-    ),
-  );
+  await goToSection(tester, 'Bóveda');
   await settle(tester);
+}
+
+Future<void> openThisPcTab(WidgetTester tester) async {
+  await goToSection(tester, 'Este PC');
+  await settle(tester);
+}
+
+/// Abre el diálogo de emparejar desde Este PC.
+Future<void> openPairDialog(WidgetTester tester) async {
+  await openThisPcTab(tester);
+  final button = find.byKey(const ValueKey('pair-open'));
+  await tester.ensureVisible(button);
+  await tester.pumpAndSettle();
+  await tester.tap(button);
+  // Con el diálogo en «Preparando…» la barra gira sin parar: no se espera.
+  await tester.pump();
+  await tester.pump(const Duration(milliseconds: 400));
 }
 
 Future<void> pumpScene(
@@ -247,13 +260,19 @@ final List<Scenario> scenarios = <Scenario>[
         ),
       ),
     );
+    scene.controller.closeRequest();
     return homeOf(scene);
   }, largeText: true),
   // Bóveda bloqueada: pide el PIN.
-  Scenario('boveda_bloqueada_pin', (scene) async {
-    await connect(scene, onlineStatus());
-    return homeOf(scene);
-  }, largeText: true),
+  Scenario(
+    'boveda_bloqueada_pin',
+    (scene) async {
+      await connect(scene, onlineStatus());
+      return homeOf(scene);
+    },
+    drive: (tester, scene) => openVaultTab(tester),
+    largeText: true,
+  ),
   Scenario(
     'boveda_crear_pin',
     (scene) async {
@@ -262,6 +281,7 @@ final List<Scenario> scenarios = <Scenario>[
       return homeOf(scene);
     },
     drive: (tester, scene) async {
+      await openVaultTab(tester);
       await tester.enterText(
         find.byKey(const ValueKey('unlock-pin')),
         '123456',
@@ -280,30 +300,37 @@ final List<Scenario> scenarios = <Scenario>[
     },
   ),
   // Emparejamiento.
-  Scenario('emparejar_qr', (scene) async {
-    await connect(scene, onlineStatus(paired: false, phone: ''));
-    await scene.controller.startPairing();
-    scene.api.pairings.single.events.add(
-      PairingQr(
-        uri: 'countersign://pair?d=ejemplo-no-secreto-0123456789abcdef',
-        expires: inSeconds(151),
-      ),
-    );
-    return homeOf(scene);
-  }, largeText: true),
+  Scenario(
+    'emparejar_qr',
+    (scene) async {
+      await connect(scene, onlineStatus(paired: false, phone: ''));
+      return homeOf(scene);
+    },
+    drive: (tester, scene) async {
+      await openPairDialog(tester);
+      scene.api.pairings.single.events.add(
+        PairingQr(
+          uri: 'countersign://pair?d=ejemplo-no-secreto-0123456789abcdef',
+          expires: inSeconds(151),
+        ),
+      );
+      await settle(tester);
+    },
+    largeText: true,
+  ),
   Scenario(
     'emparejar_codigo_incorrecto',
     (scene) async {
       await connect(scene, onlineStatus(paired: false, phone: ''));
-      await scene.controller.startPairing();
-      final events = scene.api.pairings.single.events;
-      events.add(const PairingCode(phone: 'Celular de ejemplo', left: 3));
-      await Future<void>.value();
-      await Future<void>.value();
-      events.add(const PairingCode(phone: 'Celular de ejemplo', left: 2));
       return homeOf(scene);
     },
     drive: (tester, scene) async {
+      await openPairDialog(tester);
+      final events = scene.api.pairings.single.events;
+      events.add(const PairingCode(phone: 'Celular de ejemplo', left: 3));
+      await settle(tester);
+      events.add(const PairingCode(phone: 'Celular de ejemplo', left: 2));
+      await settle(tester);
       await tester.enterText(
         find.byKey(const ValueKey('pair-code')),
         '123 456',
@@ -311,20 +338,32 @@ final List<Scenario> scenarios = <Scenario>[
       await unfocus(tester);
     },
   ),
-  Scenario('emparejar_fallo', (scene) async {
-    await connect(scene, onlineStatus(paired: false, phone: ''));
-    await scene.controller.startPairing();
-    scene.api.pairings.single.events.add(const PairingFailed('expired'));
-    return homeOf(scene);
-  }),
-  Scenario('emparejar_listo', (scene) async {
-    await connect(scene, onlineStatus(paired: false, phone: ''));
-    await scene.controller.startPairing();
-    scene.api.pairings.single.events.add(
-      const PairingDone(phone: 'Celular de ejemplo'),
-    );
-    return homeOf(scene);
-  }),
+  Scenario(
+    'emparejar_fallo',
+    (scene) async {
+      await connect(scene, onlineStatus(paired: false, phone: ''));
+      return homeOf(scene);
+    },
+    drive: (tester, scene) async {
+      await openPairDialog(tester);
+      scene.api.pairings.single.events.add(const PairingFailed('expired'));
+      await settle(tester);
+    },
+  ),
+  Scenario(
+    'emparejar_listo',
+    (scene) async {
+      await connect(scene, onlineStatus(paired: false, phone: ''));
+      return homeOf(scene);
+    },
+    drive: (tester, scene) async {
+      await openPairDialog(tester);
+      scene.api.pairings.single.events.add(
+        const PairingDone(phone: 'Celular de ejemplo'),
+      );
+      await settle(tester);
+    },
+  ),
   // Inicio.
   Scenario('inicio_sin_solicitudes', (scene) async {
     await connect(scene, onlineStatus(vaultOpen: true));
@@ -377,6 +416,26 @@ final List<Scenario> scenarios = <Scenario>[
     scene.controller.closeRequest();
     return homeOf(scene);
   }, largeText: true),
+  Scenario(
+    'este_pc',
+    (scene) async {
+      await connect(
+        scene,
+        onlineStatus(
+          vaultOpen: true,
+          remembered: 2,
+          saved: const ['npm-publicar', 'aws-clave'],
+        ),
+      );
+      return homeOf(scene);
+    },
+    drive: (tester, scene) => openThisPcTab(tester),
+    largeText: true,
+  ),
+  Scenario('este_pc_sin_celular', (scene) async {
+    await connect(scene, onlineStatus(paired: false, phone: ''));
+    return homeOf(scene);
+  }, drive: (tester, scene) => openThisPcTab(tester)),
   // Solicitudes.
   Scenario('solicitud_comando_largo', (scene) async {
     final request = makeRequest(
