@@ -87,7 +87,7 @@ class _PairingCardState extends State<PairingCard> {
   Widget _title(BuildContext context, String text) {
     return Text(
       text,
-      style: CsType.cardTitle.copyWith(color: CsColors.of(context).text),
+      style: CsType.cardHeading.copyWith(color: CsColors.of(context).text),
     );
   }
 

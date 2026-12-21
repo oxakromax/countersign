@@ -149,26 +149,48 @@ class CsSpace {
   static const double s32 = 32;
   static const double s36 = 36;
   static const double s40 = 40;
-  static const double screenPadding = 20;
+  static const double screenPadding = 24;
   static const double cardPadding = 16;
   static const double iconTarget = 48;
   static const double iconSize = 24;
-  static const double buttonHeight = 56;
-  static const double fieldMinHeight = 56;
-  static const double optionMinHeight = 56;
-  static const double rowMinHeight = 72;
+
+  /// Alto de los botones: medida de escritorio (el celular usa 56).
+  static const double buttonHeight = 44;
+  static const double fieldMinHeight = 44;
+  static const double optionMinHeight = 44;
+  static const double rowMinHeight = 64;
   static const double navTarget = 48;
-  static const double maxBodyWidth = 560;
+  static const double appBarHeight = 56;
+
+  /// Columna de lectura: el contenido no pasa de aquí aunque la ventana sea
+  /// más ancha.
+  static const double maxBodyWidth = 720;
+
+  /// Formularios cortos (PIN, crear bóveda, código).
+  static const double formWidth = 420;
+
+  /// Diálogos de formulario y de confirmación.
+  static const double dialogWidth = 440;
+
+  /// Diálogo de emparejar (QR a la izquierda, pasos a la derecha).
+  static const double pairDialogWidth = 560;
+
+  /// Desde este ancho la navegación es un riel lateral y las solicitudes se
+  /// ven como lista y detalle; con menos, barra inferior y pantalla completa.
+  static const double wideBreakpoint = 840;
+
+  /// Desde este ancho la solicitud se reparte en dos columnas.
+  static const double twoColumnBreakpoint = 640;
+  static const double masterWidth = 340;
+  static const double sideColumnWidth = 320;
   static const double radiusSmall = 4;
   static const double radiusField = 12;
   static const double radiusCard = 16;
   static const double radiusButton = 28;
   static const double border = 1;
   static const double borderSelected = 2;
-  static const double countdownLetterSpacing = 2;
   static const double sasLetterSpacing = 4;
   static const double divider = 1;
-  static const double dialogMaxWidth = 340;
   static const double radioOuter = 20;
   static const double radioInner = 8;
 }
@@ -195,18 +217,65 @@ class CsType {
     height: 1.4,
     fontWeight: FontWeight.w500,
   );
+
+  /// Título de la pantalla o de la sección, en la barra superior.
+  static const TextStyle screenTitle = TextStyle(
+    fontFamily: sans,
+    fontSize: 22,
+    height: 1.3,
+    fontWeight: FontWeight.w600,
+  );
+
+  /// Encabezado de una tarjeta o de un diálogo.
+  static const TextStyle cardHeading = TextStyle(
+    fontFamily: sans,
+    fontSize: 18,
+    height: 1.3,
+    fontWeight: FontWeight.w600,
+  );
+
+  /// Título de una fila de lista.
+  static const TextStyle rowTitle = TextStyle(
+    fontFamily: sans,
+    fontSize: 16,
+    height: 1.35,
+    fontWeight: FontWeight.w600,
+  );
+
+  /// Encabezado de una sección dentro de una pantalla.
+  static const TextStyle sectionTitle = TextStyle(
+    fontFamily: sans,
+    fontSize: 14,
+    height: 1.4,
+    fontWeight: FontWeight.w600,
+  );
+
+  /// El motivo de una solicitud.
   static const TextStyle reason = TextStyle(
     fontFamily: sans,
-    fontSize: 24,
+    fontSize: 22,
     height: 1.25,
-    fontWeight: FontWeight.w500,
+    fontWeight: FontWeight.w600,
   );
-  static const TextStyle title = TextStyle(
+
+  /// Cuenta regresiva: cifras del mismo ancho para que no baile al contar.
+  static const TextStyle countdown = TextStyle(
     fontFamily: sans,
-    fontSize: 20,
-    height: 1.3,
+    fontSize: 14,
+    height: 1.4,
     fontWeight: FontWeight.w500,
+    fontFeatures: <FontFeature>[FontFeature.tabularFigures()],
   );
+
+  /// [countdown] con el color que toca: en el último minuto va en rojo y más
+  /// grueso.
+  static TextStyle countdownFor(CsColors colors, int remainingSeconds) {
+    final urgent = remainingSeconds < 60;
+    return countdown.copyWith(
+      color: urgent ? colors.bad : colors.secondary,
+      fontWeight: urgent ? FontWeight.w700 : FontWeight.w500,
+    );
+  }
   static const TextStyle button = TextStyle(
     fontFamily: sans,
     fontSize: 16,
@@ -224,12 +293,6 @@ class CsType {
     fontSize: 16,
     height: 1.4,
     fontWeight: FontWeight.w600,
-  );
-  static const TextStyle cardTitle = TextStyle(
-    fontFamily: sans,
-    fontSize: 18,
-    height: 1.3,
-    fontWeight: FontWeight.w500,
   );
   static const TextStyle monoSmall = TextStyle(
     fontFamily: mono,
@@ -282,7 +345,7 @@ ThemeData buildCsTheme(Brightness brightness) {
     bodySmall: CsType.secondary.copyWith(color: colors.secondary),
     labelLarge: CsType.label.copyWith(color: colors.text),
     labelMedium: CsType.label.copyWith(color: colors.secondary),
-    titleLarge: CsType.title.copyWith(color: colors.text),
+    titleLarge: CsType.screenTitle.copyWith(color: colors.text),
     titleMedium: CsType.label.copyWith(color: colors.text, fontSize: 16),
     headlineMedium: CsType.reason.copyWith(color: colors.text),
   );
@@ -304,17 +367,24 @@ ThemeData buildCsTheme(Brightness brightness) {
       surfaceTintColor: Colors.transparent,
       elevation: 0,
       scrolledUnderElevation: 0,
-      toolbarHeight: CsSpace.buttonHeight,
-      titleTextStyle: CsType.title.copyWith(color: colors.text),
+      toolbarHeight: CsSpace.appBarHeight,
+      titleSpacing: CsSpace.s24,
+      titleTextStyle: CsType.screenTitle.copyWith(color: colors.text),
       iconTheme: IconThemeData(color: colors.text, size: CsSpace.iconSize),
     ),
     iconTheme: IconThemeData(color: colors.text, size: CsSpace.iconSize),
+    focusColor: colors.selection,
+    dividerTheme: DividerThemeData(
+      color: colors.line,
+      thickness: CsSpace.divider,
+      space: CsSpace.divider,
+    ),
     inputDecorationTheme: InputDecorationTheme(
       filled: true,
       fillColor: colors.surface,
       contentPadding: const EdgeInsets.symmetric(
         horizontal: CsSpace.s14,
-        vertical: CsSpace.s16,
+        vertical: CsSpace.s12,
       ),
       labelStyle: CsType.secondary.copyWith(color: colors.secondary),
       helperStyle: CsType.secondary.copyWith(color: colors.secondary),
@@ -346,14 +416,14 @@ ThemeData buildCsTheme(Brightness brightness) {
         minimumSize: const WidgetStatePropertyAll(
           Size(CsSpace.iconTarget, CsSpace.buttonHeight),
         ),
-        tapTargetSize: MaterialTapTargetSize.padded,
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
         padding: const WidgetStatePropertyAll(
-          EdgeInsets.symmetric(horizontal: CsSpace.s16, vertical: CsSpace.s12),
+          EdgeInsets.symmetric(horizontal: CsSpace.s20, vertical: CsSpace.s10),
         ),
         shape: const WidgetStatePropertyAll(StadiumBorder()),
         backgroundColor: WidgetStateProperty.resolveWith((states) {
           if (states.contains(WidgetState.disabled)) {
-            return colors.background;
+            return colors.selection;
           }
           return colors.primary;
         }),
@@ -363,9 +433,18 @@ ThemeData buildCsTheme(Brightness brightness) {
           }
           return colors.onPrimary;
         }),
+        overlayColor: const WidgetStatePropertyAll(Colors.transparent),
+        // El relleno ya es del color primario: el aro de foco va en el color
+        // del texto para que se vea sobre él.
         side: WidgetStateProperty.resolveWith((states) {
           if (states.contains(WidgetState.disabled)) {
-            return BorderSide(color: colors.controlBorder);
+            return BorderSide.none;
+          }
+          if (states.contains(WidgetState.focused)) {
+            return BorderSide(
+              color: colors.text,
+              width: CsSpace.borderSelected,
+            );
           }
           return BorderSide(color: colors.primary);
         }),
@@ -378,21 +457,39 @@ ThemeData buildCsTheme(Brightness brightness) {
         minimumSize: const WidgetStatePropertyAll(
           Size(CsSpace.iconTarget, CsSpace.buttonHeight),
         ),
-        tapTargetSize: MaterialTapTargetSize.padded,
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
         padding: const WidgetStatePropertyAll(
-          EdgeInsets.symmetric(horizontal: CsSpace.s16, vertical: CsSpace.s12),
+          EdgeInsets.symmetric(horizontal: CsSpace.s20, vertical: CsSpace.s10),
         ),
         shape: const WidgetStatePropertyAll(StadiumBorder()),
-        backgroundColor: const WidgetStatePropertyAll(Colors.transparent),
+        backgroundColor: WidgetStateProperty.resolveWith((states) {
+          if (states.contains(WidgetState.disabled)) {
+            return colors.selection.withValues(alpha: 0.5);
+          }
+          return Colors.transparent;
+        }),
         foregroundColor: WidgetStateProperty.resolveWith((states) {
           if (states.contains(WidgetState.disabled)) {
             return colors.secondary;
           }
           return colors.text;
         }),
+        overlayColor: WidgetStateProperty.resolveWith((states) {
+          if (states.contains(WidgetState.focused) ||
+              states.contains(WidgetState.hovered)) {
+            return colors.selection.withValues(alpha: 0.6);
+          }
+          return Colors.transparent;
+        }),
         side: WidgetStateProperty.resolveWith((states) {
           if (states.contains(WidgetState.disabled)) {
-            return BorderSide(color: colors.line);
+            return BorderSide.none;
+          }
+          if (states.contains(WidgetState.focused)) {
+            return BorderSide(
+              color: colors.primary,
+              width: CsSpace.borderSelected,
+            );
           }
           return BorderSide(color: colors.controlBorder);
         }),
@@ -402,15 +499,122 @@ ThemeData buildCsTheme(Brightness brightness) {
     textButtonTheme: TextButtonThemeData(
       style: ButtonStyle(
         minimumSize: const WidgetStatePropertyAll(
-          Size(CsSpace.iconTarget, CsSpace.iconTarget),
+          Size(CsSpace.iconTarget, CsSpace.buttonHeight),
         ),
-        tapTargetSize: MaterialTapTargetSize.padded,
-        foregroundColor: WidgetStatePropertyAll(colors.primary),
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        padding: const WidgetStatePropertyAll(
+          EdgeInsets.symmetric(horizontal: CsSpace.s16, vertical: CsSpace.s10),
+        ),
+        shape: const WidgetStatePropertyAll(StadiumBorder()),
+        foregroundColor: WidgetStateProperty.resolveWith((states) {
+          if (states.contains(WidgetState.disabled)) {
+            return colors.secondary.withValues(alpha: 0.6);
+          }
+          return colors.primary;
+        }),
+        overlayColor: WidgetStateProperty.resolveWith((states) {
+          if (states.contains(WidgetState.focused) ||
+              states.contains(WidgetState.hovered)) {
+            return colors.selection.withValues(alpha: 0.6);
+          }
+          return Colors.transparent;
+        }),
+        side: WidgetStateProperty.resolveWith((states) {
+          if (states.contains(WidgetState.focused)) {
+            return BorderSide(
+              color: colors.primary,
+              width: CsSpace.borderSelected,
+            );
+          }
+          return BorderSide.none;
+        }),
         textStyle: const WidgetStatePropertyAll(CsType.button),
       ),
     ),
+    iconButtonTheme: IconButtonThemeData(
+      style: ButtonStyle(
+        minimumSize: const WidgetStatePropertyAll(Size(40, 40)),
+        padding: const WidgetStatePropertyAll(EdgeInsets.all(CsSpace.s8)),
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        overlayColor: WidgetStateProperty.resolveWith((states) {
+          if (states.contains(WidgetState.focused) ||
+              states.contains(WidgetState.hovered)) {
+            return colors.selection;
+          }
+          return Colors.transparent;
+        }),
+        side: WidgetStateProperty.resolveWith((states) {
+          if (states.contains(WidgetState.focused)) {
+            return BorderSide(
+              color: colors.primary,
+              width: CsSpace.borderSelected,
+            );
+          }
+          return BorderSide.none;
+        }),
+      ),
+    ),
+    segmentedButtonTheme: SegmentedButtonThemeData(
+      style: ButtonStyle(
+        visualDensity: VisualDensity.compact,
+        backgroundColor: WidgetStateProperty.resolveWith((states) {
+          if (states.contains(WidgetState.selected)) {
+            return colors.selection;
+          }
+          return Colors.transparent;
+        }),
+        foregroundColor: WidgetStateProperty.resolveWith((states) {
+          if (states.contains(WidgetState.disabled)) {
+            return colors.secondary.withValues(alpha: 0.6);
+          }
+          return colors.text;
+        }),
+        iconColor: WidgetStateProperty.resolveWith((states) {
+          if (states.contains(WidgetState.disabled)) {
+            return colors.secondary.withValues(alpha: 0.6);
+          }
+          return states.contains(WidgetState.selected)
+              ? colors.primary
+              : colors.secondary;
+        }),
+        overlayColor: WidgetStateProperty.resolveWith((states) {
+          if (states.contains(WidgetState.focused) ||
+              states.contains(WidgetState.hovered)) {
+            return colors.selection.withValues(alpha: 0.6);
+          }
+          return Colors.transparent;
+        }),
+        side: WidgetStateProperty.resolveWith((states) {
+          if (states.contains(WidgetState.focused)) {
+            return BorderSide(
+              color: colors.primary,
+              width: CsSpace.borderSelected,
+            );
+          }
+          return BorderSide(color: colors.controlBorder);
+        }),
+        textStyle: const WidgetStatePropertyAll(CsType.label),
+      ),
+    ),
+    checkboxTheme: CheckboxThemeData(
+      fillColor: WidgetStateProperty.resolveWith((states) {
+        if (states.contains(WidgetState.selected)) {
+          return colors.primary;
+        }
+        return Colors.transparent;
+      }),
+      checkColor: WidgetStatePropertyAll(colors.onPrimary),
+      overlayColor: WidgetStatePropertyAll(colors.selection),
+      side: WidgetStateBorderSide.resolveWith((states) {
+        if (states.contains(WidgetState.selected)) {
+          return BorderSide(color: colors.primary, width: 2);
+        }
+        return BorderSide(color: colors.controlBorder, width: 2);
+      }),
+      visualDensity: VisualDensity.compact,
+    ),
     navigationBarTheme: NavigationBarThemeData(
-      height: 72,
+      height: 68,
       backgroundColor: colors.surface,
       surfaceTintColor: Colors.transparent,
       indicatorColor: colors.selection,
@@ -421,7 +625,7 @@ ThemeData buildCsTheme(Brightness brightness) {
         final selected = states.contains(WidgetState.selected);
         return CsType.secondary.copyWith(
           color: selected ? colors.text : colors.secondary,
-          fontWeight: selected ? FontWeight.w700 : FontWeight.w400,
+          fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
           fontSize: 13,
         );
       }),
@@ -433,19 +637,73 @@ ThemeData buildCsTheme(Brightness brightness) {
         );
       }),
     ),
+    navigationRailTheme: NavigationRailThemeData(
+      backgroundColor: colors.surface,
+      indicatorColor: colors.selection,
+      indicatorShape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(CsSpace.radiusCard),
+      ),
+      labelType: NavigationRailLabelType.all,
+      minWidth: 88,
+      selectedLabelTextStyle: CsType.secondary.copyWith(
+        color: colors.text,
+        fontWeight: FontWeight.w600,
+        fontSize: 13,
+      ),
+      unselectedLabelTextStyle: CsType.secondary.copyWith(
+        color: colors.secondary,
+        fontSize: 13,
+      ),
+      selectedIconTheme: IconThemeData(
+        color: colors.text,
+        size: CsSpace.iconSize,
+      ),
+      unselectedIconTheme: IconThemeData(
+        color: colors.secondary,
+        size: CsSpace.iconSize,
+      ),
+    ),
+    badgeTheme: BadgeThemeData(
+      backgroundColor: colors.primary,
+      textColor: colors.onPrimary,
+      textStyle: CsType.label.copyWith(fontSize: 11),
+    ),
+    popupMenuTheme: PopupMenuThemeData(
+      color: colors.surface,
+      surfaceTintColor: Colors.transparent,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(CsSpace.radiusField),
+        side: BorderSide(color: colors.line),
+      ),
+      textStyle: CsType.body.copyWith(color: colors.text),
+    ),
     dialogTheme: DialogThemeData(
       backgroundColor: colors.surface,
       surfaceTintColor: Colors.transparent,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(CsSpace.radiusCard),
       ),
-      titleTextStyle: CsType.title.copyWith(color: colors.text),
-      contentTextStyle: CsType.body.copyWith(color: colors.text),
+      titleTextStyle: CsType.cardHeading.copyWith(color: colors.text),
+      contentTextStyle: CsType.secondary.copyWith(
+        color: colors.text,
+        fontSize: 15,
+      ),
+      insetPadding: const EdgeInsets.symmetric(
+        horizontal: CsSpace.s24,
+        vertical: CsSpace.s24,
+      ),
+      actionsPadding: const EdgeInsets.fromLTRB(
+        CsSpace.s24,
+        CsSpace.zero,
+        CsSpace.s24,
+        CsSpace.s20,
+      ),
     ),
     snackBarTheme: SnackBarThemeData(
       backgroundColor: colors.text,
       contentTextStyle: CsType.body.copyWith(color: colors.background),
       behavior: SnackBarBehavior.floating,
+      width: CsSpace.formWidth,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(CsSpace.radiusField),
       ),

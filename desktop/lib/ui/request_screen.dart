@@ -362,7 +362,7 @@ class _RequestScreenState extends State<RequestScreen> {
                     const SizedBox(height: CsSpace.s20),
                     Text(
                       context.l10n.requestInputsTitle,
-                      style: CsType.title.copyWith(color: colors.text),
+                      style: CsType.cardHeading.copyWith(color: colors.text),
                     ),
                     const SizedBox(height: CsSpace.s10),
                     for (var i = 0; i < request.inputs.length; i++)
@@ -486,7 +486,7 @@ class _RequestScreenState extends State<RequestScreen> {
             if (_askingPin) ...[
               Text(
                 context.l10n.requestUnlockToApprove,
-                style: CsType.cardTitle.copyWith(color: colors.text),
+                style: CsType.cardHeading.copyWith(color: colors.text),
               ),
               const SizedBox(height: CsSpace.s4),
               Text(

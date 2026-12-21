@@ -423,7 +423,7 @@ class _HomeScreenState extends State<HomeScreen> {
             Expanded(
               child: Text(
                 context.l10n.homePendingRequests,
-                style: CsType.title.copyWith(color: colors.text),
+                style: CsType.cardHeading.copyWith(color: colors.text),
               ),
             ),
             if (pending.isNotEmpty)
@@ -474,7 +474,7 @@ class _HomeScreenState extends State<HomeScreen> {
         children: [
           Text(
             context.l10n.homeUnlockTitle,
-            style: CsType.cardTitle.copyWith(color: colors.text),
+            style: CsType.cardHeading.copyWith(color: colors.text),
           ),
           const SizedBox(height: CsSpace.s4),
           Text(
@@ -524,7 +524,7 @@ class _HomeScreenState extends State<HomeScreen> {
         children: [
           Text(
             context.l10n.homeCreateVault,
-            style: CsType.cardTitle.copyWith(color: colors.text),
+            style: CsType.cardHeading.copyWith(color: colors.text),
           ),
           const SizedBox(height: CsSpace.s4),
           Text(
@@ -624,7 +624,7 @@ class _PendingCard extends StatelessWidget {
                       key: ValueKey('pending-reason-${request.id}'),
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
-                      style: CsType.cardTitle.copyWith(color: colors.text),
+                      style: CsType.cardHeading.copyWith(color: colors.text),
                     ),
                     const SizedBox(height: CsSpace.s4),
                     Text(

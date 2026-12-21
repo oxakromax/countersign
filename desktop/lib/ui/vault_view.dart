@@ -300,7 +300,7 @@ class _VaultViewState extends State<VaultView> {
                   const SizedBox(height: CsSpace.s16),
                   Text(
                     context.l10n.vaultClosedTitle,
-                    style: CsType.title.copyWith(color: colors.text),
+                    style: CsType.cardHeading.copyWith(color: colors.text),
                   ),
                   const SizedBox(height: CsSpace.s8),
                   Text(
@@ -337,7 +337,7 @@ class _VaultViewState extends State<VaultView> {
                 Expanded(
                   child: Text(
                     context.l10n.vaultEntriesTitle,
-                    style: CsType.title.copyWith(color: colors.text),
+                    style: CsType.cardHeading.copyWith(color: colors.text),
                   ),
                 ),
                 IconButton(
@@ -446,7 +446,7 @@ class _VaultViewState extends State<VaultView> {
                 children: [
                   Text(
                     context.l10n.vaultAddTitle,
-                    style: CsType.cardTitle.copyWith(color: colors.text),
+                    style: CsType.cardHeading.copyWith(color: colors.text),
                   ),
                   const SizedBox(height: CsSpace.s12),
                   TextField(
