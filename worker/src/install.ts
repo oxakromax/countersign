@@ -1,4 +1,5 @@
-import { installText, pickLanguage, type InstallText, type Language } from "./install-text";
+import { installText, type InstallText, type Language } from "./install-text";
+import { requestLanguage } from "./lang";
 import {
   CSIGN_RELEASE_KEY,
   CSIGN_TARGETS,
@@ -95,7 +96,7 @@ export async function handleInstall(
         "form-action 'none'; frame-ancestors 'none'",
     );
     headers.set("referrer-policy", "no-referrer");
-    const language = pickLanguage(request.headers.get("accept-language"));
+    const language = requestLanguage(url, request.headers.get("accept-language"));
     headers.set("content-language", language);
     headers.set("vary", "accept-language");
     return new Response(head ? null : installPage(release, csign, publicOrigin(url), language), {
