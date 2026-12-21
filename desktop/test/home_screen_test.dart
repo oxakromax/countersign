@@ -238,6 +238,27 @@ void main() {
       await disposeHome(tester);
     });
 
+    testWidgets(
+      'fuera de Solicitudes, Ctrl+Intro y Ctrl+Mayús+Supr no responden',
+      (tester) async {
+        await openWith(tester);
+        expect(controller.activeRequest?.id, 'nueva');
+        await ctrl(tester, LogicalKeyboardKey.digit2);
+        await tester.pumpAndSettle();
+        await ctrl(tester, LogicalKeyboardKey.enter);
+        expect(api.lastDecideId, isNull);
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+        await tester.sendKeyEvent(LogicalKeyboardKey.delete);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+        await tester.pumpAndSettle();
+        expect(api.lastDecideId, isNull);
+        expect(controller.pendingCount, 2);
+        await disposeHome(tester);
+      },
+    );
+
     testWidgets('las flechas recorren la lista sin aprobar', (tester) async {
       await openWith(tester);
       expect(controller.activeRequest?.id, 'nueva');

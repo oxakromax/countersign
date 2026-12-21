@@ -56,13 +56,42 @@ Future<void> disposeRequest(WidgetTester tester) async {
 }
 
 void main() {
-  testWidgets('con 640 px o más se reparte en dos columnas; con menos, barra', (
+  testWidgets('sin datos que pedir no hay columna derecha vacía', (
+    tester,
+  ) async {
+    final controller = CsignController(api: FakeAgentApi());
+    addTearDown(controller.dispose);
+    final request = makeRequest();
+    controller.handleWatchMessage(WatchPendingEvent(request));
+    await pumpRequest(tester, controller, request, size: const Size(720, 720));
+    final command = tester.getRect(
+      find.byKey(const ValueKey('request-command')),
+    );
+    final approve = tester.getTopLeft(
+      find.byKey(const ValueKey('request-approve')),
+    );
+    // Una sola columna: Aprobar queda en la barra inferior, debajo del comando.
+    expect(approve.dy, greaterThan(command.bottom));
+    await disposeRequest(tester);
+  });
+
+  testWidgets('con datos y 640 px o más hay dos columnas; con menos, barra', (
     tester,
   ) async {
     final api = FakeAgentApi();
     final controller = CsignController(api: api);
     addTearDown(controller.dispose);
-    final request = makeRequest();
+    final request = makeRequest(
+      inputs: const <PendingInput>[
+        PendingInput(
+          name: 'USUARIO',
+          label: 'Usuario',
+          type: inputTypeText,
+          saved: '',
+          fromVault: false,
+        ),
+      ],
+    );
     controller.handleWatchMessage(WatchPendingEvent(request));
 
     await pumpRequest(tester, controller, request, size: const Size(720, 720));

@@ -122,6 +122,10 @@ class _HomeScreenState extends State<HomeScreen> {
     final request = active == null ? null : _requestKeys[active.id];
     // En angosto, con una solicitud abierta no se ven las secciones.
     final sectionsVisible = wide || active == null;
+    // Aprobar o rechazar por teclado solo sobre la solicitud que está a la
+    // vista: en ancho, únicamente dentro de la sección Solicitudes.
+    final requestVisible =
+        active != null && (!wide || _section == HomeSection.requests);
 
     if (ctrl && !shift) {
       final number = <LogicalKeyboardKey, HomeSection>{
@@ -154,7 +158,7 @@ class _HomeScreenState extends State<HomeScreen> {
       if (key == LogicalKeyboardKey.enter ||
           key == LogicalKeyboardKey.numpadEnter) {
         final state = request?.currentState;
-        if (active != null && state != null && state.mounted) {
+        if (requestVisible && state != null && state.mounted) {
           state.approveFromShortcut();
           return true;
         }
@@ -163,7 +167,7 @@ class _HomeScreenState extends State<HomeScreen> {
     }
     if (ctrl && shift && key == LogicalKeyboardKey.delete) {
       final state = request?.currentState;
-      if (active != null && state != null && state.mounted) {
+      if (requestVisible && state != null && state.mounted) {
         state.denyFromShortcut();
         return true;
       }

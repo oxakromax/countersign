@@ -389,7 +389,11 @@ class RequestScreenState extends State<RequestScreen> {
   }
 
   Widget _buildActive(BuildContext context, double width) {
-    final twoColumns = width >= CsSpace.twoColumnBreakpoint;
+    // La columna derecha solo existe si tiene algo que mostrar: datos que
+    // escribir o el PIN. Si no, el comando usa todo el ancho.
+    final twoColumns =
+        width >= CsSpace.twoColumnBreakpoint &&
+        (request.inputs.isNotEmpty || _askingPin);
     final summary = _summary(context);
     if (twoColumns) {
       final colors = CsColors.of(context);

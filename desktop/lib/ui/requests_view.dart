@@ -150,6 +150,7 @@ extension on RequestsView {
             child: PendingCard(
               request: request,
               selected: request.id == selectedId,
+              showChevron: false,
               onTap: () => controller.openRequest(request.id),
             ),
           ),
@@ -164,14 +165,17 @@ class PendingCard extends StatelessWidget {
     required this.request,
     required this.onTap,
     this.selected = false,
+    this.showChevron = true,
   });
 
   final PendingRequest request;
   final VoidCallback onTap;
 
-  /// La fila que se ve en el detalle (maestro-detalle): va en `selection` y
-  /// sin chevron.
+  /// La fila que se ve en el detalle (maestro-detalle): va en `selection`.
   final bool selected;
+
+  /// El chevron, igual en todas las filas; en maestro-detalle no se pone.
+  final bool showChevron;
 
   @override
   Widget build(BuildContext context) {
@@ -207,25 +211,14 @@ class PendingCard extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Wrap(
-                      alignment: WrapAlignment.spaceBetween,
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      spacing: CsSpace.s8,
-                      children: [
-                        Text(
-                          meta,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: CsType.secondary.copyWith(
-                            color: colors.secondary,
-                          ),
-                        ),
-                        Text(
-                          remainingText,
-                          key: ValueKey('pending-time-${request.id}'),
-                          style: CsType.countdownFor(colors, remaining),
-                        ),
-                      ],
+                    _MetaLine(
+                      meta: meta,
+                      time: remainingText,
+                      timeKey: ValueKey('pending-time-${request.id}'),
+                      metaStyle: CsType.secondary.copyWith(
+                        color: colors.secondary,
+                      ),
+                      timeStyle: CsType.countdownFor(colors, remaining),
                     ),
                     const SizedBox(height: CsSpace.s4),
                     UntrustedText(
@@ -256,7 +249,7 @@ class PendingCard extends StatelessWidget {
                   ],
                 ),
               ),
-              if (!selected) ...[
+              if (showChevron) ...[
                 const SizedBox(width: CsSpace.s8),
                 Icon(Icons.chevron_right, color: colors.secondary),
               ],
@@ -264,6 +257,72 @@ class PendingCard extends StatelessWidget {
           ),
         ),
       ),
+    );
+  }
+}
+
+/// Nombre a la izquierda y cuenta regresiva a la derecha; si no caben en una
+/// línea, la cuenta baja a la suya.
+class _MetaLine extends StatelessWidget {
+  const _MetaLine({
+    required this.meta,
+    required this.time,
+    required this.timeKey,
+    required this.metaStyle,
+    required this.timeStyle,
+  });
+
+  final String meta;
+  final String time;
+  final Key timeKey;
+  final TextStyle metaStyle;
+  final TextStyle timeStyle;
+
+  @override
+  Widget build(BuildContext context) {
+    final scaler = MediaQuery.textScalerOf(context);
+    final direction = Directionality.of(context);
+    double measure(String text, TextStyle style) {
+      final painter = TextPainter(
+        text: TextSpan(text: text, style: style),
+        textDirection: direction,
+        textScaler: scaler,
+        maxLines: 1,
+      )..layout();
+      final width = painter.width;
+      painter.dispose();
+      return width;
+    }
+
+    final timeText = Text(time, key: timeKey, style: timeStyle);
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        // El nombre puede recortarse, pero no más de la mitad de la línea.
+        final needed =
+            measure(meta, metaStyle).clamp(0, constraints.maxWidth / 2) +
+            CsSpace.s8 +
+            measure(time, timeStyle);
+        final fits = needed <= constraints.maxWidth;
+        final metaText = Text(
+          meta,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: metaStyle,
+        );
+        if (!fits) {
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [metaText, timeText],
+          );
+        }
+        return Row(
+          children: [
+            Expanded(child: metaText),
+            const SizedBox(width: CsSpace.s8),
+            timeText,
+          ],
+        );
+      },
     );
   }
 }

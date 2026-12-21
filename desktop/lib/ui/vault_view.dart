@@ -222,7 +222,7 @@ class VaultViewState extends State<VaultView> {
         ?button,
       ],
     );
-    return Padding(
+    return _ReadingWidth(
       padding: const EdgeInsets.fromLTRB(
         CsSpace.screenPadding,
         0,
@@ -251,7 +251,7 @@ class VaultViewState extends State<VaultView> {
     final l10n = context.l10n;
     final colors = CsColors.of(context);
     if (chosen.isEmpty) {
-      return Padding(
+      return _ReadingWidth(
         padding: const EdgeInsets.fromLTRB(
           CsSpace.screenPadding,
           CsSpace.s8,
@@ -289,7 +289,7 @@ class VaultViewState extends State<VaultView> {
       );
     }
     final sendable = chosen.where((entry) => entry.canSend).toList();
-    return Padding(
+    return _ReadingWidth(
       key: const ValueKey('vault-selection'),
       padding: const EdgeInsets.fromLTRB(
         CsSpace.s12,
@@ -566,6 +566,28 @@ class _Badge extends StatelessWidget {
           fontWeight: FontWeight.w500,
           color: foreground,
         ),
+      ),
+    );
+  }
+}
+
+/// Limita [child] al mismo ancho de lectura que la lista de entradas, a la
+/// izquierda, para que los bordes de la cabecera y de las tarjetas coincidan.
+class _ReadingWidth extends StatelessWidget {
+  const _ReadingWidth({super.key, required this.padding, required this.child});
+
+  final EdgeInsets padding;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    return Align(
+      alignment: Alignment.topLeft,
+      child: ConstrainedBox(
+        constraints: BoxConstraints(
+          maxWidth: CsSpace.maxBodyWidth + padding.horizontal,
+        ),
+        child: Padding(padding: padding, child: child),
       ),
     );
   }
