@@ -1263,5 +1263,24 @@
   "updateCheckButton": "Buscar actualizaciones",
   "updateChecking": "Buscando…",
   "updateUpToDate": "Tienes la última versión.",
-  "updateCheckFailed": "No se pudo comprobar si hay una versión nueva. Revisa la conexión e inténtalo de nuevo."
+  "updateCheckFailed": "No se pudo comprobar si hay una versión nueva. Revisa la conexión e inténtalo de nuevo.",
+  "updateSettingsAppTitle": "Countersign {version}",
+  "@updateSettingsAppTitle": {
+    "placeholders": {
+      "version": {
+        "type": "String"
+      }
+    }
+  },
+  "updateCheckHint": "Busca si hay una versión nueva",
+  "updateCheckShort": "Buscar",
+  "updateInstalledIs": "Tienes la {version}",
+  "@updateInstalledIs": {
+    "placeholders": {
+      "version": {
+        "type": "String"
+      }
+    }
+  },
+  "updatePermissionShort": "Falta permiso para instalar"
 }

@@ -708,7 +708,7 @@ void main() {
         () => Future<void>.delayed(const Duration(milliseconds: 50)),
       );
       await tester.pumpAndSettle();
-      expect(find.text('Versión instalada: 1.3.1'), findsOneWidget);
+      expect(find.text('Countersign 1.3.1'), findsOneWidget);
       expect(find.text('Tienes la última versión.'), findsOneWidget);
       expect(h.requests, hasLength(1));
 

@@ -457,5 +457,24 @@
   "updateCheckButton": "Check for updates",
   "updateChecking": "Checking…",
   "updateUpToDate": "You have the latest version.",
-  "updateCheckFailed": "Could not check for a new version. Check your connection and try again."
+  "updateCheckFailed": "Could not check for a new version. Check your connection and try again.",
+  "updateSettingsAppTitle": "Countersign {version}",
+  "@updateSettingsAppTitle": {
+    "placeholders": {
+      "version": {
+        "type": "String"
+      }
+    }
+  },
+  "updateCheckHint": "Check for a new version",
+  "updateCheckShort": "Check",
+  "updateInstalledIs": "You have {version}",
+  "@updateInstalledIs": {
+    "placeholders": {
+      "version": {
+        "type": "String"
+      }
+    }
+  },
+  "updatePermissionShort": "Permission needed to install"
 }

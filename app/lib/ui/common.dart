@@ -94,6 +94,7 @@ class CsIconButton extends StatelessWidget {
     required this.label,
     required this.onPressed,
     this.color,
+    this.visualDensity,
   });
 
   final IconData icon;
@@ -103,20 +104,23 @@ class CsIconButton extends StatelessWidget {
   /// Color del ícono; por omisión el del tema.
   final Color? color;
 
+  /// Densidad compacta (40 dp en vez de 48) para filas apretadas.
+  final VisualDensity? visualDensity;
+
   @override
   Widget build(BuildContext context) {
+    final side =
+        CsSpace.iconTarget + (visualDensity?.baseSizeAdjustment.dx ?? 0);
     return SizedBox(
-      width: CsSpace.iconTarget,
-      height: CsSpace.iconTarget,
+      width: side,
+      height: side,
       child: IconButton(
         icon: Icon(icon, size: CsSpace.iconSize, color: color),
         tooltip: label,
         onPressed: onPressed,
+        visualDensity: visualDensity,
         padding: EdgeInsets.zero,
-        constraints: const BoxConstraints(
-          minWidth: CsSpace.iconTarget,
-          minHeight: CsSpace.iconTarget,
-        ),
+        constraints: BoxConstraints(minWidth: side, minHeight: side),
       ),
     );
   }

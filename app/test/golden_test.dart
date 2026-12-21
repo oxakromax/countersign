@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -13,10 +14,14 @@ import 'package:countersign/ui/pair_screen.dart';
 import 'package:countersign/ui/request_screen.dart';
 import 'package:countersign/ui/shell.dart';
 import 'package:countersign/ui/state_load_views.dart';
+import 'package:countersign/ui/update_widgets.dart';
+import 'package:countersign/ui/common.dart';
+import 'package:countersign/state/update_controller.dart';
 import 'package:countersign/ui/theme.dart';
 import 'package:countersign/ui/vault_screen.dart';
 
 import 'support/fake_pc.dart';
+import 'update_test.dart' show Harness, manifest;
 import 'support/fakes.dart';
 
 const int baseNow = 1800000000;
@@ -1072,6 +1077,100 @@ Future<AppController> pumpScenario(
   }
 }
 
+class _UpdateScene {
+  _UpdateScene(this.home, this.controller, {this.after, this.release});
+
+  final Widget home;
+  final UpdateController controller;
+
+  /// Pasos con la pantalla ya en pie (el toque en «Buscar»).
+  final Future<void> Function(WidgetTester tester)? after;
+
+  /// Suelta lo que dejó una fase a medias (la descarga).
+  final void Function()? release;
+}
+
+Future<void> _waitAsync(WidgetTester tester) async {
+  await tester.runAsync(
+    () => Future<void>.delayed(const Duration(milliseconds: 50)),
+  );
+  await tester.pumpAndSettle();
+}
+
+/// Arma cada fase de actualización de forma determinista, sin red.
+Future<_UpdateScene> _buildUpdateScene(
+  WidgetTester tester,
+  String scenario,
+) async {
+  final isBanner = scenario.startsWith('inicio_');
+  Widget wrap(Widget child) => Scaffold(
+    body: SafeArea(
+      child: Padding(
+        padding: const EdgeInsets.all(CsSpace.screenPadding),
+        child: SingleChildScrollView(
+          child: Builder(
+            builder: (context) => Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (!isBanner) CsSectionLabel(context.l10n.settingsAppSection),
+                child,
+              ],
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+
+  switch (scenario) {
+    case 'ajustes_actualizacion_al_dia':
+      final h = Harness(body: manifest(versionCode: 7));
+      await tester.runAsync(h.controller.checkOnStart);
+      return _UpdateScene(
+        wrap(UpdateSettingsSection(updates: h.controller)),
+        h.controller,
+        after: (tester) async {
+          await tester.tap(find.byKey(const ValueKey('update-check')));
+          await _waitAsync(tester);
+        },
+      );
+    case 'ajustes_actualizacion_descargando':
+      // 250 de 625 bytes: 40 %.
+      final h = Harness(body: manifest(size: 625));
+      final gate = Completer<void>();
+      h.platform.downloadGate = gate;
+      await tester.runAsync(h.controller.checkOnStart);
+      unawaited(h.controller.startUpdate());
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 50)),
+      );
+      return _UpdateScene(
+        wrap(UpdateSettingsSection(updates: h.controller)),
+        h.controller,
+        release: gate.complete,
+      );
+  }
+  final h = Harness();
+  await tester.runAsync(h.controller.checkOnStart);
+  if (scenario == 'ajustes_actualizacion_lista' ||
+      scenario == 'inicio_aviso_actualizacion_permiso') {
+    h.platform.canInstall = false;
+    await tester.runAsync(h.controller.startUpdate);
+    if (scenario == 'ajustes_actualizacion_lista') {
+      h.platform.canInstall = true;
+      await tester.runAsync(h.controller.onResumed);
+    }
+  }
+  return _UpdateScene(
+    wrap(
+      isBanner
+          ? UpdateBanner(updates: h.controller)
+          : UpdateSettingsSection(updates: h.controller),
+    ),
+    h.controller,
+  );
+}
+
 void main() {
   setUpAll(loadAppFonts);
 
@@ -1139,4 +1238,42 @@ void main() {
       }
     });
   }
+
+  group('actualizaciones', () {
+    const updateScenarios = <String>[
+      'ajustes_actualizacion_al_dia',
+      'ajustes_actualizacion_disponible',
+      'ajustes_actualizacion_descargando',
+      'ajustes_actualizacion_lista',
+      'inicio_aviso_actualizacion',
+      'inicio_aviso_actualizacion_permiso',
+    ];
+    for (final scenario in updateScenarios) {
+      testWidgets('golden $scenario', (tester) async {
+        tester.view.physicalSize = const Size(412, 915);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        for (final variant in variants) {
+          final scene = await _buildUpdateScene(tester, scenario);
+          await pumpScreen(
+            tester,
+            scene.home,
+            brightness: variant.brightness,
+            textScale: variant.textScale,
+          );
+          await scene.after?.call(tester);
+          await tester.pumpAndSettle();
+          await expectLater(
+            find.byType(Scaffold).first,
+            matchesGoldenFile('goldens/${scenario}_${variant.name}.png'),
+          );
+          await tester.pumpWidget(const SizedBox.shrink());
+          await tester.pump();
+          scene.release?.call();
+          scene.controller.dispose();
+        }
+      });
+    }
+  });
 }
