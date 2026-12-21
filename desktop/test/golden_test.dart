@@ -1,0 +1,634 @@
+// Capturas (goldens) de la app de escritorio, para revisar la estética y
+// comparar cambios. Ventana de 1100x720 lógicos con pixel ratio 1.
+//
+// Regenerar: flutter test --update-goldens test/golden_test.dart
+// Todos los datos son de ejemplo y el reloj de la app está fijo.
+import 'dart:io';
+
+import 'package:countersign_desktop/agent/models.dart';
+import 'package:countersign_desktop/agent/pairing.dart';
+import 'package:countersign_desktop/l10n/l10n.dart';
+import 'package:countersign_desktop/state/csign_controller.dart';
+import 'package:countersign_desktop/ui/home_screen.dart';
+import 'package:countersign_desktop/ui/request_screen.dart';
+import 'package:countersign_desktop/ui/theme.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import 'support/fake_api.dart';
+
+/// Hora fija de las capturas (UTC).
+final DateTime fixedNow = DateTime.utc(2030, 1, 15, 12);
+
+DateTime inSeconds(int seconds) => fixedNow.add(Duration(seconds: seconds));
+
+Future<void> loadAppFonts() async {
+  final roboto = FontLoader('Roboto')
+    ..addFont(rootBundle.load('assets/fonts/Roboto-Regular.ttf'))
+    ..addFont(rootBundle.load('assets/fonts/Roboto-Medium.ttf'))
+    ..addFont(rootBundle.load('assets/fonts/Roboto-Bold.ttf'));
+  await roboto.load();
+  final mono = FontLoader('RobotoMono')
+    ..addFont(rootBundle.load('assets/fonts/RobotoMono-Regular.ttf'))
+    ..addFont(rootBundle.load('assets/fonts/RobotoMono-Bold.ttf'));
+  await mono.load();
+  var iconsLoaded = false;
+  try {
+    final icons = FontLoader('MaterialIcons')
+      ..addFont(rootBundle.load('fonts/MaterialIcons-Regular.otf'));
+    await icons.load();
+    iconsLoaded = true;
+  } catch (_) {
+    // Se intenta desde el SDK local de Flutter.
+  }
+  if (!iconsLoaded) {
+    final root = Platform.environment['FLUTTER_ROOT'];
+    if (root != null) {
+      final file = File(
+        '$root/bin/cache/artifacts/material_fonts/MaterialIcons-Regular.otf',
+      );
+      if (file.existsSync()) {
+        final bytes = file.readAsBytesSync();
+        final loader = FontLoader('MaterialIcons')
+          ..addFont(Future<ByteData>.value(ByteData.sublistView(bytes)));
+        await loader.load();
+      }
+    }
+  }
+}
+
+PendingRequest makeRequest({
+  String id = 'sol-1',
+  String reason = 'Publicar la versión 1.2.0',
+  String requester = 'claude',
+  List<String> command = const <String>['/usr/bin/npm', 'publish'],
+  String cwd = '/home/ana/proyectos/demo',
+  List<PendingInput> inputs = const <PendingInput>[],
+  int expiresInSeconds = 272,
+}) {
+  return PendingRequest(
+    id: id,
+    reason: reason,
+    requester: requester,
+    command: command,
+    cwd: cwd,
+    inputs: inputs,
+    expires: inSeconds(expiresInSeconds),
+  );
+}
+
+const PendingInput npmFromVault = PendingInput(
+  name: 'NPM_TOKEN',
+  label: 'Token de npm',
+  type: inputTypeSecret,
+  saved: 'npm-publicar',
+  fromVault: true,
+);
+
+const PendingInput awsKeyTyped = PendingInput(
+  name: 'AWS_SECRET',
+  label: 'Clave secreta de AWS',
+  type: inputTypeSecret,
+  saved: '',
+  fromVault: false,
+);
+
+const PendingInput regionTyped = PendingInput(
+  name: 'REGION',
+  label: 'Región',
+  type: inputTypeText,
+  saved: '',
+  fromVault: false,
+);
+
+const PendingInput userTyped = PendingInput(
+  name: 'USUARIO',
+  label: 'Usuario',
+  type: inputTypeText,
+  saved: '',
+  fromVault: false,
+);
+
+const String longEntryName =
+    'cloudflare-api-token-produccion-eventus-cuenta-principal-2030';
+
+const List<VaultEntry> someEntries = <VaultEntry>[
+  VaultEntry(name: 'npm-publicar', type: inputTypeSecret, sync: 'sent'),
+  VaultEntry(name: 'aws-clave', type: inputTypeSecret),
+  VaultEntry(name: 'usuario-demo', type: inputTypeText, sync: 'sent'),
+  VaultEntry(name: longEntryName, type: inputTypeSecret),
+  VaultEntry(name: 'region-por-defecto', type: inputTypeText, sync: 'skip'),
+];
+
+AgentStatus onlineStatus({
+  bool vaultOpen = false,
+  int remembered = 0,
+  List<String> saved = const <String>[],
+  bool? paired = true,
+  String phone = 'Celular de ejemplo',
+  SyncStatus? sync,
+}) {
+  return AgentStatus(
+    vaultOpen: vaultOpen,
+    remembered: remembered,
+    saved: saved,
+    paired: paired,
+    phone: phone,
+    sync: sync,
+  );
+}
+
+/// Lo que se necesita para armar una captura.
+class Scene {
+  Scene(this.api, this.controller);
+
+  final FakeAgentApi api;
+  final CsignController controller;
+  Widget Function(CsignController controller)? home;
+}
+
+typedef Prepare = Future<Widget> Function(Scene scene);
+typedef Drive = Future<void> Function(WidgetTester tester, Scene scene);
+
+class Scenario {
+  const Scenario(this.name, this.prepare, {this.drive, this.largeText = false});
+
+  final String name;
+  final Prepare prepare;
+
+  /// Pasos después de dibujar la pantalla (tocar, escribir, abrir diálogos).
+  final Drive? drive;
+
+  /// También se captura con el texto al 200 %.
+  final bool largeText;
+}
+
+/// Conecta el agente con el estado dado y carga la bóveda si está abierta.
+Future<void> connect(Scene scene, AgentStatus status) async {
+  scene.api.statusValue = status;
+  scene.controller.handleWatchMessage(const WatchConnectedEvent());
+  await scene.controller.refreshStatus();
+}
+
+Widget homeOf(Scene scene) => HomeScreen(controller: scene.controller);
+
+Future<void> settle(WidgetTester tester) async {
+  await tester.pump();
+  await tester.pumpAndSettle();
+}
+
+Future<void> unfocus(WidgetTester tester) async {
+  FocusManager.instance.primaryFocus?.unfocus();
+  await settle(tester);
+}
+
+Future<void> tapKey(WidgetTester tester, String key) async {
+  final finder = find.byKey(ValueKey(key));
+  await tester.ensureVisible(finder);
+  await tester.pumpAndSettle();
+  await tester.tap(finder);
+  await settle(tester);
+}
+
+/// Vuelve al inicio de la lista de la bóveda (la barra de selección va arriba).
+Future<void> scrollToTop(WidgetTester tester) async {
+  await tester.drag(
+    find.byType(Scrollable).hitTestable().first,
+    const Offset(0, 3000),
+  );
+  await settle(tester);
+}
+
+Future<void> openVaultTab(WidgetTester tester) async {
+  await tester.tap(
+    find.descendant(
+      of: find.byType(NavigationBar),
+      matching: find.text('Bóveda'),
+    ),
+  );
+  await settle(tester);
+}
+
+Future<void> pumpScene(
+  WidgetTester tester,
+  Widget home, {
+  required Brightness brightness,
+  required double textScale,
+}) async {
+  await tester.pumpWidget(
+    MaterialApp(
+      debugShowCheckedModeBanner: false,
+      locale: const Locale('es'),
+      supportedLocales: AppLocalizations.supportedLocales,
+      localizationsDelegates: AppLocalizations.localizationsDelegates,
+      theme: buildCsTheme(brightness),
+      builder: (context, child) => MediaQuery(
+        data: MediaQuery.of(context)
+            .copyWith(textScaler: TextScaler.linear(textScale)),
+        child: child!,
+      ),
+      home: home,
+    ),
+  );
+  await settle(tester);
+}
+
+final List<Scenario> scenarios = <Scenario>[
+  // Agente caído o sin conexión: es el estado por defecto del controlador.
+  Scenario('inicio_agente_caido', (scene) async {
+    scene.controller.handleWatchMessage(
+      WatchPendingEvent(
+        makeRequest(
+          id: 'vieja',
+          reason: 'Subir el respaldo a S3',
+          command: const ['/usr/bin/aws', 's3', 'sync'],
+          expiresInSeconds: 120,
+        ),
+      ),
+    );
+    return homeOf(scene);
+  }, largeText: true),
+  // Bóveda bloqueada: pide el PIN.
+  Scenario('boveda_bloqueada_pin', (scene) async {
+    await connect(scene, onlineStatus());
+    return homeOf(scene);
+  }, largeText: true),
+  Scenario(
+    'boveda_crear_pin',
+    (scene) async {
+      scene.api.unlockError = const AgentException('no_vault');
+      await connect(scene, onlineStatus());
+      return homeOf(scene);
+    },
+    drive: (tester, scene) async {
+      await tester.enterText(
+        find.byKey(const ValueKey('unlock-pin')),
+        '123456',
+      );
+      await tapKey(tester, 'unlock-button');
+      await tester.enterText(
+        find.byKey(const ValueKey('create-pin')),
+        '123456',
+      );
+      await tester.enterText(
+        find.byKey(const ValueKey('create-pin-confirm')),
+        '654321',
+      );
+      await tapKey(tester, 'create-button');
+      await unfocus(tester);
+    },
+  ),
+  // Emparejamiento.
+  Scenario('emparejar_qr', (scene) async {
+    await connect(scene, onlineStatus(paired: false, phone: ''));
+    await scene.controller.startPairing();
+    scene.api.pairings.single.events.add(
+      PairingQr(
+        uri: 'countersign://pair?d=ejemplo-no-secreto-0123456789abcdef',
+        expires: inSeconds(151),
+      ),
+    );
+    return homeOf(scene);
+  }, largeText: true),
+  Scenario(
+    'emparejar_codigo_incorrecto',
+    (scene) async {
+      await connect(scene, onlineStatus(paired: false, phone: ''));
+      await scene.controller.startPairing();
+      final events = scene.api.pairings.single.events;
+      events.add(const PairingCode(phone: 'Celular de ejemplo', left: 3));
+      await Future<void>.value();
+      await Future<void>.value();
+      events.add(const PairingCode(phone: 'Celular de ejemplo', left: 2));
+      return homeOf(scene);
+    },
+    drive: (tester, scene) async {
+      await tester.enterText(
+        find.byKey(const ValueKey('pair-code')),
+        '123 456',
+      );
+      await unfocus(tester);
+    },
+  ),
+  Scenario('emparejar_fallo', (scene) async {
+    await connect(scene, onlineStatus(paired: false, phone: ''));
+    await scene.controller.startPairing();
+    scene.api.pairings.single.events.add(const PairingFailed('expired'));
+    return homeOf(scene);
+  }),
+  Scenario('emparejar_listo', (scene) async {
+    await connect(scene, onlineStatus(paired: false, phone: ''));
+    await scene.controller.startPairing();
+    scene.api.pairings.single.events.add(
+      const PairingDone(phone: 'Celular de ejemplo'),
+    );
+    return homeOf(scene);
+  }),
+  // Inicio.
+  Scenario('inicio_sin_solicitudes', (scene) async {
+    await connect(scene, onlineStatus(vaultOpen: true));
+    return homeOf(scene);
+  }, largeText: true),
+  Scenario('inicio_solicitudes', (scene) async {
+    await connect(
+      scene,
+      onlineStatus(
+        vaultOpen: true,
+        remembered: 2,
+        saved: const ['npm-publicar', 'aws-clave'],
+      ),
+    );
+    scene.controller.handleWatchMessage(
+      WatchPendingEvent(
+        makeRequest(
+          id: 'a',
+          reason: 'Publicar la versión 1.2.0',
+          inputs: const [npmFromVault],
+          expiresInSeconds: 272,
+        ),
+      ),
+    );
+    scene.controller.handleWatchMessage(
+      WatchPendingEvent(
+        makeRequest(
+          id: 'b',
+          reason:
+              'Subir el respaldo completo de la base de datos de ejemplo a '
+              'un bucket de pruebas y verificar que el archivo quedó íntegro',
+          requester: 'asistente-de-ejemplo',
+          command: const ['/usr/bin/aws', 's3', 'sync'],
+          inputs: const [awsKeyTyped, regionTyped],
+          expiresInSeconds: 95,
+        ),
+      ),
+    );
+    scene.controller.handleWatchMessage(
+      WatchPendingEvent(
+        makeRequest(
+          id: 'c',
+          reason: '¿Borro la rama feature/vieja?',
+          command: const [],
+          cwd: '',
+          expiresInSeconds: 41,
+        ),
+      ),
+    );
+    scene.controller.closeRequest();
+    return homeOf(scene);
+  }, largeText: true),
+  // Solicitudes.
+  Scenario('solicitud_comando_largo', (scene) async {
+    final request = makeRequest(
+      reason: 'Limpiar archivos temporales antiguos del proyecto',
+      command: const [
+        '/usr/bin/find',
+        '/home/ana/proyectos/demo/tmp/cache/compilacion',
+        '-type',
+        'f',
+        '-name',
+        '*.log',
+        '-mtime',
+        '+30',
+        '-not',
+        '-path',
+        '*/conservar/*',
+        '-size',
+        '+1M',
+        '-exec',
+        'sha256sum',
+        '{}',
+        '+',
+        '-print',
+        '-delete',
+      ],
+      cwd:
+          '/home/ana/proyectos/demo/una-carpeta-con-un-nombre-bastante-largo/'
+          'subcarpeta-de-trabajo/otra-mas',
+    );
+    scene.controller.handleWatchMessage(WatchPendingEvent(request));
+    await connect(scene, onlineStatus(vaultOpen: true));
+    return RequestScreen(controller: scene.controller, request: request);
+  }, largeText: true),
+  Scenario(
+    'solicitud_varios_campos',
+    (scene) async {
+      final request = makeRequest(
+        reason: 'Subir el respaldo a S3',
+        command: const [
+          '/usr/bin/aws',
+          's3',
+          'sync',
+          './respaldo',
+          's3://demo',
+        ],
+        cwd: '/home/ana/demo',
+        inputs: const [npmFromVault, awsKeyTyped, userTyped, regionTyped],
+        expiresInSeconds: 230,
+      );
+      scene.controller.handleWatchMessage(WatchPendingEvent(request));
+      await connect(scene, onlineStatus(vaultOpen: true));
+      return RequestScreen(controller: scene.controller, request: request);
+    },
+    drive: (tester, scene) async {
+      await tester.enterText(
+        find.byKey(const ValueKey('input-AWS_SECRET')),
+        'valor-falso-de-ejemplo',
+      );
+      await tester.enterText(
+        find.byKey(const ValueKey('input-USUARIO')),
+        'ana-ejemplo',
+      );
+      await tester.enterText(
+        find.byKey(const ValueKey('input-REGION')),
+        'sa-east-1',
+      );
+      await unfocus(tester);
+      await scrollToTop(tester);
+    },
+    largeText: true,
+  ),
+  Scenario(
+    'solicitud_boveda_cerrada_pin',
+    (scene) async {
+      final request = makeRequest(
+        inputs: const [npmFromVault, userTyped],
+        expiresInSeconds: 200,
+      );
+      scene.controller.handleWatchMessage(WatchPendingEvent(request));
+      await connect(scene, onlineStatus());
+      return RequestScreen(controller: scene.controller, request: request);
+    },
+    drive: (tester, scene) async {
+      await tester.enterText(
+        find.byKey(const ValueKey('input-USUARIO')),
+        'ana-ejemplo',
+      );
+      await unfocus(tester);
+      await tapKey(tester, 'request-approve');
+      await tester.enterText(
+        find.byKey(const ValueKey('request-pin')),
+        '123456',
+      );
+      await unfocus(tester);
+      await scrollToTop(tester);
+    },
+  ),
+  Scenario('solicitud_resultado_aprobada', (scene) async {
+    final request = makeRequest(expiresInSeconds: 200);
+    scene.controller.handleWatchMessage(WatchPendingEvent(request));
+    await connect(scene, onlineStatus(vaultOpen: true));
+    scene.controller.resolveRequest(request.id, 'approved');
+    return RequestScreen(controller: scene.controller, request: request);
+  }),
+  // Bóveda.
+  Scenario('boveda_vacia', (scene) async {
+    await connect(scene, onlineStatus(vaultOpen: true));
+    return homeOf(scene);
+  }, drive: (tester, scene) => openVaultTab(tester)),
+  Scenario(
+    'boveda_con_entradas',
+    (scene) async {
+      scene.api.entries = someEntries;
+      await connect(scene, onlineStatus(vaultOpen: true));
+      return homeOf(scene);
+    },
+    drive: (tester, scene) => openVaultTab(tester),
+    largeText: true,
+  ),
+  // Sincronización con el celular.
+  for (final sync in <(String, SyncStatus?)>[
+    ('esperando', const SyncStatus(state: SyncStatus.waiting)),
+    ('sincronizando', const SyncStatus(state: SyncStatus.syncing)),
+    ('pendiente', const SyncStatus(state: SyncStatus.ok, pending: 3)),
+    ('error', const SyncStatus(state: SyncStatus.error, pending: 2)),
+  ])
+    Scenario(
+      'boveda_sync_${sync.$1}',
+      (scene) async {
+        scene.api.entries = someEntries;
+        await connect(scene, onlineStatus(vaultOpen: true, sync: sync.$2));
+        return homeOf(scene);
+      },
+      drive: (tester, scene) => openVaultTab(tester),
+      largeText: sync.$1 == 'pendiente',
+    ),
+  Scenario(
+    'boveda_seleccion',
+    (scene) async {
+      scene.api.entries = someEntries;
+      await connect(
+        scene,
+        onlineStatus(
+          vaultOpen: true,
+          sync: const SyncStatus(state: SyncStatus.ok, pending: 3),
+        ),
+      );
+      return homeOf(scene);
+    },
+    drive: (tester, scene) async {
+      await openVaultTab(tester);
+      await tapKey(tester, 'vault-select-aws-clave');
+      await tapKey(tester, 'vault-select-npm-publicar');
+    },
+  ),
+  // Diálogos de confirmar borrado.
+  Scenario(
+    'dialogo_quitar_una',
+    (scene) async {
+      scene.api.entries = someEntries;
+      await connect(
+        scene,
+        onlineStatus(
+          vaultOpen: true,
+          sync: const SyncStatus(state: SyncStatus.ok, pending: 3),
+        ),
+      );
+      return homeOf(scene);
+    },
+    drive: (tester, scene) async {
+      await openVaultTab(tester);
+      await tapKey(tester, 'vault-remove-npm-publicar');
+    },
+  ),
+  Scenario(
+    'dialogo_quitar_varias',
+    (scene) async {
+      scene.api.entries = someEntries;
+      await connect(
+        scene,
+        onlineStatus(
+          vaultOpen: true,
+          sync: const SyncStatus(state: SyncStatus.ok, pending: 3),
+        ),
+      );
+      return homeOf(scene);
+    },
+    drive: (tester, scene) async {
+      await openVaultTab(tester);
+      await tapKey(tester, 'vault-select-npm-publicar');
+      await tapKey(tester, 'vault-select-usuario-demo');
+      await tapKey(tester, 'vault-select-$longEntryName');
+      await scrollToTop(tester);
+      await tapKey(tester, 'vault-remove-selected');
+    },
+    largeText: true,
+  ),
+];
+
+void main() {
+  setUpAll(() async {
+    await loadAppFonts();
+    // El cursor siempre visible: sin parpadeo, la captura no depende del reloj.
+    EditableText.debugDeterministicCursor = true;
+  });
+
+  setUp(() {
+    csNow = () => fixedNow;
+  });
+
+  tearDown(() {
+    csNow = DateTime.now;
+    EditableText.debugDeterministicCursor = false;
+  });
+
+  const variants = <({String name, Brightness brightness, double textScale})>[
+    (name: 'claro', brightness: Brightness.light, textScale: 1.0),
+    (name: 'oscuro', brightness: Brightness.dark, textScale: 1.0),
+    (name: 'texto200', brightness: Brightness.light, textScale: 2.0),
+  ];
+
+  for (final scenario in scenarios) {
+    testWidgets('golden ${scenario.name}', (tester) async {
+      EditableText.debugDeterministicCursor = true;
+      tester.view.physicalSize = const Size(1100, 720);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      for (final variant in variants) {
+        if (variant.name == 'texto200' && !scenario.largeText) {
+          continue;
+        }
+        final api = FakeAgentApi();
+        final controller = CsignController(api: api);
+        final scene = Scene(api, controller);
+        final home = await scenario.prepare(scene);
+        await pumpScene(
+          tester,
+          home,
+          brightness: variant.brightness,
+          textScale: variant.textScale,
+        );
+        await scenario.drive?.call(tester, scene);
+        await tester.pumpAndSettle();
+        await expectLater(
+          find.byType(MaterialApp),
+          matchesGoldenFile('goldens/${scenario.name}_${variant.name}.png'),
+        );
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pump();
+        controller.dispose();
+      }
+    });
+  }
+}

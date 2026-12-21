@@ -140,7 +140,7 @@ class _PairingCardState extends State<PairingCard> {
   }
 
   List<Widget> _qr(BuildContext context, PairingQr qr) {
-    final left = qr.expires.difference(DateTime.now()).inSeconds;
+    final left = qr.expires.difference(csNow()).inSeconds;
     return [
       _title(context, context.l10n.pairingQrTitle),
       const SizedBox(height: CsSpace.s4),

@@ -258,7 +258,7 @@ class _RequestScreenState extends State<RequestScreen> {
       listenable: controller,
       builder: (context, _) {
         final colors = CsColors.of(context);
-        final now = DateTime.now();
+        final now = csNow();
         final remaining = request.expires.difference(now).inSeconds;
         final outcome =
             controller.outcomeFor(request.id) ??
