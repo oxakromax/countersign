@@ -89,6 +89,69 @@ void main() {
     },
   );
 
+  testWidgets(
+    'maestro-detalle: elegir una fila la muestra y nunca la aprueba',
+    (tester) async {
+      final api = FakeAgentApi();
+      final controller = CsignController(api: api);
+      addTearDown(controller.dispose);
+      controller.handleWatchMessage(WatchConnectedEvent());
+      controller.handleWatchMessage(
+        WatchPendingEvent(pending('vieja', 'Primera')),
+      );
+      controller.handleWatchMessage(
+        WatchPendingEvent(pending('nueva', 'Segunda')),
+      );
+      controller.closeRequest();
+      await pumpHome(tester, controller, size: const Size(1100, 720));
+
+      expect(find.byKey(const ValueKey('choose-request')), findsOneWidget);
+      expect(find.text('Elige una solicitud'), findsOneWidget);
+      expect(find.byKey(const ValueKey('request-approve')), findsNothing);
+
+      await tester.tap(find.byKey(const ValueKey('pending-vieja')));
+      await tester.pump();
+      expect(controller.activeRequest?.id, 'vieja');
+      // La lista sigue a la vista y el detalle muestra quién pide, el comando
+      // completo y la carpeta.
+      expect(find.byKey(const ValueKey('pending-nueva')), findsOneWidget);
+      expect(find.byKey(const ValueKey('request-reason')), findsOneWidget);
+      expect(find.text('/usr/bin/true'), findsWidgets);
+      expect(find.text('/tmp'), findsOneWidget);
+      expect(find.text('claude'), findsWidgets);
+
+      await tester.tap(find.byKey(const ValueKey('pending-nueva')));
+      await tester.pump();
+      expect(controller.activeRequest?.id, 'nueva');
+      expect(api.lastDecideId, isNull);
+      expect(controller.pendingCount, 2);
+      await disposeHome(tester);
+    },
+  );
+
+  testWidgets(
+    'angosto: la solicitud ocupa la pantalla y se vuelve con la flecha',
+    (tester) async {
+      final api = FakeAgentApi();
+      final controller = CsignController(api: api);
+      addTearDown(controller.dispose);
+      controller.handleWatchMessage(
+        WatchPendingEvent(pending('uno', 'Solo una')),
+      );
+      await pumpHome(tester, controller, size: const Size(600, 720));
+
+      expect(find.byKey(const ValueKey('request-approve')), findsOneWidget);
+      expect(find.byType(NavigationBar), findsNothing);
+      expect(find.byKey(const ValueKey('request-countdown')), findsOneWidget);
+      await tester.tap(find.byTooltip('Volver a las solicitudes'));
+      await tester.pump();
+      expect(controller.activeRequest, isNull);
+      expect(find.byKey(const ValueKey('pending-uno')), findsOneWidget);
+      expect(find.byType(NavigationBar), findsOneWidget);
+      await disposeHome(tester);
+    },
+  );
+
   testWidgets('agente en línea permite olvidar lo recordado', (tester) async {
     final api = FakeAgentApi();
     api.statusValue = const AgentStatus(

@@ -177,9 +177,7 @@
   "requestReasonLabel": "Motivo",
   "requestRequestedByLabel": "Pide",
   "requestUnnamed": "Sin nombre",
-  "requestCommandLabel": "Comando",
   "requestNoCommand": "Sin comando (solo aprobación)",
-  "requestFolderLabel": "Carpeta",
   "requestNoFolder": "Sin carpeta",
   "requestInputsTitle": "Datos que necesita",
   "requestFromVault": "Se usará «{name}» de la bóveda",
@@ -191,14 +189,6 @@
     }
   },
   "requestInputHiddenHint": "Se enviará oculto al agente.",
-  "requestInputVariable": "Variable {name}",
-  "@requestInputVariable": {
-    "placeholders": {
-      "name": {
-        "type": "String"
-      }
-    }
-  },
   "requestUnlockToApprove": "Abre la bóveda para aprobar",
   "requestPinPrompt": "Escribe el PIN de la bóveda. Se pedirá solo esta vez.",
   "requestPinLabel": "PIN de la bóveda",
@@ -371,5 +361,18 @@
   "thisPcPairButton": "Emparejar celular",
   "thisPcPhoneTitle": "Celular",
   "thisPcNoPhone": "Sin celular emparejado",
-  "thisPcMoreTooltip": "Más acciones"
+  "thisPcMoreTooltip": "Más acciones",
+  "requestCommandHeading": "Si apruebas, se ejecuta",
+  "requestInFolder": "en",
+  "requestsAsksInputs": "{count, plural, =1{Pide 1 dato} other{Pide {count} datos}}",
+  "@requestsAsksInputs": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "requestsAsksPermission": "Pide permiso, sin comando",
+  "requestsChoose": "Elige una solicitud",
+  "requestsChooseDetail": "Aquí verás quién la pide, el comando completo y la carpeta."
 }

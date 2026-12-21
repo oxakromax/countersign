@@ -10,7 +10,6 @@ import 'package:countersign_desktop/agent/pairing.dart';
 import 'package:countersign_desktop/l10n/l10n.dart';
 import 'package:countersign_desktop/state/csign_controller.dart';
 import 'package:countersign_desktop/ui/home_screen.dart';
-import 'package:countersign_desktop/ui/request_screen.dart';
 import 'package:countersign_desktop/ui/theme.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -153,7 +152,16 @@ typedef Prepare = Future<Widget> Function(Scene scene);
 typedef Drive = Future<void> Function(WidgetTester tester, Scene scene);
 
 class Scenario {
-  const Scenario(this.name, this.prepare, {this.drive, this.largeText = false});
+  const Scenario(
+    this.name,
+    this.prepare, {
+    this.drive,
+    this.largeText = false,
+    this.size,
+  });
+
+  /// Tamaño de la ventana; por omisión 1100x720.
+  final Size? size;
 
   final String name;
   final Prepare prepare;
@@ -170,6 +178,31 @@ Future<void> connect(Scene scene, AgentStatus status) async {
   scene.api.statusValue = status;
   scene.controller.handleWatchMessage(const WatchConnectedEvent());
   await scene.controller.refreshStatus();
+}
+
+/// Dos solicitudes más viejas, para que la lista del maestro-detalle no esté
+/// sola. La solicitud de la captura se agrega después y queda elegida.
+void addOthers(Scene scene) {
+  scene.controller.handleWatchMessage(
+    WatchPendingEvent(
+      makeRequest(
+        id: 'otra-1',
+        reason: 'Borrar la rama feature/vieja',
+        command: const ['/usr/bin/git', 'branch', '-D', 'feature/vieja'],
+        expiresInSeconds: 41,
+      ),
+    ),
+  );
+  scene.controller.handleWatchMessage(
+    WatchPendingEvent(
+      makeRequest(
+        id: 'otra-2',
+        reason: 'Pedir un permiso sin comando',
+        command: const [],
+        expiresInSeconds: 130,
+      ),
+    ),
+  );
 }
 
 Widget homeOf(Scene scene) => HomeScreen(controller: scene.controller);
@@ -465,9 +498,10 @@ final List<Scenario> scenarios = <Scenario>[
           '/home/ana/proyectos/demo/una-carpeta-con-un-nombre-bastante-largo/'
           'subcarpeta-de-trabajo/otra-mas',
     );
+    addOthers(scene);
     scene.controller.handleWatchMessage(WatchPendingEvent(request));
     await connect(scene, onlineStatus(vaultOpen: true));
-    return RequestScreen(controller: scene.controller, request: request);
+    return homeOf(scene);
   }, largeText: true),
   Scenario(
     'solicitud_varios_campos',
@@ -485,9 +519,10 @@ final List<Scenario> scenarios = <Scenario>[
         inputs: const [npmFromVault, awsKeyTyped, userTyped, regionTyped],
         expiresInSeconds: 230,
       );
+      addOthers(scene);
       scene.controller.handleWatchMessage(WatchPendingEvent(request));
       await connect(scene, onlineStatus(vaultOpen: true));
-      return RequestScreen(controller: scene.controller, request: request);
+      return homeOf(scene);
     },
     drive: (tester, scene) async {
       await tester.enterText(
@@ -514,9 +549,10 @@ final List<Scenario> scenarios = <Scenario>[
         inputs: const [npmFromVault, userTyped],
         expiresInSeconds: 200,
       );
+      addOthers(scene);
       scene.controller.handleWatchMessage(WatchPendingEvent(request));
       await connect(scene, onlineStatus());
-      return RequestScreen(controller: scene.controller, request: request);
+      return homeOf(scene);
     },
     drive: (tester, scene) async {
       await tester.enterText(
@@ -535,10 +571,72 @@ final List<Scenario> scenarios = <Scenario>[
   ),
   Scenario('solicitud_resultado_aprobada', (scene) async {
     final request = makeRequest(expiresInSeconds: 200);
+    addOthers(scene);
     scene.controller.handleWatchMessage(WatchPendingEvent(request));
     await connect(scene, onlineStatus(vaultOpen: true));
     scene.controller.resolveRequest(request.id, 'approved');
-    return RequestScreen(controller: scene.controller, request: request);
+    return homeOf(scene);
+  }),
+  Scenario(
+    'solicitud_estrecha',
+    (scene) async {
+      final request = makeRequest(
+        reason: 'Subir el respaldo a S3',
+        command: const [
+          '/usr/bin/aws',
+          's3',
+          'sync',
+          './respaldo',
+          's3://demo',
+        ],
+        cwd: '/home/ana/demo',
+        inputs: const [npmFromVault, awsKeyTyped],
+        expiresInSeconds: 230,
+      );
+      scene.controller.handleWatchMessage(WatchPendingEvent(request));
+      await connect(scene, onlineStatus(vaultOpen: true));
+      return homeOf(scene);
+    },
+    size: const Size(600, 720),
+    largeText: true,
+  ),
+  Scenario('solicitud_dos_columnas', (scene) async {
+    final request = makeRequest(
+      reason: 'Subir el respaldo a S3',
+      command: const ['/usr/bin/aws', 's3', 'sync', './respaldo', 's3://demo'],
+      cwd: '/home/ana/demo',
+      inputs: const [npmFromVault, awsKeyTyped],
+      expiresInSeconds: 230,
+    );
+    scene.controller.handleWatchMessage(WatchPendingEvent(request));
+    await connect(scene, onlineStatus(vaultOpen: true));
+    return homeOf(scene);
+  }, size: const Size(760, 720)),
+  Scenario(
+    'inicio_estrecho',
+    (scene) async {
+      scene.controller.handleWatchMessage(
+        WatchPendingEvent(
+          makeRequest(id: 'a', reason: 'Publicar la versión 1.2.0'),
+        ),
+      );
+      scene.controller.handleWatchMessage(
+        WatchPendingEvent(
+          makeRequest(id: 'b', command: const [], expiresInSeconds: 41),
+        ),
+      );
+      await connect(scene, onlineStatus());
+      scene.controller.closeRequest();
+      return homeOf(scene);
+    },
+    size: const Size(600, 720),
+    largeText: true,
+  ),
+  Scenario('solicitud_sin_elegir', (scene) async {
+    addOthers(scene);
+    await connect(scene, onlineStatus());
+    scene.controller.closeRequest();
+    return homeOf(scene);
   }),
   // Bóveda.
   Scenario('boveda_vacia', (scene) async {
@@ -660,7 +758,7 @@ void main() {
   for (final scenario in scenarios) {
     testWidgets('golden ${scenario.name}', (tester) async {
       EditableText.debugDeterministicCursor = true;
-      tester.view.physicalSize = const Size(1100, 720);
+      tester.view.physicalSize = scenario.size ?? const Size(1100, 720);
       tester.view.devicePixelRatio = 1.0;
       addTearDown(tester.view.resetPhysicalSize);
       addTearDown(tester.view.resetDevicePixelRatio);

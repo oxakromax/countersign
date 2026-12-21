@@ -117,9 +117,9 @@ class _HomeScreenState extends State<HomeScreen> {
     };
   }
 
-  Widget _body(HomeSection section) {
+  Widget _body(HomeSection section, {required bool wide}) {
     return switch (section) {
-      HomeSection.requests => RequestsView(controller: controller),
+      HomeSection.requests => RequestsView(controller: controller, wide: wide),
       HomeSection.vault => VaultView(
         controller: controller,
         focusTicket: controller.vaultFocusTicket,
@@ -137,7 +137,10 @@ class _HomeScreenState extends State<HomeScreen> {
   Widget _badged(IconData icon, int count) {
     return Badge(
       isLabelVisible: count > 0,
-      label: Text('$count'),
+      label: MediaQuery.withClampedTextScaling(
+        maxScaleFactor: 1.2,
+        child: Text('$count'),
+      ),
       child: Icon(icon),
     );
   }
@@ -170,7 +173,7 @@ class _HomeScreenState extends State<HomeScreen> {
           builder: (context, constraints) {
             final wide = constraints.maxWidth >= CsSpace.wideBreakpoint;
             final active = controller.activeRequest;
-            if (active != null) {
+            if (active != null && !wide) {
               return RequestScreen(
                 key: ValueKey('request-${active.id}'),
                 controller: controller,
@@ -180,7 +183,7 @@ class _HomeScreenState extends State<HomeScreen> {
             final content = Column(
               children: [
                 if (!controller.agentOnline) const AgentDownBanner(),
-                Expanded(child: _body(_section)),
+                Expanded(child: _body(_section, wide: wide)),
               ],
             );
             if (wide) {

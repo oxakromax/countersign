@@ -97,14 +97,11 @@
   "requestReasonLabel": "Motivo",
   "requestRequestedByLabel": "Solicitado por",
   "requestUnnamed": "Sem nome",
-  "requestCommandLabel": "Comando",
   "requestNoCommand": "Sem comando (só aprovação)",
-  "requestFolderLabel": "Pasta",
   "requestNoFolder": "Sem pasta",
   "requestInputsTitle": "Dados que precisa",
   "requestFromVault": "Será usado “{name}” do cofre",
   "requestInputHiddenHint": "Será enviado oculto ao agente.",
-  "requestInputVariable": "Variável {name}",
   "requestUnlockToApprove": "Abra o cofre para aprovar",
   "requestPinPrompt": "Digite o PIN do cofre. Só será pedido desta vez.",
   "requestPinLabel": "PIN do cofre",
@@ -242,5 +239,18 @@
   "thisPcPairButton": "Parear celular",
   "thisPcPhoneTitle": "Celular",
   "thisPcNoPhone": "Nenhum celular pareado",
-  "thisPcMoreTooltip": "Mais ações"
+  "thisPcMoreTooltip": "Mais ações",
+  "requestCommandHeading": "Se você aprovar, isto é executado",
+  "requestInFolder": "em",
+  "requestsAsksInputs": "{count, plural, =1{Pede 1 dado} other{Pede {count} dados}}",
+  "@requestsAsksInputs": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "requestsAsksPermission": "Pede permissão, sem comando",
+  "requestsChoose": "Escolha uma solicitação",
+  "requestsChooseDetail": "Aqui você verá quem pede, o comando completo e a pasta."
 }

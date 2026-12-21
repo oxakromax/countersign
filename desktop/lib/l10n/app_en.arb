@@ -97,14 +97,11 @@
   "requestReasonLabel": "Reason",
   "requestRequestedByLabel": "Requested by",
   "requestUnnamed": "Unnamed",
-  "requestCommandLabel": "Command",
   "requestNoCommand": "No command (approval only)",
-  "requestFolderLabel": "Folder",
   "requestNoFolder": "No folder",
   "requestInputsTitle": "Data it needs",
   "requestFromVault": "It will use “{name}” from the vault",
   "requestInputHiddenHint": "It will be sent hidden to the agent.",
-  "requestInputVariable": "Variable {name}",
   "requestUnlockToApprove": "Open the vault to approve",
   "requestPinPrompt": "Enter the vault PIN. You'll only be asked this once.",
   "requestPinLabel": "Vault PIN",
@@ -242,5 +239,18 @@
   "thisPcPairButton": "Pair phone",
   "thisPcPhoneTitle": "Phone",
   "thisPcNoPhone": "No phone paired",
-  "thisPcMoreTooltip": "More actions"
+  "thisPcMoreTooltip": "More actions",
+  "requestCommandHeading": "If you approve, this runs",
+  "requestInFolder": "in",
+  "requestsAsksInputs": "{count, plural, =1{Asks for 1 value} other{Asks for {count} values}}",
+  "@requestsAsksInputs": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "requestsAsksPermission": "Asks for permission, no command",
+  "requestsChoose": "Choose a request",
+  "requestsChooseDetail": "You will see who is asking, the full command and the folder here."
 }

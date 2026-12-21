@@ -31,8 +31,13 @@ PendingRequest makeRequest({
 Future<void> pumpRequest(
   WidgetTester tester,
   CsignController controller,
-  PendingRequest request,
-) async {
+  PendingRequest request, {
+  Size? size,
+}) async {
+  if (size != null) {
+    await tester.binding.setSurfaceSize(size);
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+  }
   await tester.pumpWidget(
     MaterialApp(
       locale: const Locale('es'),
@@ -51,6 +56,36 @@ Future<void> disposeRequest(WidgetTester tester) async {
 }
 
 void main() {
+  testWidgets('con 640 px o más se reparte en dos columnas; con menos, barra', (
+    tester,
+  ) async {
+    final api = FakeAgentApi();
+    final controller = CsignController(api: api);
+    addTearDown(controller.dispose);
+    final request = makeRequest();
+    controller.handleWatchMessage(WatchPendingEvent(request));
+
+    await pumpRequest(tester, controller, request, size: const Size(720, 720));
+    var approve = tester.getTopLeft(
+      find.byKey(const ValueKey('request-approve')),
+    );
+    var command = tester.getTopLeft(
+      find.byKey(const ValueKey('request-command')),
+    );
+    // Aprobar queda en la columna derecha (320 px), a la derecha del comando.
+    expect(approve.dx, greaterThan(720 - 320));
+    expect(command.dx, lessThan(720 - 320));
+    await disposeRequest(tester);
+
+    await pumpRequest(tester, controller, request, size: const Size(600, 720));
+    approve = tester.getTopLeft(find.byKey(const ValueKey('request-approve')));
+    command = tester.getTopLeft(find.byKey(const ValueKey('request-command')));
+    // En angosto Aprobar va en la barra inferior, debajo del comando.
+    expect(approve.dy, greaterThan(command.dy));
+    expect(approve.dx, greaterThan(600 / 2));
+    await disposeRequest(tester);
+  });
+
   testWidgets('muestra la solicitud, usa fromVault y aprueba con valores', (
     tester,
   ) async {
