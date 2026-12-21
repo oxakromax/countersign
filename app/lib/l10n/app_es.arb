@@ -1201,5 +1201,45 @@
     }
   },
   "credentialDetailUnshareMessage": "Se borrará de la bóveda de ese PC y quedará solo en este celular.",
-  "credentialDetailUnshare": "Quitar del PC"
+  "credentialDetailUnshare": "Quitar del PC",
+  "updateBannerTitle": "Hay una versión nueva ({version})",
+  "@updateBannerTitle": {
+    "placeholders": {
+      "version": {
+        "type": "String"
+      }
+    }
+  },
+  "updateAction": "Actualizar",
+  "updateDismiss": "Cerrar aviso",
+  "updateDownloading": "Descargando y comprobando la actualización…",
+  "updateDownloadingPercent": "Descargando y comprobando la actualización: {percent} %",
+  "@updateDownloadingPercent": {
+    "placeholders": {
+      "percent": {
+        "type": "int"
+      }
+    }
+  },
+  "updatePermissionMessage": "Android necesita tu permiso para instalar la actualización. Abre los ajustes, activa «Permitir de esta fuente» para Countersign y vuelve.",
+  "updateOpenSettings": "Abrir ajustes",
+  "updateReadyMessage": "La actualización está comprobada y lista para instalar.",
+  "updateInstall": "Instalar",
+  "updateErrorNetwork": "No se pudo descargar la actualización. Revisa la conexión e inténtalo de nuevo.",
+  "updateErrorInvalid": "La descarga no es una versión válida de Countersign",
+  "updateErrorStorage": "No hay espacio para guardar la actualización. Libera espacio e inténtalo de nuevo.",
+  "updateErrorOther": "No se pudo abrir el instalador de Android.",
+  "updateSettingsTitle": "Actualizaciones",
+  "updateInstalledVersion": "Versión instalada: {version}",
+  "@updateInstalledVersion": {
+    "placeholders": {
+      "version": {
+        "type": "String"
+      }
+    }
+  },
+  "updateCheckButton": "Buscar actualizaciones",
+  "updateChecking": "Buscando…",
+  "updateUpToDate": "Tienes la última versión.",
+  "updateCheckFailed": "No se pudo comprobar si hay una versión nueva. Revisa la conexión e inténtalo de nuevo."
 }

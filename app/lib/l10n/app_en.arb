@@ -412,5 +412,45 @@
   "credentialDetailShared": "Done: {name} is now in the {pc} vault too.",
   "credentialDetailUnshareTitle": "Remove it from {pc}?",
   "credentialDetailUnshareMessage": "It will be deleted from that PC's vault and stay only on this phone.",
-  "credentialDetailUnshare": "Remove from PC"
+  "credentialDetailUnshare": "Remove from PC",
+  "updateBannerTitle": "A new version is available ({version})",
+  "@updateBannerTitle": {
+    "placeholders": {
+      "version": {
+        "type": "String"
+      }
+    }
+  },
+  "updateAction": "Update",
+  "updateDismiss": "Dismiss notice",
+  "updateDownloading": "Downloading and checking the update…",
+  "updateDownloadingPercent": "Downloading and checking the update: {percent}%",
+  "@updateDownloadingPercent": {
+    "placeholders": {
+      "percent": {
+        "type": "int"
+      }
+    }
+  },
+  "updatePermissionMessage": "Android needs your permission to install the update. Open settings, turn on “Allow from this source” for Countersign and come back.",
+  "updateOpenSettings": "Open settings",
+  "updateReadyMessage": "The update is checked and ready to install.",
+  "updateInstall": "Install",
+  "updateErrorNetwork": "The update could not be downloaded. Check your connection and try again.",
+  "updateErrorInvalid": "The download is not a valid version of Countersign",
+  "updateErrorStorage": "There is no space to save the update. Free some space and try again.",
+  "updateErrorOther": "The Android installer could not be opened.",
+  "updateSettingsTitle": "Updates",
+  "updateInstalledVersion": "Installed version: {version}",
+  "@updateInstalledVersion": {
+    "placeholders": {
+      "version": {
+        "type": "String"
+      }
+    }
+  },
+  "updateCheckButton": "Check for updates",
+  "updateChecking": "Checking…",
+  "updateUpToDate": "You have the latest version.",
+  "updateCheckFailed": "Could not check for a new version. Check your connection and try again."
 }

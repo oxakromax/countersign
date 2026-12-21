@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Lo único que el instalador de Android puede leer de esta app: la actualización ya verificada. -->
+<paths>
+    <cache-path name="updates" path="updates/" />
+</paths>

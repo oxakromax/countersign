@@ -9,6 +9,7 @@ const APK = new TextEncoder().encode("contenido falso de un APK");
 const release = {
   key: "countersign-1.2.3-2001-abcdef12.apk",
   version: "1.2.3",
+  versionCode: 2001,
   size: APK.length,
   sha256: "ab".repeat(32),
   certSha256: "cd".repeat(32),
@@ -157,12 +158,59 @@ describe("instalación", () => {
       { ...release, size: 0 },
       { ...release, sha256: "AB".repeat(32) },
       { ...release, certSha256: undefined },
+      { ...release, versionCode: 0 },
+      { ...release, versionCode: -3 },
+      { ...release, versionCode: 1.5 },
+      { ...release, versionCode: "2001" },
+      { ...release, versionCode: null },
     ]) {
       expect(parseRelease(bad)).toBeNull();
     }
     await publish({ ...release, version: "<b>1</b>" });
     expect(await (await api("/", SPANISH)).text()).toContain("Todavía no hay una versión publicada");
     expect((await api("/countersign.apk")).status).toBe(404);
+  });
+
+  it("conserva los manifiestos viejos sin versionCode", () => {
+    const { versionCode: _omit, ...legacy } = release;
+    expect(parseRelease(legacy)).toEqual(legacy);
+  });
+
+  it("publica la ficha JSON de la versión vigente sin la clave de R2", async () => {
+    await publish();
+    const response = await api("/countersign.json");
+    expect(response.status).toBe(200);
+    expect(response.headers.get("content-type")).toBe("application/json");
+    expect(response.headers.get("cache-control")).toBe("public, max-age=300");
+    expect(response.headers.get("x-content-type-options")).toBe("nosniff");
+    const text = await response.text();
+    expect(JSON.parse(text)).toEqual({
+      version: "1.2.3",
+      versionCode: 2001,
+      size: APK.length,
+      sha256: release.sha256,
+      certSha256: release.certSha256,
+      url: "/countersign.apk",
+    });
+    expect(text).not.toContain(release.key);
+    const head = await api("/countersign.json", { method: "HEAD" });
+    expect(head.status).toBe(200);
+    expect(head.headers.get("cache-control")).toBe("public, max-age=300");
+    expect(await head.text()).toBe("");
+  });
+
+  it("la ficha JSON responde 404 sin versión, sin versionCode o con manifiesto alterado", async () => {
+    expect((await api("/countersign.json")).status).toBe(404);
+    const { versionCode: _omit, ...legacy } = release;
+    await publish(legacy);
+    expect((await api("/countersign.json")).status).toBe(404);
+    await publish({ ...release, versionCode: 0 });
+    expect((await api("/countersign.json")).status).toBe(404);
+  });
+
+  it("la ficha JSON solo admite GET y HEAD", async () => {
+    await publish();
+    expect((await api("/countersign.json", { method: "POST", body: "{}" })).status).toBe(405);
   });
 
   it("entrega csign y sus instaladores con las huellas de esa versión", async () => {

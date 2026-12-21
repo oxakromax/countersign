@@ -6,6 +6,8 @@ import io.flutter.embedding.android.FlutterFragmentActivity
 import io.flutter.embedding.engine.FlutterEngine
 
 class MainActivity : FlutterFragmentActivity() {
+    private var updateChannel: UpdateChannel? = null
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.setFlags(
@@ -19,5 +21,14 @@ class MainActivity : FlutterFragmentActivity() {
         super.configureFlutterEngine(flutterEngine)
         // El canal de seguridad lo registra el plugin local countersign_security
         // mediante GeneratedPluginRegistrant, también en el motor de fondo.
+        // El canal de actualizaciones solo existe aquí, nunca en el isolate de fondo.
+        updateChannel?.unregister()
+        updateChannel = UpdateChannel(this, flutterEngine.dartExecutor.binaryMessenger).also { it.register() }
+    }
+
+    override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        updateChannel?.unregister()
+        updateChannel = null
+        super.cleanUpFlutterEngine(flutterEngine)
     }
 }

@@ -412,5 +412,45 @@
   "credentialDetailShared": "Pronto: {name} também fica no cofre de {pc}.",
   "credentialDetailUnshareTitle": "Remover de {pc}?",
   "credentialDetailUnshareMessage": "Será excluída do cofre desse PC e ficará só neste celular.",
-  "credentialDetailUnshare": "Remover do PC"
+  "credentialDetailUnshare": "Remover do PC",
+  "updateBannerTitle": "Há uma versão nova ({version})",
+  "@updateBannerTitle": {
+    "placeholders": {
+      "version": {
+        "type": "String"
+      }
+    }
+  },
+  "updateAction": "Atualizar",
+  "updateDismiss": "Fechar aviso",
+  "updateDownloading": "Baixando e verificando a atualização…",
+  "updateDownloadingPercent": "Baixando e verificando a atualização: {percent}%",
+  "@updateDownloadingPercent": {
+    "placeholders": {
+      "percent": {
+        "type": "int"
+      }
+    }
+  },
+  "updatePermissionMessage": "O Android precisa da sua permissão para instalar a atualização. Abra as configurações, ative «Permitir desta fonte» para o Countersign e volte.",
+  "updateOpenSettings": "Abrir configurações",
+  "updateReadyMessage": "A atualização foi verificada e está pronta para instalar.",
+  "updateInstall": "Instalar",
+  "updateErrorNetwork": "Não foi possível baixar a atualização. Verifique a conexão e tente de novo.",
+  "updateErrorInvalid": "O download não é uma versão válida do Countersign",
+  "updateErrorStorage": "Não há espaço para guardar a atualização. Libere espaço e tente de novo.",
+  "updateErrorOther": "Não foi possível abrir o instalador do Android.",
+  "updateSettingsTitle": "Atualizações",
+  "updateInstalledVersion": "Versão instalada: {version}",
+  "@updateInstalledVersion": {
+    "placeholders": {
+      "version": {
+        "type": "String"
+      }
+    }
+  },
+  "updateCheckButton": "Buscar atualizações",
+  "updateChecking": "Buscando…",
+  "updateUpToDate": "Você tem a versão mais recente.",
+  "updateCheckFailed": "Não foi possível verificar se há versão nova. Verifique a conexão e tente de novo."
 }

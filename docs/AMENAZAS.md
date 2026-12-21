@@ -56,7 +56,9 @@ la app de escritorio.
 **Instalar la app:** la página de descarga y el APK salen del mismo Worker. Quien controle el dominio o la cuenta de
 Cloudflare puede ofrecer una app falsa a quien instale **por primera vez**; la huella del certificado que muestra la página
 no protege de eso, porque cambiaría junto con ella. Compárala con la publicada en el repositorio. Las actualizaciones sí
-están protegidas: Android rechaza un APK firmado con otra llave.
+están protegidas: Android rechaza un APK firmado con otra llave, y la app, antes de abrir el instalador, comprueba el tamaño y el
+SHA-256 de la ficha, el paquete, la versión y que el certificado sea el de la ficha y el de la app instalada (ver
+[`app/README.md`](../app/README.md#actualizar-la-app)). Quien controle el dominio solo podría dejar de publicar versiones nuevas.
 
 **Instalar `csign`:** `install.sh` e `install.ps1` comprueban el SHA-256 del programa, pero esa huella sale del mismo Worker:
 detecta una descarga dañada, no a quien controle el dominio o la cuenta de Cloudflare. A diferencia del APK, el programa no

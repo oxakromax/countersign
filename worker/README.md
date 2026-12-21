@@ -77,6 +77,11 @@ vas a abrir tu Worker a otras personas, agrega una regla de límite en el WAF de
 `countersign-downloads` (`DOWNLOADS`). `scripts/publicar-apk.sh` sube un APK ya firmado y solo después apunta
 `publicado.json` a él. Sin nada publicado, la página lo dice y el APK responde 404.
 
+`GET`/`HEAD /countersign.json` entrega la ficha de la versión vigente para que la app compruebe si hay una nueva:
+`{"version","versionCode","size","sha256","certSha256","url":"/countersign.apk"}` (sin la clave interna de R2), con
+`content-type: application/json` y `cache-control: public, max-age=300`. Responde 404 si no hay versión publicada o si
+el manifiesto no trae `versionCode`.
+
 ## Comportamiento resumido
 
 - Todas las respuestas llevan `cache-control: no-store` y `x-content-type-options: nosniff`; no hay CORS. Las de la

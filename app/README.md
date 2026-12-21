@@ -138,6 +138,29 @@ solo en Bitwarden: `scripts/llave-firma.sh crear` la genera una vez y
   pudo comprobar la solicitud. Revisa la conexión», no que venció. Desemparejar durante una
   consulta no repone sus solicitudes.
 
+## Actualizar la app
+
+La app avisa cuando hay una versión nueva y se actualiza con tu toque. Las versiones se publican solo en
+`https://countersign.slimes.dev` (no en GitHub), así que la app consulta ese origen fijo; no lo toma de lo que escribas ni
+de lo que lea de un PC.
+
+- **Cuándo consulta:** al abrir la app y al volver a ella, como máximo cada 6 horas. «PC» → «Buscar actualizaciones» consulta
+  al momento. Nunca lo hace el proceso de fondo de las notificaciones. La consulta es un `GET /countersign.json` sin cookies,
+  identificadores ni parámetros, con 10 s de tiempo máximo. Si algo no cuadra (red, JSON, campos), no ofrece nada y no avisa.
+- **El aviso:** «Hay una versión nueva (X.Y.Z)» en Solicitudes, con «Actualizar». Si lo cierras, no vuelve hasta que
+  aparezca una versión más nueva; ajustes lo sigue mostrando.
+- **Qué hace «Actualizar»:** descarga `/countersign.apk` a `cache/updates/` (se corta si pasa del tamaño publicado) y, antes de
+  nada más, comprueba en este orden: tamaño exacto y SHA-256 de la ficha; que el APK sea `dev.slimes.countersign`, con el
+  `versionCode` y la versión de la ficha y mayor que el instalado; y que su certificado (un solo firmante) tenga el SHA-256 de la
+  ficha **y** sea el mismo de la app instalada. Cualquier diferencia borra el archivo y dice «La descarga no es una versión
+  válida de Countersign». Si Android aún no deja instalar desde Countersign, lo explica y abre el ajuste «Permitir de esta
+  fuente»; al volver hay que tocar «Instalar». El archivo se vuelve a comprobar justo antes de abrir el instalador de Android
+  (por un `content://` de un `FileProvider` que solo expone `cache/updates/`), que es quien pide la confirmación final.
+- **Restos:** las descargas parciales o viejas se borran al fallar y en el próximo arranque.
+- Android también rechaza por su cuenta un APK firmado con otra llave, así que la comprobación de firma es una segunda barrera.
+  La limitación de siempre sigue en pie ([AMENAZAS](../docs/AMENAZAS.md)): quien controle el dominio no puede instalar una app con
+  otra firma, pero sí podría dejar de publicar versiones nuevas.
+
 ## Tipografías
 
 Roboto (Regular, Medium, Bold) y Roboto Mono (Regular, Bold) están incluidas como archivos
@@ -165,13 +188,14 @@ pendiente» y al tocarla abre la solicitud.
 
 - `lib/protocol/`: codificación estricta, LP, claves, QR, `inputs`, apertura/creación de
   solicitudes y respuestas con lista de valores, `AnsweredIds`.
-- `lib/services/`: canal Kotlin de seguridad, cliente HTTP del Worker, push.
+- `lib/services/`: canal Kotlin de seguridad, cliente HTTP del Worker, push y `update_service.dart` (ficha de versión).
 - `lib/state/`: estado guardado cifrado (emparejamientos activos y pendientes, credenciales)
   y `AppController`.
 - `lib/ui/`: tema único (`theme.dart`), navegación (`shell.dart`) y pantallas Solicitudes,
   Solicitud, Credenciales, PC y Emparejar, más estados reutilizables.
 - `android/app/src/main/kotlin/dev/slimes/countersign/`: `HardwareKeyStore.kt`
-  (`phSig` y clave de credenciales), `SecureStore.kt`, `SecurityChannel.kt`, `MainActivity.kt`.
+  (`phSig` y clave de credenciales), `SecureStore.kt`, `SecurityChannel.kt`, `MainActivity.kt`,
+  `UpdateChannel.kt` y `UpdateVerifier.kt` (descarga y verificación de actualizaciones).
 - `test/`: vectores de `../protocolo/vectores.json` (incluido `pairing`), rechazos, texto
   no confiable, controlador con credenciales y emparejamiento pendiente, pantallas con
   cliente y firma simulados, desbordes al 200 % y pruebas golden.

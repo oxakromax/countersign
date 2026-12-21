@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'l10n/l10n.dart';
 import 'services/push_service.dart';
 import 'state/app_controller.dart';
+import 'state/update_controller.dart';
 import 'ui/request_screen.dart';
 import 'ui/state_load_views.dart';
 import 'ui/shell.dart';
@@ -12,9 +13,12 @@ import 'ui/theme.dart';
 import 'ui/vault_screen.dart';
 
 class CountersignApp extends StatefulWidget {
-  const CountersignApp({super.key, required this.controller});
+  const CountersignApp({super.key, required this.controller, this.updates});
 
   final AppController controller;
+
+  /// Avisos de versión nueva; sin él la app no consulta nada.
+  final UpdateController? updates;
 
   @override
   State<CountersignApp> createState() => _CountersignAppState();
@@ -39,6 +43,10 @@ class _CountersignAppState extends State<CountersignApp>
     });
     _openVaultSubscription = controller.openVaults.listen(_handleOpenVault);
     unawaited(controller.initialize());
+    final updates = widget.updates;
+    if (updates != null) {
+      unawaited(updates.checkOnStart());
+    }
   }
 
   @override
@@ -51,6 +59,13 @@ class _CountersignAppState extends State<CountersignApp>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      final updates = widget.updates;
+      if (updates != null) {
+        updates.installerClosed();
+        unawaited(updates.onResumed());
+      }
+    }
     if (state == AppLifecycleState.resumed &&
         controller.isInitialized &&
         !controller.storageBlocked) {
@@ -127,7 +142,7 @@ class _CountersignAppState extends State<CountersignApp>
           if (controller.stateCorrupt) {
             return CorruptStateView(controller: controller);
           }
-          return MainShell(controller: controller);
+          return MainShell(controller: controller, updates: widget.updates);
         },
       ),
     );

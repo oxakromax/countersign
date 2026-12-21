@@ -6,12 +6,14 @@ import '../l10n/l10n.dart';
 import '../protocol/protocol.dart' show inputTypeSecret;
 import '../services/connectivity_service.dart';
 import '../state/app_controller.dart';
+import '../state/update_controller.dart';
 import '../text/untrusted.dart' show escapeUntrustedReason;
 import 'common.dart';
 import 'full_screen_card.dart';
 import 'pair_screen.dart';
 import 'request_screen.dart';
 import 'state_views.dart';
+import 'update_widgets.dart';
 import 'theme.dart';
 import 'vault_screen.dart';
 
@@ -19,11 +21,13 @@ class HomeScreen extends StatefulWidget {
   const HomeScreen({
     super.key,
     required this.controller,
+    this.updates,
     this.onOpenPc,
     this.connectivity,
   });
 
   final AppController controller;
+  final UpdateController? updates;
   final VoidCallback? onOpenPc;
   final ConnectivityMonitor? connectivity;
 
@@ -242,6 +246,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               ? RepairView(controller: controller)
               : Column(
                   children: [
+                    if (widget.updates != null)
+                      UpdateBanner(updates: widget.updates!),
                     if (controller.offline)
                       Padding(
                         padding: const EdgeInsets.fromLTRB(
