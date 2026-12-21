@@ -158,7 +158,12 @@ class Scenario {
     this.drive,
     this.largeText = false,
     this.size,
+    this.animated = false,
   });
+
+  /// Hay una animación que no termina (un spinner): en vez de esperar a que
+  /// se asiente, se avanza un rato fijo.
+  final bool animated;
 
   /// Tamaño de la ventana; por omisión 1100x720.
   final Size? size;
@@ -207,8 +212,14 @@ void addOthers(Scene scene) {
 
 Widget homeOf(Scene scene) => HomeScreen(controller: scene.controller);
 
+bool settleByPumping = false;
+
 Future<void> settle(WidgetTester tester) async {
   await tester.pump();
+  if (settleByPumping) {
+    await tester.pump(const Duration(milliseconds: 400));
+    return;
+  }
   await tester.pumpAndSettle();
 }
 
@@ -669,6 +680,7 @@ final List<Scenario> scenarios = <Scenario>[
       },
       drive: (tester, scene) => openVaultTab(tester),
       largeText: sync.$1 == 'pendiente',
+      animated: sync.$1 == 'sincronizando',
     ),
   Scenario(
     'boveda_seleccion',
@@ -689,6 +701,63 @@ final List<Scenario> scenarios = <Scenario>[
       await tapKey(tester, 'vault-select-npm-publicar');
     },
   ),
+  Scenario(
+    'boveda_menu_fila',
+    (scene) async {
+      scene.api.entries = someEntries;
+      await connect(
+        scene,
+        onlineStatus(
+          vaultOpen: true,
+          sync: const SyncStatus(state: SyncStatus.ok, pending: 3),
+        ),
+      );
+      return homeOf(scene);
+    },
+    drive: (tester, scene) async {
+      await openVaultTab(tester);
+      await tapKey(tester, 'vault-menu-npm-publicar');
+    },
+  ),
+  Scenario(
+    'dialogo_agregar',
+    (scene) async {
+      scene.api.entries = someEntries;
+      await connect(scene, onlineStatus(vaultOpen: true));
+      return homeOf(scene);
+    },
+    drive: (tester, scene) async {
+      await openVaultTab(tester);
+      await tapKey(tester, 'vault-add-open');
+      await tester.enterText(
+        find.byKey(const ValueKey('vault-name')),
+        'token-de-ejemplo',
+      );
+      await tester.enterText(
+        find.byKey(const ValueKey('vault-value')),
+        'valor-falso-de-ejemplo',
+      );
+      await tester.pump();
+    },
+    largeText: true,
+  ),
+  Scenario(
+    'dialogo_agregar_error',
+    (scene) async {
+      await connect(scene, onlineStatus(vaultOpen: true));
+      return homeOf(scene);
+    },
+    drive: (tester, scene) async {
+      await openVaultTab(tester);
+      await tapKey(tester, 'vault-add-empty');
+      await tester.enterText(
+        find.byKey(const ValueKey('vault-name')),
+        'Nombre Inválido',
+      );
+      await tester.enterText(find.byKey(const ValueKey('vault-value')), 'x');
+      await tapKey(tester, 'vault-add');
+    },
+  ),
   // Diálogos de confirmar borrado.
   Scenario(
     'dialogo_quitar_una',
@@ -705,6 +774,7 @@ final List<Scenario> scenarios = <Scenario>[
     },
     drive: (tester, scene) async {
       await openVaultTab(tester);
+      await tapKey(tester, 'vault-menu-npm-publicar');
       await tapKey(tester, 'vault-remove-npm-publicar');
     },
   ),
@@ -730,6 +800,24 @@ final List<Scenario> scenarios = <Scenario>[
       await tapKey(tester, 'vault-remove-selected');
     },
     largeText: true,
+  ),
+  Scenario(
+    'dialogo_quitar_muchas',
+    (scene) async {
+      scene.api.entries = <VaultEntry>[
+        for (var i = 1; i <= 9; i++)
+          VaultEntry(name: 'entrada-de-ejemplo-$i', type: inputTypeSecret),
+      ];
+      await connect(scene, onlineStatus(vaultOpen: true));
+      return homeOf(scene);
+    },
+    drive: (tester, scene) async {
+      await openVaultTab(tester);
+      for (var i = 1; i <= 9; i++) {
+        await tapKey(tester, 'vault-select-entrada-de-ejemplo-$i');
+      }
+      await tapKey(tester, 'vault-remove-selected');
+    },
   ),
 ];
 
@@ -762,6 +850,8 @@ void main() {
       tester.view.devicePixelRatio = 1.0;
       addTearDown(tester.view.resetPhysicalSize);
       addTearDown(tester.view.resetDevicePixelRatio);
+      settleByPumping = scenario.animated;
+      addTearDown(() => settleByPumping = false);
       for (final variant in variants) {
         if (variant.name == 'texto200' && !scenario.largeText) {
           continue;
@@ -777,7 +867,7 @@ void main() {
           textScale: variant.textScale,
         );
         await scenario.drive?.call(tester, scene);
-        await tester.pumpAndSettle();
+        await settle(tester);
         await expectLater(
           find.byType(MaterialApp),
           matchesGoldenFile('goldens/${scenario.name}_${variant.name}.png'),

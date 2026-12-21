@@ -255,6 +255,8 @@ void main() {
     expect(find.text('npm-token'), findsOneWidget);
     expect(find.text('Secreto'), findsWidgets);
 
+    await tester.tap(find.byKey(const ValueKey('vault-add-open')));
+    await tester.pumpAndSettle();
     await tester.enterText(find.byKey(const ValueKey('vault-name')), 'nueva');
     await tester.enterText(
       find.byKey(const ValueKey('vault-value')),
@@ -270,15 +272,95 @@ void main() {
     expect(api.lastType, inputTypeText);
     expect(api.lastValue, 'valor-oculto');
 
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('vault-menu-npm-token')));
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('vault-remove-npm-token')));
-    await tester.pump();
+    await tester.pumpAndSettle();
     expect(find.text('¿Quitar «npm-token» de la bóveda?'), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('remove-confirm')));
-    await tester.pump();
-    await tester.pump();
+    await tester.pumpAndSettle();
     expect(api.lastRemoved, ['npm-token']);
     expect(find.text('npm-token'), findsNothing);
     expect(find.text('Entrada quitada de la bóveda.'), findsOneWidget);
+    await disposeHome(tester);
+  });
+
+  testWidgets('agregar: el valor va oculto y se borra al cancelar', (
+    tester,
+  ) async {
+    final api = FakeAgentApi();
+    api.statusValue = const AgentStatus(
+      vaultOpen: true,
+      remembered: 0,
+      saved: <String>[],
+    );
+    api.entries = <VaultEntry>[
+      const VaultEntry(name: 'uno', type: inputTypeSecret),
+    ];
+    final controller = CsignController(api: api);
+    addTearDown(controller.dispose);
+    controller.handleWatchMessage(WatchStatusEvent(api.statusValue));
+    await pumpHome(tester, controller);
+    await tester.pump();
+    await goToSection(tester, 'Bóveda');
+
+    await tester.tap(find.byKey(const ValueKey('vault-add-open')));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const ValueKey('vault-name')), 'nueva');
+    await tester.enterText(
+      find.byKey(const ValueKey('vault-value')),
+      'valor-secreto',
+    );
+    final value = tester.widget<TextField>(
+      find.byKey(const ValueKey('vault-value')),
+    );
+    expect(value.obscureText, isTrue);
+    final valueController = value.controller!;
+    expect(valueController.text, 'valor-secreto');
+
+    await tester.tap(find.byKey(const ValueKey('vault-add-cancel')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('vault-value')), findsNothing);
+    expect(valueController.text, isEmpty);
+    expect(api.calls.contains('vault_add'), isFalse);
+    await disposeHome(tester);
+  });
+
+  testWidgets('quitar varias lista hasta 6 nombres y resume el resto', (
+    tester,
+  ) async {
+    final api = FakeAgentApi();
+    api.statusValue = const AgentStatus(
+      vaultOpen: true,
+      remembered: 0,
+      saved: <String>[],
+    );
+    api.entries = <VaultEntry>[
+      for (var i = 1; i <= 8; i++)
+        VaultEntry(name: 'entrada-$i', type: inputTypeSecret),
+    ];
+    final controller = CsignController(api: api);
+    addTearDown(controller.dispose);
+    controller.handleWatchMessage(WatchStatusEvent(api.statusValue));
+    await pumpHome(tester, controller);
+    await tester.pump();
+    await goToSection(tester, 'Bóveda');
+    await tester.pumpAndSettle();
+    for (var i = 1; i <= 8; i++) {
+      await tester.tap(find.byKey(ValueKey('vault-select-entrada-$i')));
+    }
+    await tester.pump();
+    // La selección reemplaza la cabecera.
+    expect(find.byKey(const ValueKey('vault-add-open')), findsNothing);
+    expect(find.text('8 elegidas'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('vault-remove-selected')));
+    await tester.pumpAndSettle();
+    expect(find.text('y 2 más'), findsOneWidget);
+    expect(find.text('entrada-6'), findsWidgets);
+    await tester.tap(find.byKey(const ValueKey('remove-cancel')));
+    await tester.pumpAndSettle();
+    expect(api.calls.contains('vault_remove'), isFalse);
     await disposeHome(tester);
   });
 
@@ -297,6 +379,8 @@ void main() {
     await pumpHome(tester, controller);
     await tester.pump();
     await goToSection(tester, 'Bóveda');
+    await tester.tap(find.byKey(const ValueKey('vault-add-empty')));
+    await tester.pumpAndSettle();
 
     await tester.enterText(
       find.byKey(const ValueKey('vault-name')),

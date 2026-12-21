@@ -244,17 +244,9 @@
   "vaultEntriesTitle": "Entradas de la bóveda",
   "vaultRefreshTooltip": "Actualizar",
   "vaultEmptyTitle": "La bóveda no tiene entradas.",
-  "vaultEmptyDetail": "Agrega una abajo para usarla en las solicitudes.",
+  "vaultEmptyDetail": "Agrega una para usarla en las solicitudes.",
   "vaultTypeSecret": "Secreto",
   "vaultTypeText": "Texto",
-  "vaultRemoveTooltip": "Quitar {name}",
-  "@vaultRemoveTooltip": {
-    "placeholders": {
-      "name": {
-        "type": "String"
-      }
-    }
-  },
   "vaultAddTitle": "Agregar a la bóveda",
   "vaultNameLabel": "Nombre",
   "vaultNameHelper": "Minúsculas, números, puntos, guiones y guion bajo.",
@@ -374,5 +366,22 @@
   },
   "requestsAsksPermission": "Pide permiso, sin comando",
   "requestsChoose": "Elige una solicitud",
-  "requestsChooseDetail": "Aquí verás quién la pide, el comando completo y la carpeta."
+  "requestsChooseDetail": "Aquí verás quién la pide, el comando completo y la carpeta.",
+  "vaultAddEntryButton": "Agregar entrada",
+  "vaultRemoveMore": "y {count} más",
+  "@vaultRemoveMore": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "vaultMoreTooltip": "Más acciones de {name}",
+  "@vaultMoreTooltip": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  }
 }

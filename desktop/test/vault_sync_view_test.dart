@@ -25,7 +25,10 @@ void main() {
   Future<void> tell(WidgetTester tester, SyncStatus? sync) async {
     api.statusValue = status(sync);
     controller.handleWatchMessage(WatchStatusEvent(api.statusValue));
-    await tester.pumpAndSettle();
+    // Con «Sincronizando» hay un spinner que no termina: no se espera a que
+    // se asiente.
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
   }
 
   Future<void> open(WidgetTester tester, SyncStatus? sync) async {
@@ -57,7 +60,11 @@ void main() {
   ) async {
     await open(tester, null);
     expect(key('vault-sync'), findsNothing);
+    await tap(tester, 'vault-menu-a');
+    expect(key('vault-remove-a'), findsOneWidget);
     expect(key('vault-send-a'), findsNothing);
+    await tester.tapAt(Offset.zero);
+    await tester.pumpAndSettle();
     await tap(tester, 'vault-select-a');
     expect(key('vault-send-selected'), findsNothing);
     expect(key('vault-remove-selected'), findsOneWidget);
@@ -68,9 +75,14 @@ void main() {
     expect(find.textContaining('abre Countersign en el celular'), findsOne);
     await tell(tester, const SyncStatus(state: SyncStatus.ok, pending: 1));
     expect(find.text('Falta enviar 1 cambio al celular'), findsOne);
-    expect(find.text('Secreto · Enviada al celular'), findsOne);
-    expect(find.text('Secreto · Por enviar al celular'), findsOne);
+    expect(find.text('Enviada al celular'), findsOne);
+    expect(find.text('Por enviar al celular'), findsOne);
+    expect(find.text('No cabe en un envío al celular'), findsOne);
+    await tap(tester, 'vault-menu-c');
+    expect(key('vault-remove-c'), findsOneWidget);
     expect(key('vault-send-c'), findsNothing);
+    await tester.tapAt(Offset.zero);
+    await tester.pumpAndSettle();
     await tap(tester, 'vault-sync-now');
     expect(api.calls, contains('sync'));
 
@@ -107,6 +119,7 @@ void main() {
     await tap(tester, 'vault-select-c');
     await tap(tester, 'vault-send-selected');
     expect(api.lastSent, ['a']);
+    await tap(tester, 'vault-menu-b');
     await tap(tester, 'vault-send-b');
     expect(api.lastSent, ['b']);
   });

@@ -5,6 +5,7 @@ import '../l10n/l10n.dart';
 import '../state/csign_controller.dart';
 import 'common.dart';
 import 'theme.dart';
+import 'vault_add_dialog.dart';
 import 'vault_closed_view.dart';
 
 class VaultView extends StatefulWidget {
@@ -20,26 +21,12 @@ class VaultView extends StatefulWidget {
 }
 
 class _VaultViewState extends State<VaultView> {
-  static final RegExp _namePattern = RegExp(r'^[a-z0-9][a-z0-9._-]{0,63}$');
+  /// Cuántos nombres lista el diálogo de quitar antes de resumir con «y N más».
+  static const int _maxListedNames = 6;
 
-  final TextEditingController _nameController = TextEditingController();
-  final TextEditingController _valueController = TextEditingController();
-  String _type = inputTypeSecret;
-  String? _nameError;
-  String? _error;
-  bool _busy = false;
   final Set<String> _selected = <String>{};
 
   CsignController get controller => widget.controller;
-
-  @override
-  void dispose() {
-    _nameController.clear();
-    _valueController.clear();
-    _nameController.dispose();
-    _valueController.dispose();
-    super.dispose();
-  }
 
   Future<void> _refresh() async {
     try {
@@ -51,44 +38,11 @@ class _VaultViewState extends State<VaultView> {
     }
   }
 
-  Future<void> _add() async {
-    if (_busy) {
-      return;
-    }
-    final name = _nameController.text.trim();
-    final value = _valueController.text;
-    final nameValid = _namePattern.hasMatch(name);
-    if (!nameValid || value.isEmpty) {
-      setState(() {
-        _nameError = nameValid ? null : context.l10n.vaultNameError;
-        _error = value.isEmpty ? context.l10n.vaultValueEmpty : null;
-      });
-      return;
-    }
-    // El valor no se conserva en el campo después de enviarlo.
-    _valueController.clear();
-    setState(() {
-      _busy = true;
-      _nameError = null;
-      _error = null;
-    });
-    try {
-      await controller.addEntry(name: name, type: _type, value: value);
-      if (mounted) {
-        _nameController.clear();
-        _valueController.clear();
-        setState(() {
-          _busy = false;
-        });
-        _showMessage(context.l10n.vaultEntryAdded);
-      }
-    } on Object catch (error) {
-      if (mounted) {
-        setState(() {
-          _busy = false;
-          _error = agentErrorMessage(error, context.l10n);
-        });
-      }
+  Future<void> _openAdd() async {
+    final l10n = context.l10n;
+    final added = await showAddEntryDialog(context, controller);
+    if (added && mounted) {
+      _showMessage(l10n.vaultEntryAdded);
     }
   }
 
@@ -98,6 +52,7 @@ class _VaultViewState extends State<VaultView> {
     final onPhone = (controller.status.sync?.active ?? false)
         ? chosen.where((entry) => entry.onPhone)
         : const <VaultEntry>[];
+    final listed = chosen.take(_maxListedNames).toList();
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
@@ -107,30 +62,39 @@ class _VaultViewState extends State<VaultView> {
               ? l10n.vaultRemoveTitle(escapeUntrusted(chosen.single.name))
               : l10n.vaultRemoveManyTitle(chosen.length),
         ),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            if (chosen.length > 1) ...[
-              Text(
-                chosen.map((entry) => escapeUntrusted(entry.name)).join(', '),
-                style: CsType.monoBody,
-              ),
-              const SizedBox(height: CsSpace.s12),
-            ],
-            Text(l10n.vaultRemoveBody),
-            if (onPhone.isNotEmpty) ...[
-              const SizedBox(height: CsSpace.s12),
-              Text(
-                l10n.vaultRemoveOnPhone(
-                  onPhone
-                      .map((entry) => escapeUntrusted(entry.name))
-                      .join(', '),
+        content: SizedBox(
+          width: CsSpace.dialogWidth,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (chosen.length > 1) ...[
+                for (final entry in listed)
+                  UntrustedText(
+                    entry.name,
+                    style: CsType.body.copyWith(color: colors.text),
+                  ),
+                if (chosen.length > listed.length)
+                  Text(
+                    l10n.vaultRemoveMore(chosen.length - listed.length),
+                    style: CsType.body.copyWith(color: colors.secondary),
+                  ),
+                const SizedBox(height: CsSpace.s12),
+              ],
+              Text(l10n.vaultRemoveBody),
+              if (onPhone.isNotEmpty) ...[
+                const SizedBox(height: CsSpace.s12),
+                Text(
+                  l10n.vaultRemoveOnPhone(
+                    onPhone
+                        .map((entry) => escapeUntrusted(entry.name))
+                        .join(', '),
+                  ),
+                  key: const ValueKey('remove-on-phone'),
                 ),
-                key: const ValueKey('remove-on-phone'),
-              ),
+              ],
             ],
-          ],
+          ),
         ),
         actions: [
           TextButton(
@@ -138,13 +102,9 @@ class _VaultViewState extends State<VaultView> {
             onPressed: () => Navigator.of(dialogContext).pop(false),
             child: Text(l10n.vaultCancel),
           ),
-          FilledButton(
+          TextButton(
             key: const ValueKey('remove-confirm'),
-            style: FilledButton.styleFrom(
-              backgroundColor: colors.bad,
-              foregroundColor: colors.surface,
-              side: BorderSide(color: colors.bad),
-            ),
+            style: TextButton.styleFrom(foregroundColor: colors.bad),
             onPressed: () => Navigator.of(dialogContext).pop(true),
             child: Text(l10n.vaultRemoveConfirm),
           ),
@@ -186,94 +146,220 @@ class _VaultViewState extends State<VaultView> {
     }
   }
 
-  Widget _syncLine(BuildContext context, SyncStatus sync) {
+  /// Cómo va la sincronización: lo que requiere atención va en franja ámbar y
+  /// «Sincronizar ahora» solo aparece si hay algo que sincronizar.
+  Widget _syncSection(BuildContext context, SyncStatus sync) {
     final l10n = context.l10n;
     final colors = CsColors.of(context);
     final syncing = sync.state == SyncStatus.syncing;
-    final (icon, text) = switch (sync) {
-      SyncStatus(state: SyncStatus.waiting) => (
-        Icons.phonelink_lock,
-        l10n.vaultSyncWaiting,
+    final needsAttention =
+        sync.state == SyncStatus.waiting || sync.state == SyncStatus.error;
+    final upToDate = sync.state == SyncStatus.ok && sync.pending == 0;
+    final text = switch (sync) {
+      SyncStatus(state: SyncStatus.waiting) => l10n.vaultSyncWaiting,
+      SyncStatus(state: SyncStatus.syncing) => l10n.vaultSyncing,
+      SyncStatus(state: SyncStatus.error) => l10n.vaultSyncError,
+      SyncStatus(:final pending) when pending > 0 => l10n.vaultSyncPending(
+        pending,
       ),
-      SyncStatus(state: SyncStatus.syncing) => (Icons.sync, l10n.vaultSyncing),
-      SyncStatus(state: SyncStatus.error) => (
-        Icons.sync_problem,
-        l10n.vaultSyncError,
-      ),
-      SyncStatus(:final pending) when pending > 0 => (
-        Icons.sync,
-        l10n.vaultSyncPending(pending),
-      ),
-      _ => (Icons.check, l10n.vaultSyncOk),
+      _ => l10n.vaultSyncOk,
     };
-    return Row(
+    final Widget leading = syncing
+        ? const SizedBox(
+            width: 16,
+            height: 16,
+            child: CircularProgressIndicator(strokeWidth: 2),
+          )
+        : Icon(
+            switch (sync.state) {
+              SyncStatus.waiting => Icons.phonelink_lock,
+              SyncStatus.error => Icons.sync_problem,
+              _ => upToDate ? Icons.check : Icons.sync,
+            },
+            size: 20,
+            color: needsAttention ? colors.warningText : colors.secondary,
+          );
+    final button = upToDate
+        ? null
+        : TextButton(
+            key: const ValueKey('vault-sync-now'),
+            onPressed: syncing ? null : () => _run(controller.syncNow),
+            child: Text(l10n.vaultSyncNow),
+          );
+    final row = Row(
       key: const ValueKey('vault-sync'),
       children: [
-        Icon(
-          icon,
-          size: 20,
-          color: sync.state == SyncStatus.error ? colors.bad : colors.secondary,
-        ),
+        leading,
         const SizedBox(width: CsSpace.s8),
         Expanded(
           child: Text(
             text,
-            style: CsType.secondary.copyWith(color: colors.secondary),
+            style: CsType.secondary.copyWith(
+              color: needsAttention ? colors.warningText : colors.secondary,
+            ),
           ),
         ),
-        TextButton(
-          key: const ValueKey('vault-sync-now'),
-          onPressed: syncing ? null : () => _run(controller.syncNow),
-          child: Text(l10n.vaultSyncNow),
-        ),
+        ?button,
       ],
+    );
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(
+        CsSpace.screenPadding,
+        0,
+        CsSpace.screenPadding,
+        CsSpace.s8,
+      ),
+      child: needsAttention
+          ? Container(
+              padding: const EdgeInsets.symmetric(
+                horizontal: CsSpace.s12,
+                vertical: CsSpace.s4,
+              ),
+              decoration: BoxDecoration(
+                color: colors.warningBackground,
+                border: Border.all(color: colors.warningBorder),
+                borderRadius: BorderRadius.circular(CsSpace.radiusSmall),
+              ),
+              child: row,
+            )
+          : row,
     );
   }
 
-  Widget _selectionBar(BuildContext context, List<VaultEntry> chosen) {
+  /// La cabecera: título y acciones, o la selección en su lugar.
+  Widget _header(BuildContext context, List<VaultEntry> chosen, bool empty) {
     final l10n = context.l10n;
+    final colors = CsColors.of(context);
+    if (chosen.isEmpty) {
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(
+          CsSpace.screenPadding,
+          CsSpace.s8,
+          CsSpace.screenPadding,
+          CsSpace.s8,
+        ),
+        child: Row(
+          children: [
+            Expanded(
+              child: Text(
+                l10n.vaultEntriesTitle,
+                style: CsType.cardHeading.copyWith(color: colors.text),
+              ),
+            ),
+            IconButton(
+              key: const ValueKey('vault-refresh'),
+              icon: const Icon(Icons.refresh),
+              tooltip: l10n.vaultRefreshTooltip,
+              onPressed: controller.vaultBusy ? null : _refresh,
+            ),
+            if (!empty) ...[
+              const SizedBox(width: CsSpace.s8),
+              FilledButton.icon(
+                key: const ValueKey('vault-add-open'),
+                onPressed: _openAdd,
+                icon: const Icon(Icons.add),
+                label: Text(l10n.vaultAddButton),
+              ),
+            ],
+          ],
+        ),
+      );
+    }
     final sendable = chosen.where((entry) => entry.canSend).toList();
-    return Wrap(
+    return Padding(
       key: const ValueKey('vault-selection'),
+      padding: const EdgeInsets.fromLTRB(
+        CsSpace.s12,
+        CsSpace.s8,
+        CsSpace.screenPadding,
+        CsSpace.s8,
+      ),
+      child: Row(
+        children: [
+          IconButton(
+            key: const ValueKey('vault-selection-clear'),
+            icon: const Icon(Icons.close),
+            tooltip: l10n.vaultSelectionClear,
+            onPressed: () => setState(_selected.clear),
+          ),
+          const SizedBox(width: CsSpace.s4),
+          Expanded(
+            child: Text(
+              l10n.vaultSelected(chosen.length),
+              style: CsType.cardHeading.copyWith(color: colors.text),
+            ),
+          ),
+          Flexible(
+            child: Wrap(
+              alignment: WrapAlignment.end,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: CsSpace.s8,
+              children: [
+                if (controller.status.sync != null)
+                  TextButton.icon(
+                    key: const ValueKey('vault-send-selected'),
+                    onPressed: sendable.isEmpty ? null : () => _send(sendable),
+                    icon: const Icon(Icons.send_to_mobile),
+                    label: Text(l10n.vaultSend),
+                  ),
+                TextButton.icon(
+                  key: const ValueKey('vault-remove-selected'),
+                  style: TextButton.styleFrom(foregroundColor: colors.bad),
+                  onPressed: () => _confirmRemove(chosen),
+                  icon: const Icon(Icons.delete_outline),
+                  label: Text(l10n.vaultRemoveConfirm),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// Segunda línea de la fila: el tipo y, si hay celular, cómo va el envío.
+  Widget _entryDetail(BuildContext context, VaultEntry entry) {
+    final l10n = context.l10n;
+    final colors = CsColors.of(context);
+    final type = entry.isSecret ? l10n.vaultTypeSecret : l10n.vaultTypeText;
+    final secondary = CsType.secondary.copyWith(color: colors.secondary);
+    if (!(controller.status.sync?.active ?? false)) {
+      return Text(type, style: secondary);
+    }
+    final Widget state;
+    if (entry.onPhone) {
+      state = Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(Icons.check, size: 16, color: colors.secondary),
+          const SizedBox(width: CsSpace.s4),
+          Flexible(child: Text(l10n.vaultEntryOnPhone, style: secondary)),
+        ],
+      );
+    } else if (entry.canSend) {
+      state = _Badge(
+        text: l10n.vaultEntryPending,
+        background: colors.selection,
+        foreground: colors.primary,
+        border: colors.selection,
+      );
+    } else {
+      state = _Badge(
+        text: l10n.vaultEntryTooLong,
+        background: colors.warningBackground,
+        foreground: colors.warningText,
+        border: colors.warningBorder,
+      );
+    }
+    return Wrap(
       crossAxisAlignment: WrapCrossAlignment.center,
       spacing: CsSpace.s8,
+      runSpacing: CsSpace.s4,
       children: [
-        IconButton(
-          key: const ValueKey('vault-selection-clear'),
-          icon: const Icon(Icons.close),
-          tooltip: l10n.vaultSelectionClear,
-          onPressed: () => setState(_selected.clear),
-        ),
-        Text(l10n.vaultSelected(chosen.length)),
-        if (controller.status.sync != null)
-          TextButton.icon(
-            key: const ValueKey('vault-send-selected'),
-            onPressed: sendable.isEmpty ? null : () => _send(sendable),
-            icon: const Icon(Icons.send_to_mobile),
-            label: Text(l10n.vaultSend),
-          ),
-        TextButton.icon(
-          key: const ValueKey('vault-remove-selected'),
-          onPressed: () => _confirmRemove(chosen),
-          icon: const Icon(Icons.delete_outline),
-          label: Text(l10n.vaultRemoveConfirm),
-        ),
+        Text(type, style: secondary),
+        state,
       ],
     );
-  }
-
-  String _entryDetail(BuildContext context, VaultEntry entry) {
-    final l10n = context.l10n;
-    final type = entry.isSecret ? l10n.vaultTypeSecret : l10n.vaultTypeText;
-    if (!(controller.status.sync?.active ?? false)) {
-      return type;
-    }
-    final state = entry.onPhone
-        ? l10n.vaultEntryOnPhone
-        : entry.canSend
-        ? l10n.vaultEntryPending
-        : l10n.vaultEntryTooLong;
-    return '$type · $state';
   }
 
   void _showMessage(String text) {
@@ -282,228 +368,179 @@ class _VaultViewState extends State<VaultView> {
       ..showSnackBar(SnackBar(content: Text(text)));
   }
 
+  Widget _row(BuildContext context, VaultEntry entry, SyncStatus? sync) {
+    final colors = CsColors.of(context);
+    final l10n = context.l10n;
+    final iconSize = MediaQuery.textScalerOf(context)
+        .clamp(maxScaleFactor: 1.5)
+        .scale(20);
+    return Padding(
+      padding: const EdgeInsets.only(bottom: CsSpace.s8),
+      child: CsCard(
+        key: ValueKey('vault-entry-${entry.name}'),
+        padding: const EdgeInsets.fromLTRB(
+          CsSpace.s4,
+          CsSpace.s8,
+          CsSpace.s4,
+          CsSpace.s8,
+        ),
+        child: Row(
+          children: [
+            Checkbox(
+              key: ValueKey('vault-select-${entry.name}'),
+              value: _selected.contains(entry.name),
+              semanticLabel: l10n.vaultSelectTooltip(
+                escapeUntrusted(entry.name),
+              ),
+              onChanged: (value) => setState(() {
+                if (value ?? false) {
+                  _selected.add(entry.name);
+                } else {
+                  _selected.remove(entry.name);
+                }
+              }),
+            ),
+            Icon(
+              entry.isSecret ? Icons.key_outlined : Icons.notes_outlined,
+              size: iconSize,
+              color: colors.primary,
+            ),
+            const SizedBox(width: CsSpace.s12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  UntrustedText(
+                    entry.name,
+                    style: CsType.rowTitle.copyWith(color: colors.text),
+                  ),
+                  _entryDetail(context, entry),
+                ],
+              ),
+            ),
+            PopupMenuButton<String>(
+              key: ValueKey('vault-menu-${entry.name}'),
+              tooltip: l10n.vaultMoreTooltip(escapeUntrusted(entry.name)),
+              icon: const Icon(Icons.more_vert),
+              onSelected: (action) {
+                if (action == 'send') {
+                  _send([entry]);
+                } else {
+                  _confirmRemove([entry]);
+                }
+              },
+              itemBuilder: (context) => [
+                if (sync != null && entry.canSend)
+                  PopupMenuItem<String>(
+                    key: ValueKey('vault-send-${entry.name}'),
+                    value: 'send',
+                    child: Text(l10n.vaultSend),
+                  ),
+                PopupMenuItem<String>(
+                  key: ValueKey('vault-remove-${entry.name}'),
+                  value: 'remove',
+                  child: Text(
+                    l10n.vaultRemoveConfirm,
+                    style: TextStyle(color: colors.bad),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
       listenable: controller,
       builder: (context, _) {
-        final colors = CsColors.of(context);
         if (!controller.vaultOpen) {
           return VaultClosedView(
             controller: controller,
             focusTicket: widget.focusTicket,
           );
         }
+        final l10n = context.l10n;
         final entries = controller.entries;
         final sync = controller.status.sync;
+        // Lo que ya no existe (quitado desde el celular) sale de la selección.
+        _selected.retainAll(entries.map((entry) => entry.name));
         final chosen = entries
             .where((entry) => _selected.contains(entry.name))
             .toList(growable: false);
-        return ListView(
-          padding: const EdgeInsets.fromLTRB(
-            CsSpace.screenPadding,
-            CsSpace.s12,
-            CsSpace.screenPadding,
-            CsSpace.s24,
-          ),
+        return Column(
           children: [
-            Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    context.l10n.vaultEntriesTitle,
-                    style: CsType.cardHeading.copyWith(color: colors.text),
-                  ),
+            _header(context, chosen, entries.isEmpty),
+            if (sync != null) _syncSection(context, sync),
+            Expanded(
+              child: ReadingList(
+                padding: const EdgeInsets.fromLTRB(
+                  CsSpace.screenPadding,
+                  CsSpace.s4,
+                  CsSpace.screenPadding,
+                  CsSpace.s24,
                 ),
-                IconButton(
-                  key: const ValueKey('vault-refresh'),
-                  icon: const Icon(Icons.refresh),
-                  tooltip: context.l10n.vaultRefreshTooltip,
-                  onPressed: controller.vaultBusy ? null : _refresh,
-                ),
-              ],
-            ),
-            if (sync != null) _syncLine(context, sync),
-            if (chosen.isNotEmpty) _selectionBar(context, chosen),
-            const SizedBox(height: CsSpace.s8),
-            if (entries.isEmpty)
-              CsCard(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(context.l10n.vaultEmptyTitle),
-                    const SizedBox(height: CsSpace.s4),
-                    Text(
-                      context.l10n.vaultEmptyDetail,
-                      style: CsType.secondary,
-                    ),
-                  ],
-                ),
-              )
-            else
-              for (final entry in entries)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: CsSpace.s10),
-                  child: CsCard(
-                    key: ValueKey('vault-entry-${entry.name}'),
-                    padding: const EdgeInsets.fromLTRB(
-                      CsSpace.s4,
-                      CsSpace.s8,
-                      CsSpace.s4,
-                      CsSpace.s8,
-                    ),
-                    child: Row(
-                      children: [
-                        Checkbox(
-                          key: ValueKey('vault-select-${entry.name}'),
-                          value: _selected.contains(entry.name),
-                          semanticLabel: context.l10n.vaultSelectTooltip(
-                            escapeUntrusted(entry.name),
-                          ),
-                          onChanged: (value) => setState(() {
-                            if (value ?? false) {
-                              _selected.add(entry.name);
-                            } else {
-                              _selected.remove(entry.name);
-                            }
-                          }),
-                        ),
-                        Icon(
-                          entry.isSecret
-                              ? Icons.key_outlined
-                              : Icons.notes_outlined,
-                          size: 20,
-                          color: colors.primary,
-                        ),
-                        const SizedBox(width: CsSpace.s10),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              UntrustedText(
-                                entry.name,
-                                style: CsType.monoBody.copyWith(
-                                  color: colors.text,
-                                ),
-                              ),
-                              Text(
-                                _entryDetail(context, entry),
-                                style: CsType.secondary.copyWith(
-                                  color: colors.secondary,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                        if (sync != null && entry.canSend)
-                          IconButton(
-                            key: ValueKey('vault-send-${entry.name}'),
-                            icon: const Icon(Icons.send_to_mobile),
-                            tooltip: context.l10n.vaultSend,
-                            onPressed: () => _send([entry]),
-                          ),
-                        IconButton(
-                          key: ValueKey('vault-remove-${entry.name}'),
-                          icon: const Icon(Icons.delete_outline),
-                          tooltip: context.l10n.vaultRemoveTooltip(
-                            escapeUntrusted(entry.name),
-                          ),
-                          onPressed: () => _confirmRemove([entry]),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-            const SizedBox(height: CsSpace.s18),
-            CsCard(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Text(
-                    context.l10n.vaultAddTitle,
-                    style: CsType.cardHeading.copyWith(color: colors.text),
-                  ),
-                  const SizedBox(height: CsSpace.s12),
-                  TextField(
-                    key: const ValueKey('vault-name'),
-                    controller: _nameController,
-                    enabled: !_busy,
-                    autocorrect: false,
-                    enableSuggestions: false,
-                    decoration: InputDecoration(
-                      labelText: context.l10n.vaultNameLabel,
-                      helperText: context.l10n.vaultNameHelper,
-                      errorText: _nameError,
-                    ),
-                  ),
-                  const SizedBox(height: CsSpace.s14),
-                  Text(
-                    context.l10n.vaultTypeLabel,
-                    style: CsType.label.copyWith(color: colors.secondary),
-                  ),
-                  const SizedBox(height: CsSpace.s6),
-                  SegmentedButton<String>(
-                    key: const ValueKey('vault-type'),
-                    segments: <ButtonSegment<String>>[
-                      ButtonSegment<String>(
-                        value: inputTypeSecret,
-                        label: Text(context.l10n.vaultTypeSecret),
-                        icon: const Icon(Icons.key_outlined),
+                  if (entries.isEmpty)
+                    EmptyState(
+                      icon: Icons.key_outlined,
+                      title: l10n.vaultEmptyTitle,
+                      detail: l10n.vaultEmptyDetail,
+                      action: FilledButton(
+                        key: const ValueKey('vault-add-empty'),
+                        onPressed: _openAdd,
+                        child: Text(l10n.vaultAddEntryButton),
                       ),
-                      ButtonSegment<String>(
-                        value: inputTypeText,
-                        label: Text(context.l10n.vaultTypeText),
-                        icon: const Icon(Icons.notes_outlined),
-                      ),
-                    ],
-                    selected: <String>{_type},
-                    onSelectionChanged: _busy
-                        ? null
-                        : (selection) {
-                            if (selection.isNotEmpty) {
-                              setState(() {
-                                _type = selection.first;
-                              });
-                            }
-                          },
-                  ),
-                  const SizedBox(height: CsSpace.s14),
-                  TextField(
-                    key: const ValueKey('vault-value'),
-                    controller: _valueController,
-                    obscureText: true,
-                    enabled: !_busy,
-                    autocorrect: false,
-                    enableSuggestions: false,
-                    decoration: InputDecoration(
-                      labelText: context.l10n.vaultValueLabel,
-                      helperText: context.l10n.vaultValueHelper,
-                    ),
-                  ),
-                  if (_error != null) ...[
-                    const SizedBox(height: CsSpace.s10),
-                    Text(
-                      _error!,
-                      key: const ValueKey('vault-error'),
-                      style: CsType.secondary.copyWith(color: colors.bad),
-                    ),
-                  ],
-                  const SizedBox(height: CsSpace.s16),
-                  FilledButton(
-                    key: const ValueKey('vault-add'),
-                    onPressed: _busy ? null : _add,
-                    child: Text(
-                      _busy
-                          ? context.l10n.vaultAdding
-                          : context.l10n.vaultAddButton,
-                    ),
-                  ),
+                    )
+                  else
+                    for (final entry in entries) _row(context, entry, sync),
                 ],
               ),
             ),
           ],
         );
       },
+    );
+  }
+}
+
+/// Etiqueta chica con borde, para el estado de envío de una entrada.
+class _Badge extends StatelessWidget {
+  const _Badge({
+    required this.text,
+    required this.background,
+    required this.foreground,
+    required this.border,
+  });
+
+  final String text;
+  final Color background;
+  final Color foreground;
+  final Color border;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(
+        horizontal: CsSpace.s8,
+        vertical: CsSpace.s2,
+      ),
+      decoration: BoxDecoration(
+        color: background,
+        border: Border.all(color: border),
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: Text(
+        text,
+        style: CsType.secondary.copyWith(
+          fontSize: 12,
+          fontWeight: FontWeight.w500,
+          color: foreground,
+        ),
+      ),
     );
   }
 }

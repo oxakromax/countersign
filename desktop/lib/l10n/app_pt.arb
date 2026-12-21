@@ -136,10 +136,9 @@
   "vaultEntriesTitle": "Entradas do cofre",
   "vaultRefreshTooltip": "Atualizar",
   "vaultEmptyTitle": "O cofre não tem entradas.",
-  "vaultEmptyDetail": "Adicione uma abaixo para usá-la nas solicitações.",
+  "vaultEmptyDetail": "Adicione uma para usá-la nas solicitações.",
   "vaultTypeSecret": "Segredo",
   "vaultTypeText": "Texto",
-  "vaultRemoveTooltip": "Remover {name}",
   "vaultAddTitle": "Adicionar ao cofre",
   "vaultNameLabel": "Nome",
   "vaultNameHelper": "Letras minúsculas, números, pontos, hífens e sublinhado.",
@@ -252,5 +251,22 @@
   },
   "requestsAsksPermission": "Pede permissão, sem comando",
   "requestsChoose": "Escolha uma solicitação",
-  "requestsChooseDetail": "Aqui você verá quem pede, o comando completo e a pasta."
+  "requestsChooseDetail": "Aqui você verá quem pede, o comando completo e a pasta.",
+  "vaultAddEntryButton": "Adicionar entrada",
+  "vaultRemoveMore": "e mais {count}",
+  "@vaultRemoveMore": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "vaultMoreTooltip": "Mais ações de {name}",
+  "@vaultMoreTooltip": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  }
 }

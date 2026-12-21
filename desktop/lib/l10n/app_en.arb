@@ -136,10 +136,9 @@
   "vaultEntriesTitle": "Vault entries",
   "vaultRefreshTooltip": "Refresh",
   "vaultEmptyTitle": "The vault has no entries.",
-  "vaultEmptyDetail": "Add one below to use it in requests.",
+  "vaultEmptyDetail": "Add one to use it in requests.",
   "vaultTypeSecret": "Secret",
   "vaultTypeText": "Text",
-  "vaultRemoveTooltip": "Remove {name}",
   "vaultAddTitle": "Add to the vault",
   "vaultNameLabel": "Name",
   "vaultNameHelper": "Lowercase letters, numbers, periods, hyphens and underscores.",
@@ -252,5 +251,22 @@
   },
   "requestsAsksPermission": "Asks for permission, no command",
   "requestsChoose": "Choose a request",
-  "requestsChooseDetail": "You will see who is asking, the full command and the folder here."
+  "requestsChooseDetail": "You will see who is asking, the full command and the folder here.",
+  "vaultAddEntryButton": "Add entry",
+  "vaultRemoveMore": "and {count} more",
+  "@vaultRemoveMore": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "vaultMoreTooltip": "More actions for {name}",
+  "@vaultMoreTooltip": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  }
 }
