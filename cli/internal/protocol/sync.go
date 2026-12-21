@@ -8,6 +8,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/json"
+	"slices"
 	"strconv"
 	"unicode/utf8"
 )
@@ -20,6 +21,16 @@ const (
 	// SyncFromPC and SyncFromPhone are the two directions of vault sync.
 	SyncFromPC    = "pc"
 	SyncFromPhone = "phone"
+
+	// MaxCatalog is the most entries a phone catalog may list. 200 entries of
+	// the longest shape still fit in one sync box.
+	MaxCatalog = 200
+	// CatalogAutoNone means the credential has no automatic rule that would
+	// answer now; CatalogAutoForever, a rule without expiry. Any other
+	// CatalogEntry.Auto is the rule's expiry in Unix milliseconds.
+	CatalogAutoNone    = 0
+	CatalogAutoForever = -1
+	maxCatalogAuto     = 1 << 53 // what a JSON number carries exactly
 )
 
 // SyncMessage is what the Worker stores and forwards: one batch of vault
@@ -39,6 +50,14 @@ type SyncOp struct {
 	Value string `json:"-"`
 }
 
+// CatalogEntry says that the phone has a credential of this name and type, and
+// whether an automatic rule would answer for it. Never the value.
+type CatalogEntry struct {
+	Name string `json:"name"`
+	Type string `json:"type"`
+	Auto int64  `json:"auto"`
+}
+
 type syncBody struct {
 	V     int      `json:"v"`
 	Seq   int64    `json:"seq"`
@@ -49,6 +68,9 @@ type syncBody struct {
 	Eph   string   `json:"eph"`
 	Nonce string   `json:"nonce"`
 	CT    string   `json:"ct"`
+	// Cat is optional and only in messages from the phone. A decoder that does
+	// not know it ignores it; the signature and the box cover its bytes.
+	Cat *[]CatalogEntry `json:"cat,omitempty"`
 }
 
 // SyncBatch is an authenticated message. Its values stay encrypted until
@@ -66,6 +88,10 @@ type SyncBatch struct {
 	// Signed tells that a phone message carries a fingerprint signature. It is
 	// always true for messages from the PC.
 	Signed bool
+	// HasCatalog tells that a phone message carried "cat", even an empty one;
+	// Catalog is then the validated list, sorted by name.
+	HasCatalog bool
+	Catalog    []CatalogEntry
 
 	mailbox, dir   string
 	eph, nonce, ct []byte
@@ -127,6 +153,22 @@ func validSyncOps(ops []SyncOp) (sets int, ok bool) {
 	return sets, true
 }
 
+// validCatalog checks a phone catalog: at most MaxCatalog entries, strictly
+// sorted by name (so without repeats), saved names, known types and a sane auto.
+func validCatalog(cat []CatalogEntry) bool {
+	if len(cat) > MaxCatalog {
+		return false
+	}
+	for i, e := range cat {
+		if !savedRE.MatchString(e.Name) || (i > 0 && cat[i-1].Name >= e.Name) ||
+			(e.Type != TypeSecret && e.Type != TypeText) ||
+			e.Auto < CatalogAutoForever || e.Auto > maxCatalogAuto {
+			return false
+		}
+	}
+	return true
+}
+
 func syncValues(ops []SyncOp) ([]byte, error) {
 	values := []string{}
 	for _, o := range ops {
@@ -177,12 +219,13 @@ func SealSyncPC(k Keys, pc ed25519.PrivateKey, mailbox string, seq, seen int64, 
 		return SyncMessage{}, err
 	}
 	sign := func(msg []byte) ([]byte, error) { return ed25519.Sign(pc, msg), nil }
-	return sealSync(k, SyncFromPC, mailbox, seq, seen, key, to, ops, eph, randomBytes(12), randomBytes(12), sign)
+	return sealSync(k, SyncFromPC, mailbox, seq, seen, key, to, ops, eph, randomBytes(12), randomBytes(12), nil, sign)
 }
 
 // sealSync is shared by both directions. A nil sign leaves the message without
-// a signature, which only a phone batch of deletions may do.
-func sealSync(k Keys, dir, mailbox string, seq, seen int64, key, to []byte, ops []SyncOp, eph *ecdh.PrivateKey, valuesNonce, boxNonce []byte, sign func([]byte) ([]byte, error)) (SyncMessage, error) {
+// a signature, which only a phone batch without values may do. A non-nil cat
+// (even empty) adds the phone's catalog, which only phone messages may carry.
+func sealSync(k Keys, dir, mailbox string, seq, seen int64, key, to []byte, ops []SyncOp, eph *ecdh.PrivateKey, valuesNonce, boxNonce []byte, cat []CatalogEntry, sign func([]byte) ([]byte, error)) (SyncMessage, error) {
 	if ops == nil {
 		ops = []SyncOp{}
 	}
@@ -191,6 +234,12 @@ func sealSync(k Keys, dir, mailbox string, seq, seen int64, key, to []byte, ops 
 		return SyncMessage{}, ErrInvalid
 	}
 	b := syncBody{V: Version, Seq: seq, Seen: &seen, Key: B64(key), To: B64(to), Ops: ops}
+	if cat != nil { // present even if empty
+		if dir != SyncFromPhone || !validCatalog(cat) {
+			return SyncMessage{}, ErrInvalid
+		}
+		b.Cat = &cat
+	}
 	if sets > 0 {
 		raw, err := syncValues(ops)
 		if err != nil {
@@ -217,8 +266,15 @@ func sealSync(k Keys, dir, mailbox string, seq, seen int64, key, to []byte, ops 
 	if err != nil {
 		return SyncMessage{}, err
 	}
+	return sealBody(k, dir, mailbox, seq, body, boxNonce, sign)
+}
+
+// sealBody signs the exact body bytes (if sign is not nil) and puts them in
+// the box. Tests use it to build bodies that sealSync would refuse.
+func sealBody(k Keys, dir, mailbox string, seq int64, body, boxNonce []byte, sign func([]byte) ([]byte, error)) (SyncMessage, error) {
 	var sig []byte
 	if sign != nil {
+		var err error
 		if sig, err = sign(SyncMsg(mailbox, dir, body)); err != nil {
 			return SyncMessage{}, err
 		}
@@ -283,6 +339,13 @@ func openSync(k Keys, dir, mailbox string, m SyncMessage, verify func(msg, sig [
 		return nil, ErrInvalid
 	}
 	out := &SyncBatch{Seq: b.Seq, Seen: *b.Seen, Ops: b.Ops, mailbox: mailbox, dir: dir}
+	if b.Cat != nil {
+		// A bad catalog makes the whole message invalid, like any other field.
+		if dir != SyncFromPhone || !validCatalog(*b.Cat) {
+			return nil, ErrInvalid
+		}
+		out.HasCatalog, out.Catalog = true, slices.Clone(*b.Cat)
+	}
 	if out.Signed, ok = verify(SyncMsg(mailbox, dir, body), sig, sets); !ok {
 		return nil, ErrInvalid
 	}

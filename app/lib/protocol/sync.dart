@@ -8,6 +8,17 @@ const int maxSyncOps = 32;
 const String syncFromPc = 'pc';
 const String syncFromPhone = 'phone';
 
+/// Cuántas credenciales puede listar el celular en su catálogo. Con 200 de la
+/// forma más larga la caja sigue cabiendo en el límite del Worker.
+const int maxCatalog = 200;
+
+/// `auto` de [CatalogEntry]: sin regla que responda ahora.
+const int catalogAutoNone = 0;
+
+/// `auto` de [CatalogEntry]: regla sin vencimiento.
+const int catalogAutoForever = -1;
+const int _maxCatalogAuto = 9007199254740992; // 2^53
+
 /// Límite de una caja, igual que en el Worker (36 KiB, en base64url).
 const int _maxSyncBoxChars = 36 * 1024 * 4 ~/ 3 + 4;
 
@@ -68,6 +79,64 @@ class SyncOp {
   };
 }
 
+/// Una credencial del celular en su catálogo: nombre y tipo, nunca el valor, y
+/// si una regla automática responde por ella. [auto] es [catalogAutoNone],
+/// [catalogAutoForever] o el vencimiento de la regla en milisegundos Unix.
+class CatalogEntry {
+  const CatalogEntry(this.name, this.type, this.auto);
+
+  final String name;
+  final String type;
+  final int auto;
+
+  Map<String, dynamic> toJson() => <String, dynamic>{
+    'name': name,
+    'type': type,
+    'auto': auto,
+  };
+
+  @override
+  bool operator ==(Object other) =>
+      other is CatalogEntry &&
+      other.name == name &&
+      other.type == type &&
+      other.auto == auto;
+
+  @override
+  int get hashCode => Object.hash(name, type, auto);
+
+  @override
+  String toString() => 'CatalogEntry($name, $type, $auto)';
+}
+
+/// Las mismas reglas que el PC aplica al leer el catálogo: hasta [maxCatalog],
+/// ordenado por nombre sin repetir, nombres guardables, tipo conocido y `auto`
+/// válido.
+bool validCatalog(List<CatalogEntry> catalog) {
+  if (catalog.length > maxCatalog) {
+    return false;
+  }
+  for (var i = 0; i < catalog.length; i++) {
+    final entry = catalog[i];
+    if (!isValidCredentialName(entry.name) ||
+        (i > 0 && catalog[i - 1].name.compareTo(entry.name) >= 0) ||
+        (entry.type != inputTypeSecret && entry.type != inputTypeText) ||
+        entry.auto < catalogAutoForever ||
+        entry.auto > _maxCatalogAuto) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/// Huella corta del catálogo, para saber si ya se envió.
+Future<String> catalogDigest(List<CatalogEntry> catalog) async {
+  final bytes = await _sha256Bytes(
+    utf8Bytes(jsonEncode(catalog.map((e) => e.toJson()).toList())),
+  );
+  return b64Encode(bytes);
+}
+
 /// Un cambio por enviar. [value] solo existe en los `set`.
 class SyncChange {
   const SyncChange.set(this.name, this.type, String this.value);
@@ -106,6 +175,7 @@ class SyncBatch {
     required this.to,
     required this.ops,
     required this.signed,
+    required this.catalog,
     required this._mailbox,
     required this._direction,
     required this._eph,
@@ -127,6 +197,9 @@ class SyncBatch {
 
   /// Un mensaje del celular sin firma de huella solo puede borrar.
   final bool signed;
+
+  /// El catálogo del celular, si el mensaje lo trae (solo los del celular).
+  final List<CatalogEntry>? catalog;
 
   final String _mailbox;
   final String _direction;
@@ -376,8 +449,13 @@ Future<PreparedSync> prepareSync({
   required Uint8List to,
   required List<SyncChange> changes,
   String direction = syncFromPhone,
+  List<CatalogEntry>? catalog,
 }) async {
   final ops = changes.map((change) => change.op).toList(growable: false);
+  if (catalog != null &&
+      (direction != syncFromPhone || !validCatalog(catalog))) {
+    throw const ProtocolException();
+  }
   if (seq <= 0 ||
       seen < 0 ||
       key.length != 32 ||
@@ -437,6 +515,8 @@ Future<PreparedSync> prepareSync({
       'eph': ephField,
       'nonce': nonceField,
       'ct': ctField,
+      if (catalog != null)
+        'cat': catalog.map((entry) => entry.toJson()).toList(growable: false),
     }),
   );
   return PreparedSync._(
@@ -576,6 +656,7 @@ Future<SyncBatch> _openSync({
     return raw;
   }
 
+  final catalog = _parseCatalog(map['cat'], direction);
   final key = field('key', present: true, size: 32);
   final to = field('to', present: ops.isNotEmpty || map['to'] != '', size: 32);
   return SyncBatch._(
@@ -585,10 +666,39 @@ Future<SyncBatch> _openSync({
     to: to,
     ops: List<SyncOp>.unmodifiable(ops),
     signed: signed,
+    catalog: catalog,
     mailbox: mailbox,
     direction: direction,
     eph: field('eph', present: hasSets, size: 32),
     nonce: field('nonce', present: hasSets, size: 12),
     ct: field('ct', present: hasSets),
   );
+}
+
+/// El campo `cat` de un mensaje del celular. Falta o es null si no lo trae; si
+/// viene mal formado, el mensaje entero se rechaza, igual que en el PC.
+List<CatalogEntry>? _parseCatalog(Object? raw, String direction) {
+  if (raw == null) {
+    return null;
+  }
+  if (direction != syncFromPhone || raw is! List) {
+    throw const ProtocolException();
+  }
+  final catalog = <CatalogEntry>[];
+  for (final item in raw) {
+    if (item is! Map<String, dynamic>) {
+      throw const ProtocolException();
+    }
+    final name = item['name'];
+    final type = item['type'];
+    final auto = item['auto'];
+    if (name is! String || type is! String || auto is! int) {
+      throw const ProtocolException();
+    }
+    catalog.add(CatalogEntry(name, type, auto));
+  }
+  if (!validCatalog(catalog)) {
+    throw const ProtocolException();
+  }
+  return List<CatalogEntry>.unmodifiable(catalog);
 }

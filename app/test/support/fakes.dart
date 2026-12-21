@@ -742,6 +742,28 @@ class FakeWorkerClient implements WorkerClient {
   final List<SyncMessage> syncSent = <SyncMessage>[];
   final List<int?> syncAcks = <int?>[];
   int syncCalls = 0;
+
+  /// Los mensajes que solo llevan el catálogo del celular (sin cambios ni
+  /// huella) van aparte: no cuentan en [syncSent] ni en [syncCalls],
+  /// para que las pruebas de lo demás no dependan de ellos. Cada una de esas
+  /// llamadas se cuenta en [catalogCalls].
+  final List<SyncMessage> catalogSent = <SyncMessage>[];
+  int catalogCalls = 0;
+
+  Future<bool> _isCatalogOnly(String mailbox, SyncMessage message) async {
+    try {
+      final batch = await openSyncFromPhone(
+        keys: await testKeys(),
+        phoneSpki: b64Decode(testPhSpki),
+        mailbox: mailbox,
+        message: message,
+      );
+      return batch.ops.isEmpty && !batch.signed && batch.catalog != null;
+    } on ProtocolException {
+      return false;
+    }
+  }
+
   WorkerException? syncError;
 
   /// Corre dentro de la consulta de sincronización, antes de responder.
@@ -761,13 +783,23 @@ class FakeWorkerClient implements WorkerClient {
     required int ack,
     SyncMessage? message,
   }) async {
-    syncCalls++;
+    final catalogOnly =
+        message != null && await _isCatalogOnly(mailbox, message);
+    if (catalogOnly) {
+      catalogCalls++;
+    } else {
+      syncCalls++;
+    }
     if (offline) {
       throw const WorkerException(WorkerErrorKind.offline);
     }
     final error = syncError;
     if (error != null) {
       throw error;
+    }
+    if (catalogOnly) {
+      catalogSent.add(message);
+      return _vaultPage(mailbox, ack);
     }
     if (message != null) {
       syncSent.add(message);

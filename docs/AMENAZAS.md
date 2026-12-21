@@ -108,6 +108,11 @@ inventarlos ni repetirlos. Además:
   verdadera: recibiría lo que marques después, no lo que ya tenías. Cuando la verdadera se presente, el celular avisa que la
   bóveda cambió. Activa la sincronización solo si acabas de abrir la bóveda en el PC.
 - El celular no sincroniza entre PC: cada emparejamiento tiene sus credenciales.
+- El celular le dice al PC emparejado qué credenciales tiene (nombre y tipo, nunca el valor) y cuáles tienen una regla
+  automática y hasta cuándo, para que `csign credenciales` se lo muestre a los agentes. Viaja cifrado como el resto, el
+  Worker y Google no lo ven, y el PC lo guarda en la bóveda cifrada. Un proceso con tu usuario y la bóveda abierta puede
+  leerlo; el resto de lo que ya podía hacer con la bóveda abierta no cambia. Saber que existe una regla automática no
+  da el valor ni la aprueba por sí solo.
 
 **Regla para `sudo` (`root-lease`):** la clave pública del celular vive en un archivo de root. El helper de root define el motivo
 y el comando, y verifica él mismo la firma `ES256` sobre los bytes exactos de la solicitud, su contenido, su vigencia y que no se

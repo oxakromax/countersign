@@ -46,6 +46,7 @@ type rpcResponse struct {
 	Status   *Status        `json:"status,omitempty"`
 	Decision *LocalDecision `json:"decision,omitempty"`
 	Entries  []VaultEntry   `json:"entries,omitempty"`
+	Catalog  *PhoneCatalog  `json:"catalog,omitempty"`
 }
 
 // Server holds the agent's memory, vault and local approval state. Use
@@ -543,6 +544,12 @@ func (s *Server) dispatch(ctx context.Context, req rpcRequest) rpcResponse {
 			return failResponse(err)
 		}
 		return rpcResponse{OK: true, Entries: entries}
+	case "catalog":
+		catalog, err := s.vault.Catalog()
+		if err != nil {
+			return failResponse(err)
+		}
+		return rpcResponse{OK: true, Catalog: &catalog}
 	default:
 		return errorResponse("invalid")
 	}

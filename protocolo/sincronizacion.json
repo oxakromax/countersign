@@ -54,5 +54,27 @@
     "seq": 5,
     "nonce": "CgsMDQ4PEBESExQV",
     "box": "w3iCnFyqNLSpr1JcmRfcse6UgdT7HQHH7aGcjv6yOxPKPt0Pn8wDN_uiLhiyA-A_Qr4_ZGnN96AfhPzLYfIXWOXCqs3LTt1QFcMM3QQg_vaBXKSNiBy3bGYyyGXNUs0HBs8jA0GygBsusxAysJCflbX8dQIdh7xDPjsv44gT7R3z49tIRJLsLpAw2ijMKXZAn8CGFQLQf-7srD8C9lNEbn5GDOckmkinvUE4XnPRjRoNpKiQb28hsu0wcdTZkdN2IbxBW3KzsXjJaq1OJD8_hBspxhFedCbv93_1I5FVrj0ZxpQwNvYtlDKTuVQpPitbIHtKbS146jdmbEzVUGjp3VSeGnalMDn4JKrS7qkeQob3z_ArQBBfar2SGjxxnfZjTS0YEJXaGIZdtclwfCXg47vl6N-DatPhqvumy0vH-dW3PRc38iVyzE1vNkSnZIpcXelFsXFlNdErAjf5lQUFMuSVqFLw6fsHIe_zA7I3o7aQ-rrKkepKpcF9R62T7uNdC_200zbVomFM5Ws58ypMXKpreLeMLxmHwk24JRoyoNoUpqNcTOmmvpu_B7SHpJcQzC8Uv-Yy7i4H4zbeFxLMx8Ra5MJWKKYjBWdNUd4YA_6mQo5cuAz9R5-hezuWVqHW18cg1orPcMSTL3hooSELiOde5kQ2YWPfnbW2DYg2ePgHic9SmESE4rGZzS4RxcsVJP0aZFA7QDPWJwz3mXZ30N-MGH7e3pEuE_SH3otb5zLrFBBN-PQMP27TgZZyJX2_QJ_GPqZafzESTaLIuC6iFoGkXpjhoUDLrIi-okvt8ZgkCosVg8PdmNkhZg3Hr7fYIwkArlEFmdAwC0aDKXJHxVkBCtB4hZWUuN2BI-zzpvCur8_LqQkAVy-EAHQd6PcjgBroUIDbzJXqFjY0ghtNVdZ_UngS81xsemtGiK9hV4rs2quQJZJYGVgY2dduSn3S8NVkAPGlhZKvDX_Zl0PELUCV3kGgTCKLcyLkPaO-xrEk6eg_l7mcC-RWMsYOFMyuBcaD8o14PiB-iN6NZb6yefvIX9E5OJdo0YEqUwoNvoqnTWMF0xcRRdmaSy5bz2YldFGdQwkPJvaW3KbOcFxsmA1n9y9nZX9Tt5O1t_Sc2lpa1RYIrOnNH0I_TBJQvGJPSSV9siOqd9OJv0CdpGa_7qs_1LVOnTkyKF9yeTDgrILupLeQiTtjd0pwVwzXtlIjRmrRzLddg-LPmOS1_djaBPyNgcpTZVf0aMfZ4WnlOw06npeZUXIFuNdub64XWV81cxf1Pdz9NaPiAkO3Sh7I5v8pu1ex"
-  }
+  },
+  "fromPhoneCatalog": {
+    "seq": 6,
+    "nonce": "DA0ODxAREhMUFRYX",
+    "box": "u7YhaQrrMqIqlMNUFOxA_dt9KkOGxmHfpGLRkPTwXtWb8wtD6DsddeQKWfIhkgxCPeP8X6NkBdNn_Hfxxa0fD_BalTpoDDYxa_SdsFFd52mbPzztgA7ODTvWCezqy5ukcAfIitdmPq8Bjo4mnmY39WFJmqE5u1Fd6-3w-hJnI1z7wXVJsTWYqmPdRIADr6ZbCP0wzv7FHMURcsbCLWUF62JmQ3rrO-HfIguhi8jHGgyQYuZcyW_y-y7b4aEy2IQ6CmoJCjR3g9j3tAMAcB_t5CeyhDommlJTzciA0A1MoaES3jC6fjKIZE7k9auBAYXZHNOo_lwOoKiRcjcHcIEoPvEkD8HyBYsCuoB7j80j0EzR6vo2Hn8ydQXphfRRg9U4jrIR0mFmZ3oM2Tc1aQ3Vguu-178lOAKWfLxmMlAqp895jfhQEUJh-k2KCT6ppEy0tETDUicN_ARqiPfuExNsSOGZTMd0h8lupvfz5SXSrseLF9MZ7HPErJhU6FlioR-Jg4hoyn9UluUYTk6875nhZu_mN02bWEWodjJ_0djtTAU0BNHqRZt9jtclFKNYR007HFKzi-qRjlzB8VgWOJQ"
+  },
+  "catalog": [
+    {
+      "name": "bw_pass",
+      "type": "secret",
+      "auto": 1798466400000
+    },
+    {
+      "name": "npm",
+      "type": "secret",
+      "auto": 0
+    },
+    {
+      "name": "usuario",
+      "type": "text",
+      "auto": -1
+    }
+  ]
 }

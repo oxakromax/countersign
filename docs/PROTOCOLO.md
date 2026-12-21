@@ -201,6 +201,23 @@ celular está cifrada con la llave de credenciales, que exige huella. `R` no bas
   - `key`: clave pública X25519 de quien envía. `to`: la de quien recibe; `""` si aún no se conoce, y entonces `ops` es `[]`.
   - `ops`: hasta 32, sin nombres repetidos. `op` es `set` (`type` es `secret` o `text`) o `delete` (`type` es `""`).
   - `eph`, `nonce` y `ct` son `""` si no hay ningún `set`.
+  - `cat` (opcional, solo en `dir:"phone"`): el catálogo del celular, `[{"name","type","auto"}]`, para que el PC sepa qué
+    credenciales existen sin ver ningún valor.
+    - Valida igual que `ops`: hasta 200 entradas, ordenadas por `name` (orden de bytes) y sin repetir, `name` con la forma
+      de un nombre guardable, `type` `secret` o `text`, y `auto` un entero entre `-1` y 2^53. Un `cat` inválido, o en un
+      mensaje del PC, invalida el mensaje entero (no se aplica nada). `"cat":null` equivale a no ponerlo; `[]` es un
+      catálogo vacío, distinto de no mandarlo.
+    - Lista **todas** las credenciales de ese emparejamiento: compartidas o no, selladas o no.
+    - `auto`: `0` si ninguna regla automática puede responder por ella ahora; `-1` si responde sin vencimiento; si no, el
+      vencimiento de la regla en milisegundos Unix. Cuenta como automática solo si la regla está vigente **y** la clave
+      de reglas ya se entregó a este PC (la «clave entregada» de las aprobaciones automáticas).
+    - Cada mensaje del celular puede llevarlo, y el celular manda uno nuevo, solo con el catálogo (sin `ops`, sin firma y
+      sin huella) cuando cambia: no al vencer una regla por el paso del tiempo, sí al quitarla o podarla. Con valores
+      de por medio (`set`) no se adjunta, para no pasar el tope de caja del Worker (36 KiB).
+    - Compatibilidad: sigue `"v":1`. Un PC anterior ignora el campo (campo desconocido de `M`, que no está firmado
+      aparte: la firma cubre `M` completo), y un PC nuevo acepta mensajes sin él. El PC guarda el catálogo del `seq`
+      más alto que verificó.
+    - Privacidad: revela al PC emparejado, y solo a él (viaja cifrado con `kSync`), nombres, tipos y vencimientos de reglas.
 - Valores: `ct = AES-GCM(kVal, nonce, relleno(JSON [valores de los set, en orden]), aad)`, con el mismo relleno y tope que
   los valores de una respuesta.
   - `kVal = HKDF(ikm = X25519(eph, to), salt = vacío, info = LP("vistobueno/v1/sync-values-key", to, eph))`; se rechaza un
@@ -280,6 +297,9 @@ PC. Bloquear la sesión cierra la bóveda.
 
 - `{"op":"vault_list"}` → `entries:[{name, type, sync}]`, sin valores. `sync` es `sent` (el celular ya la recibió), `skip` (no se
   puede enviar: vacía o muy larga) o falta si está pendiente.
+- `{"op":"catalog"}` → `catalog:{active, received, entries:[{name, type, auto}]}`, el último catálogo que mandó el celular
+  (ver `cat` en la sincronización), sin valores. `csign credenciales` lo une con `vault_list`. Mismas comprobaciones de
+  UID que el resto de órdenes de la bóveda.
 - `{"op":"vault_remove","names":["…"]}` quita todas o ninguna; un nombre que no existe responde `not_found`.
 - `{"op":"vault_send","names":["…"]}` vuelve a mandarlas al celular.
 - `{"op":"sync"}` sincroniza ahora. Con `"type":"auto"` no repite una de hace menos de 1 minuto.

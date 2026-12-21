@@ -195,7 +195,7 @@ func Run(args []string, streams Streams, deps *Deps) int {
 		return ExitUsage
 	}
 	switch args[0] {
-	case "agente", "olvidar", "boveda", "bóveda":
+	case "agente", "olvidar", "boveda", "bóveda", "credenciales":
 		if runtime.GOOS != "linux" {
 			return a.fail(ExitUsage, "'csign %s' solo funciona en Linux. En este sistema responde desde el celular.", args[0])
 		}
@@ -223,6 +223,8 @@ func Run(args []string, streams Streams, deps *Deps) int {
 		return agent.RunAgente(context.Background(), args[1:], a.streams.In, a.streams.Out, a.streams.Err)
 	case "olvidar":
 		return agent.RunOlvidar(context.Background(), args[1:], a.streams.In, a.streams.Out, a.streams.Err)
+	case "credenciales":
+		return agent.RunCredenciales(context.Background(), args[1:], a.streams.In, a.streams.Out, a.streams.Err)
 	case "boveda", "bóveda":
 		return agent.RunBoveda(context.Background(), args[1:], a.streams.In, a.streams.Out, a.streams.Err)
 	default:
@@ -278,10 +280,15 @@ Comandos:
       quitas también cambia en el celular, si activaste la sincronización ahí.
       Con --stdin, 'agregar' lee el valor de una tubería (para scripts y agentes).
 
+  credenciales [--json]
+      Lista los nombres y tipos de las credenciales de este PC y del celular
+      (nunca los valores), y cuáles responde el celular solo, sin huella, y
+      hasta cuándo. Mírala antes de pedirle a la persona un valor.
+
   version
       Muestra la versión instalada.
 
-'agente', 'olvidar' y 'boveda' solo funcionan en Linux.
+'agente', 'olvidar', 'boveda' y 'credenciales' solo funcionan en Linux.
 
 Códigos de salida:
   0    éxito (si se ejecuta un comando, se devuelve su código tal cual)

@@ -46,6 +46,18 @@ class _SyncDraft {
   final List<SyncChange> changes;
 }
 
+/// Mensajes del celular ya armados y, si llevan el catálogo, su huella.
+class _Outgoing {
+  const _Outgoing(this.messages, {this.catalogKey});
+
+  final List<SyncMessage> messages;
+  final String? catalogKey;
+}
+
+/// Con tantos mensajes sin confirmar, el catálogo espera: se manda cuando se
+/// vacíe la cola.
+const int _catalogOutboxMax = 16;
+
 /// Sincronización con la bóveda del PC (docs/PROTOCOLO.md, Sincronización).
 extension VaultSyncController on AppController {
   List<VaultNews> get vaultNews => _pairings
@@ -205,15 +217,22 @@ extension VaultSyncController on AppController {
     required String mailbox,
     required String name,
   }) async {
-    final pairing = _requirePairing(mailbox);
-    final messages = await _deleteMessages(pairing, {name});
-    await _storeCredentialUpdate(mailbox, (current) {
-      final queued = _queue(current, pairing, messages);
-      return queued.copyWith(
-        credentials: _mapCredentials(current, {
-          name,
-        }, (item) => item.copyWith(share: CredentialShare.none)),
-      );
+    await _withSyncSeq(() async {
+      final pairing = _requirePairing(mailbox);
+      final outgoing = await _deleteMessages(pairing, {name});
+      await _storeCredentialUpdate(mailbox, (current) {
+        final queued = _queue(
+          current,
+          pairing,
+          outgoing.messages,
+          catalogKey: outgoing.catalogKey,
+        );
+        return queued.copyWith(
+          credentials: _mapCredentials(current, {
+            name,
+          }, (item) => item.copyWith(share: CredentialShare.none)),
+        );
+      });
     });
     unawaited(_runSync(mailbox));
   }
@@ -229,9 +248,22 @@ extension VaultSyncController on AppController {
       throw const CredentialException('stateUnavailable');
     }
     await pruneExpiredAutoRules();
+    final touched = await _withSyncSeq(
+      () => _deleteCredentialsLocked(mailbox, names, everywhere),
+    );
+    for (final item in touched) {
+      unawaited(_runSync(item));
+    }
+  }
+
+  Future<Iterable<String>> _deleteCredentialsLocked(
+    String mailbox,
+    Set<String> names,
+    bool everywhere,
+  ) async {
     final now = nowSeconds();
     final origin = <String, StoredPairing>{};
-    final messages = <String, List<SyncMessage>>{};
+    final messages = <String, _Outgoing>{};
     for (final pairing in _pairings) {
       final present = pairing.credentials
           .where((item) => names.contains(item.name))
@@ -243,10 +275,15 @@ extension VaultSyncController on AppController {
       messages[pairing.mailbox] = await _deleteMessages(
         pairing,
         present.where((item) => item.isShared).map((i) => i.name).toSet(),
+        after: pairing.copyWith(
+          credentials: List<StoredCredential>.unmodifiable(
+            pairing.credentials.where((item) => !names.contains(item.name)),
+          ),
+        ),
       );
     }
     if (origin.isEmpty) {
-      return;
+      return const <String>[];
     }
     await _exclusive(() async {
       final orphanKeys = <String>[];
@@ -258,7 +295,13 @@ extension VaultSyncController on AppController {
           next.add(current);
           continue;
         }
-        final queued = _queue(current, before, messages[current.mailbox]!);
+        final outgoing = messages[current.mailbox]!;
+        final queued = _queue(
+          current,
+          before,
+          outgoing.messages,
+          catalogKey: outgoing.catalogKey,
+        );
         var updated = queued.copyWith(
           credentials: List<StoredCredential>.unmodifiable(
             current.credentials.where((item) => !names.contains(item.name)),
@@ -293,9 +336,7 @@ extension VaultSyncController on AppController {
       }
       _notify();
     });
-    for (final item in origin.keys) {
-      unawaited(_runSync(item));
-    }
+    return origin.keys;
   }
 
   // -------------------------------------------------------------- Papelera
@@ -481,16 +522,19 @@ extension VaultSyncController on AppController {
   }
 
   /// Los borrados no llevan secretos: van sin huella, autenticados con la clave
-  /// del emparejamiento y la clave que el PC ya tiene fijada.
-  Future<List<SyncMessage>> _deleteMessages(
+  /// del emparejamiento y la clave que el PC ya tiene fijada. Llevan el
+  /// catálogo que tendrá el celular después de borrar, [after].
+  Future<_Outgoing> _deleteMessages(
     StoredPairing pairing,
-    Set<String> names,
-  ) async {
+    Set<String> names, {
+    StoredPairing? after,
+  }) async {
     if (names.isEmpty || !pairing.sync.active) {
-      return const <SyncMessage>[];
+      return const _Outgoing(<SyncMessage>[]);
     }
     final keys = await pairing.deriveKeys();
     final draft = _draft(pairing, names.map(SyncChange.delete).toList());
+    final catalog = _catalogFor(after ?? pairing, now: nowSeconds());
     final messages = <SyncMessage>[];
     var seq = pairing.sync.seq;
     for (final batch in splitSyncChanges(draft.changes)) {
@@ -502,18 +546,23 @@ extension VaultSyncController on AppController {
         key: draft.key,
         to: draft.to,
         changes: batch,
+        catalog: catalog,
       );
       messages.add(await prepared.seal(keys));
     }
-    return messages;
+    return _Outgoing(
+      messages,
+      catalogKey: catalog == null ? null : await _catalogKey(after ?? pairing),
+    );
   }
 
   /// Deja [messages] en la cola, si el estado no cambió desde que se armaron.
   StoredPairing _queue(
     StoredPairing current,
     StoredPairing from,
-    List<SyncMessage> messages,
-  ) {
+    List<SyncMessage> messages, {
+    String? catalogKey,
+  }) {
     if (messages.isEmpty) {
       return current;
     }
@@ -527,6 +576,7 @@ extension VaultSyncController on AppController {
           ...current.sync.outbox,
           ...messages,
         ]),
+        catalogSent: catalogKey,
       ),
     );
   }
@@ -553,6 +603,31 @@ extension VaultSyncController on AppController {
     required Future<_SyncDraft> Function(StoredPairing pairing) prepare,
     required StoredPairing Function(StoredPairing pairing) apply,
   }) async {
+    // Otra huella abierta, o un estado que pide reparar: se dice de inmediato,
+    // sin esperar el turno de los mensajes.
+    if (_requiresRepair || _approvalInProgress) {
+      throw CredentialException(_requiresRepair ? 'changed' : 'error');
+    }
+    await _withSyncSeq(
+      () => _signedSyncLocked(
+        mailbox: mailbox,
+        title: title,
+        names: names,
+        dropUnopenable: dropUnopenable,
+        prepare: prepare,
+        apply: apply,
+      ),
+    );
+  }
+
+  Future<void> _signedSyncLocked({
+    required String mailbox,
+    required String title,
+    required Set<String> names,
+    required bool dropUnopenable,
+    required Future<_SyncDraft> Function(StoredPairing pairing) prepare,
+    required StoredPairing Function(StoredPairing pairing) apply,
+  }) async {
     var pairing = _requirePairing(mailbox);
     if (_requiresRepair || _approvalInProgress) {
       throw CredentialException(_requiresRepair ? 'changed' : 'error');
@@ -567,6 +642,15 @@ extension VaultSyncController on AppController {
       pairing = _requirePairing(mailbox);
       final keys = await pairing.deriveKeys();
       final draft = await prepare(pairing);
+      // El catálogo que tendrá el celular al terminar. Solo va en los mensajes
+      // sin valores: con valores la caja podría pasar el límite del Worker.
+      List<CatalogEntry>? catalog;
+      try {
+        catalog = _catalogFor(apply(pairing), now: nowSeconds());
+      } on Object {
+        catalog = null; // el error, si lo hay, sale al guardar
+      }
+      var catalogSent = false;
       final batches = draft.changes.isEmpty
           ? const <List<SyncChange>>[<SyncChange>[]]
           : splitSyncChanges(draft.changes);
@@ -580,6 +664,9 @@ extension VaultSyncController on AppController {
           unusedSignature = true;
         }
         seq = _nextSyncSeq(seq);
+        final withCatalog =
+            catalog != null && batch.every((change) => change.value == null);
+        catalogSent = catalogSent || withCatalog;
         final prepared = await prepareSync(
           mailbox: mailbox,
           seq: seq,
@@ -587,6 +674,7 @@ extension VaultSyncController on AppController {
           key: draft.key,
           to: draft.to,
           changes: batch,
+          catalog: withCatalog ? catalog : null,
         );
         final signed = await security.completeApproval(
           data: prepared.signingMessage,
@@ -603,6 +691,7 @@ extension VaultSyncController on AppController {
         }
       }
       final prepared = pairing;
+      final catalogKey = catalogSent ? await _catalogKey(apply(pairing)) : null;
       await _updateDroppingRules(mailbox, (current) {
         _rejectChangedValues(prepared, current, names);
         final applied = apply(current);
@@ -620,7 +709,7 @@ extension VaultSyncController on AppController {
                   }),
                 ),
               );
-        return _queue(marked, prepared, messages);
+        return _queue(marked, prepared, messages, catalogKey: catalogKey);
       });
     } on SecurityException catch (error) {
       throw _credentialError(error.code);
@@ -638,6 +727,117 @@ extension VaultSyncController on AppController {
     }
     unawaited(_runSync(mailbox));
   }
+
+  // -------------------------------------------------------------- Catálogo
+
+  /// Lo que el celular le dice al PC que tiene: nombre y tipo de cada
+  /// credencial (compartida o no, sellada o no) y si una regla automática
+  /// respondería por ella ahora: vigente en [now] y con la clave ya entregada
+  /// al PC. Nunca valores. Null si la sincronización no está activa.
+  List<CatalogEntry>? _catalogFor(StoredPairing pairing, {required int now}) {
+    if (!pairing.sync.active) {
+      return null;
+    }
+    final delivered = pairing.activeDeliveredAutoKey != null;
+    final catalog = <CatalogEntry>[];
+    for (final item in pairing.credentials) {
+      if (!isValidCredentialName(item.name) ||
+          (item.type != inputTypeSecret && item.type != inputTypeText)) {
+        continue;
+      }
+      final rule = item.autoRule;
+      final auto = rule != null && delivered && rule.isActiveAt(now)
+          ? (rule.expiresAt == null
+                ? catalogAutoForever
+                : rule.expiresAt! * 1000)
+          : catalogAutoNone;
+      catalog.add(CatalogEntry(item.name, item.type, auto));
+    }
+    catalog.sort((a, b) => a.name.compareTo(b.name));
+    final limited = List<CatalogEntry>.unmodifiable(catalog.take(maxCatalog));
+    // Si algo no cuadra (nombres repetidos), mejor sin catálogo que fallar.
+    return validCatalog(limited) ? limited : null;
+  }
+
+  /// Huella del catálogo sin contar que una regla venza por el paso del
+  /// tiempo: el PC lo sabe con su propio reloj, así que eso no se reenvía.
+  Future<String> _catalogKey(StoredPairing pairing) async =>
+      catalogDigest(_catalogFor(pairing, now: 0) ?? const <CatalogEntry>[]);
+
+  /// Revisa, tras cada cambio guardado, si el catálogo de algún PC cambió desde
+  /// el último que se mandó y, si es así, deja en la cola un mensaje con solo
+  /// el catálogo: sin huella, porque no lleva ningún valor.
+  void _scheduleCatalogSync() {
+    if (_disposed || !syncVaults || !_initialized || storageBlocked) {
+      return;
+    }
+    if (_catalogRunning) {
+      _catalogAgain = true;
+      return;
+    }
+    if (!_pairings.any((pairing) => pairing.sync.active)) {
+      return;
+    }
+    _catalogRunning = true;
+    unawaited(_syncCatalogs());
+  }
+
+  Future<void> _syncCatalogs() async {
+    try {
+      do {
+        _catalogAgain = false;
+        for (final pairing in List<StoredPairing>.of(_pairings)) {
+          if (_disposed) {
+            return;
+          }
+          try {
+            await _queueCatalog(pairing.mailbox);
+          } on CredentialException {
+            // Cambió el estado mientras tanto: el cambio avisa y se revisa otra vez.
+          } on ProtocolException {
+            // No se pudo armar: se intenta con el próximo cambio.
+          }
+        }
+      } while (_catalogAgain && !_disposed);
+    } on Exception {
+      // Se reintenta con el próximo cambio guardado.
+    } finally {
+      _catalogRunning = false;
+    }
+  }
+
+  Future<void> _queueCatalog(String mailbox) => _withSyncSeq(() async {
+    final pairing = pairingForMailbox(mailbox);
+    if (pairing == null ||
+        !pairing.sync.active ||
+        _requiresRepair ||
+        pairing.sync.outbox.length >= _catalogOutboxMax) {
+      return;
+    }
+    final key = await _catalogKey(pairing);
+    if (key == pairing.sync.catalogSent) {
+      return;
+    }
+    final catalog = _catalogFor(pairing, now: nowSeconds())!;
+    final prepared = await prepareSync(
+      mailbox: mailbox,
+      seq: _nextSyncSeq(pairing.sync.seq),
+      seen: pairing.sync.ack,
+      key: b64Decode(pairing.sync.phoneKey),
+      to: b64Decode(pairing.sync.pcKey),
+      changes: const <SyncChange>[],
+      catalog: catalog,
+    );
+    final message = await prepared.seal(await pairing.deriveKeys());
+    await _storeCredentialUpdate(mailbox, (current) {
+      if (current.sync.pcKey != pairing.sync.pcKey ||
+          current.sync.phoneKey != pairing.sync.phoneKey) {
+        throw const CredentialException('error');
+      }
+      return _queue(current, pairing, [message], catalogKey: key);
+    });
+    unawaited(_runSync(mailbox));
+  });
 
   // ------------------------------------------------------------- Transporte
 
@@ -666,6 +866,7 @@ extension VaultSyncController on AppController {
     Keys keys,
     List<SyncMessage> messages,
   ) async {
+    _scheduleCatalogSync();
     var more = false;
     try {
       more = await _receiveSync(mailbox, keys, messages);

@@ -240,6 +240,19 @@ func (c *Client) ListVault(ctx context.Context) ([]VaultEntry, error) {
 	return resp.Entries, nil
 }
 
+// Catalog returns the list of credentials the phone said it has, without
+// values. Requires an open vault: it is kept inside it.
+func (c *Client) Catalog(ctx context.Context) (PhoneCatalog, error) {
+	var resp rpcResponse
+	if err := c.call(ctx, rpcRequest{Op: "catalog"}, &resp); err != nil {
+		return PhoneCatalog{}, err
+	}
+	if resp.Catalog == nil {
+		return PhoneCatalog{}, errors.New("respuesta inválida del agente")
+	}
+	return *resp.Catalog, nil
+}
+
 // Watch opens a long-lived watch connection for the desktop app. The returned
 // channel receives status, pending, resolved and ping events, and is closed
 // when ctx is canceled or the connection ends. The connection has no call

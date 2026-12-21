@@ -317,6 +317,22 @@ class AppController extends ChangeNotifier {
   final Map<String, Set<String>> _signedDecisions = <String, Set<String>>{};
   final Set<String> _autoApprovedKeys = <String>{};
   Future<void>? _autoRulePruneFuture;
+
+  /// Revisión del catálogo que el celular manda al PC (ver `vault_sync.dart`).
+  bool _catalogRunning = false;
+  bool _catalogAgain = false;
+
+  /// Quien arma un mensaje del celular para el PC toma el siguiente número de
+  /// `sync.seq` y lo deja en la cola: de a uno, para que dos no usen el mismo.
+  Future<void> _syncSeqTail = Future<void>.value();
+
+  Future<T> _withSyncSeq<T>(Future<T> Function() action) {
+    final previous = _syncSeqTail;
+    final done = Completer<void>();
+    _syncSeqTail = done.future;
+    return previous.then((_) => action()).whenComplete(done.complete);
+  }
+
   int _pairingGeneration = 0;
 
   bool get isInitialized => _initialized;
@@ -378,6 +394,7 @@ class AppController extends ChangeNotifier {
     if (!_disposed) {
       notifyListeners();
       _syncNotifications();
+      _scheduleCatalogSync();
     }
   }
 

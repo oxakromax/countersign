@@ -155,6 +155,11 @@ func (s *SimulatedPairing) Finish(r PairReveal) (Paired, error) {
 // SealSync sends a batch of vault changes as the phone does. Without sign it
 // carries no fingerprint signature.
 func (s SimulatedPhone) SealSync(seq, seen int64, key, to []byte, ops []SyncOp, sign bool) (SyncMessage, error) {
+	return s.SealSyncCatalog(seq, seen, key, to, ops, nil, sign)
+}
+
+// SealSyncCatalog is SealSync with the phone's catalog; nil sends none.
+func (s SimulatedPhone) SealSyncCatalog(seq, seen int64, key, to []byte, ops []SyncOp, cat []CatalogEntry, sign bool) (SyncMessage, error) {
 	eph, err := ecdh.X25519().GenerateKey(rand.Reader)
 	if err != nil {
 		return SyncMessage{}, err
@@ -166,5 +171,5 @@ func (s SimulatedPhone) SealSync(seq, seen int64, key, to []byte, ops []SyncOp, 
 			return ecdsa.SignASN1(rand.Reader, s.Key, d[:])
 		}
 	}
-	return sealSync(s.Keys, SyncFromPhone, s.Mailbox, seq, seen, key, to, ops, eph, randomBytes(12), randomBytes(12), signer)
+	return sealSync(s.Keys, SyncFromPhone, s.Mailbox, seq, seen, key, to, ops, eph, randomBytes(12), randomBytes(12), cat, signer)
 }

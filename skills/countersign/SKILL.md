@@ -44,6 +44,11 @@ csign preguntar --motivo "deployment details" --texto REGION --texto DOMAIN
 
 ## Saved credentials
 
+- Before asking the user for a value, run `csign credenciales` (or `csign credenciales --json`) to see which
+  credentials already exist on the phone and on the desktop vault (names and types, never values) and which ones the
+  phone answers on its own, with no fingerprint, and until when. Use an existing name with `=@name` instead of asking
+  again. It needs the desktop vault open (`csign agente desbloquear`) and vault sync active; if it says it can't list
+  them, tell the user and keep going with the normal flow.
 - Always name a saved credential with `=@name` (`--env BW_PASSWORD=@bw_pass`, `--stdin=@ghcr`). The phone answers on
   its own, with no fingerprint, only when **every** field names a saved credential with an automatic rule. A field
   without `@name` always needs the fingerprint.

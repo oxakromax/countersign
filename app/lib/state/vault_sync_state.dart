@@ -161,6 +161,7 @@ class PairingSync {
     this.ack = 0,
     this.outbox = const <SyncMessage>[],
     this.sealed = const <SyncMessage>[],
+    this.catalogSent = '',
     this.legacyIncoming = const <IncomingSync>[],
   });
 
@@ -188,6 +189,11 @@ class PairingSync {
   /// credencial lo cite por su `seq`.
   final List<SyncMessage> sealed;
 
+  /// Huella del catálogo que ya va en un mensaje enviado o en cola (calculada
+  /// como si ninguna regla hubiera vencido por el paso del tiempo). Vacía si
+  /// todavía no se mandó ninguno. Sirve para no repetir un envío igual.
+  final String catalogSent;
+
   /// Solo al leer un estado de 1.3.0; [StoredState.decode] lo convierte.
   final List<IncomingSync> legacyIncoming;
 
@@ -213,6 +219,7 @@ class PairingSync {
     int? ack,
     List<SyncMessage>? outbox,
     List<SyncMessage>? sealed,
+    String? catalogSent,
   }) => PairingSync(
     pcKey: pcKey ?? this.pcKey,
     phoneKey: phoneKey ?? this.phoneKey,
@@ -223,6 +230,7 @@ class PairingSync {
     ack: ack ?? this.ack,
     outbox: outbox ?? this.outbox,
     sealed: sealed ?? this.sealed,
+    catalogSent: catalogSent ?? this.catalogSent,
   );
 
   Map<String, dynamic> toJson() => <String, dynamic>{
@@ -236,6 +244,7 @@ class PairingSync {
     'outbox': outbox.map((message) => message.toJson()).toList(),
     if (sealed.isNotEmpty)
       'sealed': sealed.map((message) => message.toJson()).toList(),
+    if (catalogSent.isNotEmpty) 'catalogSent': catalogSent,
   };
 
   static PairingSync fromJson(Object? raw) {
@@ -253,12 +262,15 @@ class PairingSync {
     }
 
     final cipher = map['phoneKeyCipher'];
+    final catalogSent = map['catalogSent'] ?? '';
     final dismissed = map['offerDismissed'];
     final seq = map['seq'];
     final ack = map['ack'];
     final pcKey = key('pcKey');
     final phoneKey = key('phoneKey');
     if (cipher is! String ||
+        catalogSent is! String ||
+        catalogSent.length > 64 ||
         dismissed is! bool ||
         seq is! int ||
         seq < 0 ||
@@ -282,6 +294,7 @@ class PairingSync {
       sealed: List<SyncMessage>.unmodifiable(
         _list(map['sealed']).map(SyncMessage.fromJson),
       ),
+      catalogSent: catalogSent,
       legacyIncoming: List<IncomingSync>.unmodifiable(
         _list(map['incoming']).map(IncomingSync.fromJson),
       ),

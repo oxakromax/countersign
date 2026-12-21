@@ -104,6 +104,18 @@ type Status struct {
 	Sync *SyncStatus `json:"sync,omitempty"`
 }
 
+// PhoneCatalog is what the phone said it has: names, types and whether an
+// automatic rule answers for each, never values.
+type PhoneCatalog struct {
+	// Active is true once the phone accepted syncing with this vault.
+	Active bool `json:"active"`
+	// Received is true once the phone sent its list (an old app never does).
+	Received bool `json:"received"`
+	// Entries are sorted by name. Auto is 0 (no rule that answers now), -1 (no
+	// expiry) or the expiry in Unix milliseconds; compare it with the clock.
+	Entries []protocol.CatalogEntry `json:"entries"`
+}
+
 // SyncStatus is the non-secret state of the vault sync with the phone.
 type SyncStatus struct {
 	// State is "waiting" (the phone has not accepted yet), "syncing", "ok" or

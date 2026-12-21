@@ -108,6 +108,40 @@ func TestE2ESync(t *testing.T) {
 	wait("llegara la credencial del celular", func(m map[string]vaultEntryJSON) bool {
 		return m["desde-celular"].Value == "secreto-falso-e2e-celular"
 	})
+	// El celular también le dice al PC qué tiene (nombres y tipos, sin valores):
+	// lo que `csign credenciales` muestra a los agentes.
+	var listing string
+	for {
+		cat, err := c.Catalog(ctx)
+		must(t, err)
+		names := map[string]protocol.CatalogEntry{}
+		for _, e := range cat.Entries {
+			names[e.Name] = e
+		}
+		if _, ok := names["desde-celular"]; ok {
+			if _, ok := names["desde-pc"]; !ok {
+				t.Fatalf("el catálogo no trae desde-pc: %v", cat.Entries)
+			}
+			var stdout, stderr bytes.Buffer
+			if code := RunCredenciales(ctx, nil, bytes.NewReader(nil), &stdout, &stderr); code != 0 {
+				t.Fatalf("csign credenciales terminó con %d: %s", code, stderr.String())
+			}
+			listing = stdout.String()
+			break
+		}
+		must(t, c.Sync(ctx))
+		if !sleepCtx(ctx, 500*time.Millisecond) {
+			t.Fatal("no pasó que el celular mandara su catálogo")
+		}
+	}
+	for _, want := range []string{"desde-celular", "desde-pc"} {
+		if !bytes.Contains([]byte(listing), []byte(want)) {
+			t.Fatalf("csign credenciales no lista %s:\n%s", want, listing)
+		}
+	}
+	if bytes.Contains([]byte(listing), []byte("secreto-falso")) {
+		t.Fatalf("csign credenciales mostró un valor:\n%s", listing)
+	}
 	must(t, c.RemoveVaultEntries(ctx, []string{"desde-pc"}))
 	wait("se borrara desde el celular", func(m map[string]vaultEntryJSON) bool { return len(m) == 0 })
 	<-ended

@@ -32,6 +32,11 @@ type vaultSync struct {
 	// Gone are deletions already sent, with their batch, until the phone shows
 	// it has seen them.
 	Gone map[string]int64 `json:"gone,omitempty"`
+	// Catalog is the last list of credentials the phone said it has, and
+	// CatalogSeq the batch it came in (0 if none came yet). Names and types
+	// only; it lives in the vault like the rest of the sync state.
+	Catalog    []protocol.CatalogEntry `json:"catalog,omitempty"`
+	CatalogSeq int64                   `json:"catalogSeq,omitempty"`
 }
 
 func (s *vaultSync) valid() bool {
@@ -205,7 +210,11 @@ func (d *vaultData) receive(k protocol.Keys, phoneSPKI []byte, m protocol.SyncMe
 	}
 	if newKey {
 		d.Sync.Phone = batch.Key
+		d.Sync.Catalog, d.Sync.CatalogSeq = nil, 0 // a list of another phone key
 		d.resetSent()
+	}
+	if batch.HasCatalog && batch.Seq > d.Sync.CatalogSeq {
+		d.Sync.Catalog, d.Sync.CatalogSeq = batch.Catalog, batch.Seq
 	}
 	for _, op := range ops {
 		if d.newer(op.Name, batch.Seen) {
@@ -236,4 +245,20 @@ func (v *vaultStore) Resend(names []string) error {
 		}
 		return nil
 	})
+}
+
+// Catalog returns what the phone said it has. Requires an open vault.
+func (v *vaultStore) Catalog() (PhoneCatalog, error) {
+	data, err := v.read()
+	if err != nil {
+		return PhoneCatalog{}, err
+	}
+	if data.Sync == nil {
+		return PhoneCatalog{}, nil
+	}
+	return PhoneCatalog{
+		Active:   len(data.Sync.Phone) > 0,
+		Received: data.Sync.CatalogSeq > 0,
+		Entries:  data.Sync.Catalog,
+	}, nil
 }

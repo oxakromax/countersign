@@ -76,6 +76,28 @@ void main() {
       expect(batch.ops.single.isSet, isFalse);
     });
 
+    test('catálogo del celular, sin cambios ni firma', () async {
+      final m = message('fromPhoneCatalog');
+      final batch = await fromPhone(m);
+      expect(batch.signed, isFalse);
+      expect(batch.ops, isEmpty);
+      expect(batch.seq, m.seq);
+      final expected = [
+        for (final e in v['catalog'] as List<dynamic>)
+          CatalogEntry(
+            e['name'] as String,
+            e['type'] as String,
+            e['auto'] as int,
+          ),
+      ];
+      expect(expected, hasLength(3));
+      expect(batch.catalog, expected);
+      // Los mensajes de antes no traen catálogo: es lo mismo que «sin dato».
+      expect((await fromPhone(message('fromPhone'))).catalog, isNull);
+      // El catálogo solo existe del celular al PC.
+      await expectLater(fromPc(m), rejected);
+    });
+
     test('rechaza un set sin firma', () async {
       await expectLater(
         fromPhone(message('rejectFromPhoneSetUnsigned')),
@@ -208,6 +230,108 @@ void main() {
       await prepare([
         SyncChange.set('a', inputTypeSecret, 'x' * (maxValuesBytes - 4)),
       ]);
+    });
+  });
+
+  group('catálogo', () {
+    Future<PreparedSync> withCatalog(List<CatalogEntry> catalog) => prepareSync(
+      mailbox: testMailbox,
+      seq: 9,
+      seen: 4,
+      key: bytes('phoneKey'),
+      to: bytes('pcKey'),
+      changes: const [],
+      catalog: catalog,
+    );
+
+    test('lo que arma el celular lo abre el PC, sin valores', () async {
+      final own = await testKeys();
+      const catalog = [
+        CatalogEntry('a', inputTypeSecret, catalogAutoNone),
+        CatalogEntry('b', inputTypeText, catalogAutoForever),
+        CatalogEntry('c', inputTypeSecret, 1798466400000),
+      ];
+      final m = await (await withCatalog(catalog)).seal(own);
+      final batch = await openSyncFromPhone(
+        keys: own,
+        phoneSpki: b64Decode(testPhSpki),
+        mailbox: testMailbox,
+        message: SyncMessage.fromJson(jsonDecode(jsonEncode(m.toJson()))),
+      );
+      expect(batch.catalog, catalog);
+      expect(batch.ops, isEmpty);
+      expect(batch.signed, isFalse);
+      // Un catálogo vacío es un dato distinto de no mandarlo.
+      final empty = await (await withCatalog(const [])).seal(own);
+      final emptyBatch = await openSyncFromPhone(
+        keys: own,
+        phoneSpki: b64Decode(testPhSpki),
+        mailbox: testMailbox,
+        message: empty,
+      );
+      expect(emptyBatch.catalog, isEmpty);
+    });
+
+    test('no arma lo que el PC rechazaría', () async {
+      for (final bad in <List<CatalogEntry>>[
+        const [
+          CatalogEntry('b', inputTypeSecret, 0),
+          CatalogEntry('a', inputTypeSecret, 0),
+        ],
+        const [
+          CatalogEntry('a', inputTypeSecret, 0),
+          CatalogEntry('a', inputTypeText, 0),
+        ],
+        const [CatalogEntry('Con Mayúscula', inputTypeSecret, 0)],
+        const [CatalogEntry('a', 'otro', 0)],
+        const [CatalogEntry('a', inputTypeSecret, -2)],
+        const [CatalogEntry('a', inputTypeSecret, 9007199254740993)],
+        [
+          for (var i = 0; i <= maxCatalog; i++)
+            CatalogEntry(
+              'n${i.toString().padLeft(4, '0')}',
+              inputTypeSecret,
+              0,
+            ),
+        ],
+      ]) {
+        await expectLater(withCatalog(bad), rejected);
+      }
+      // El PC nunca manda catálogo.
+      await expectLater(
+        prepareSync(
+          mailbox: testMailbox,
+          seq: 9,
+          seen: 4,
+          key: bytes('pcKey'),
+          to: bytes('phoneKey'),
+          changes: const [],
+          direction: syncFromPc,
+          catalog: const [],
+        ),
+        rejected,
+      );
+    });
+
+    test('el peor caso cabe en lo que acepta el Worker', () async {
+      final own = await testKeys();
+      final catalog = [
+        for (var i = 0; i < maxCatalog; i++)
+          CatalogEntry(
+            'n${i.toString().padLeft(3, '0')}${'x' * 59}',
+            inputTypeSecret,
+            9007199254740991,
+          ),
+      ];
+      final m = await (await withCatalog(catalog)).seal(own);
+      expect(b64Decode(m.box).length, lessThanOrEqualTo(36 * 1024));
+    });
+
+    test('la huella cambia con el contenido', () async {
+      const a = [CatalogEntry('a', inputTypeSecret, 0)];
+      const b = [CatalogEntry('a', inputTypeSecret, -1)];
+      expect(await catalogDigest(a), await catalogDigest(a));
+      expect(await catalogDigest(a), isNot(await catalogDigest(b)));
     });
   });
 }
