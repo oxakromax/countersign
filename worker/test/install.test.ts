@@ -67,6 +67,7 @@ describe("instalación", () => {
     const page = await api("/", SPANISH);
     expect(page.headers.get("content-type")).toBe("text/html; charset=utf-8");
     expect(page.headers.get("content-security-policy")).toContain("default-src 'none'");
+    expect(page.headers.get("cache-control")).toContain("no-transform");
     expect(page.headers.get("x-content-type-options")).toBe("nosniff");
     const html = await page.text();
     expect(html).toContain('href="/countersign.apk"');
@@ -208,7 +209,7 @@ describe("instalación", () => {
     const response = await api("/countersign.json");
     expect(response.status).toBe(200);
     expect(response.headers.get("content-type")).toBe("application/json");
-    expect(response.headers.get("cache-control")).toBe("public, max-age=300");
+    expect(response.headers.get("cache-control")).toBe("public, max-age=300, no-transform");
     expect(response.headers.get("x-content-type-options")).toBe("nosniff");
     const text = await response.text();
     expect(JSON.parse(text)).toEqual({
@@ -222,7 +223,7 @@ describe("instalación", () => {
     expect(text).not.toContain(release.key);
     const head = await api("/countersign.json", { method: "HEAD" });
     expect(head.status).toBe(200);
-    expect(head.headers.get("cache-control")).toBe("public, max-age=300");
+    expect(head.headers.get("cache-control")).toBe("public, max-age=300, no-transform");
     expect(await head.text()).toBe("");
   });
 

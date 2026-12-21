@@ -33,7 +33,8 @@ export { EnrollLimiter, Mailbox };
 export type { Env };
 
 const BASE_HEADERS: Record<string, string> = {
-  "cache-control": "no-store",
+  // no-transform: el proxy de Cloudflare no puede tocar el cuerpo (p. ej. inyectar el beacon de Web Analytics, que la CSP bloquearía).
+  "cache-control": "no-store, no-transform",
   "x-content-type-options": "nosniff",
 };
 

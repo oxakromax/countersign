@@ -109,7 +109,7 @@ export async function handleInstall(
     if (release === null || release.versionCode === undefined) return notFound(baseHeaders);
     const headers = new Headers(baseHeaders);
     headers.set("content-type", "application/json");
-    headers.set("cache-control", "public, max-age=300");
+    headers.set("cache-control", "public, max-age=300, no-transform");
     const info = {
       version: release.version,
       versionCode: release.versionCode,
