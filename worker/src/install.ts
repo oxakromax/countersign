@@ -1,15 +1,13 @@
-import { installText, type InstallText, type Language } from "./install-text";
+import { installText } from "./install-text";
 import { requestLanguage } from "./lang";
 import {
   CSIGN_RELEASE_KEY,
-  CSIGN_TARGETS,
   csignDownload,
-  csignFileName,
   installScript,
   isCsignPath,
   parseCsignRelease,
-  type CsignRelease,
 } from "./csign";
+import { landingPage } from "./landing";
 import type { Env } from "./mailbox";
 import { publicOrigin } from "./origin";
 
@@ -99,9 +97,10 @@ export async function handleInstall(
     const language = requestLanguage(url, request.headers.get("accept-language"));
     headers.set("content-language", language);
     headers.set("vary", "accept-language");
-    return new Response(head ? null : installPage(release, csign, publicOrigin(url), language), {
-      headers,
-    });
+    return new Response(
+      head ? null : landingPage(installText(language), language, release, csign, publicOrigin(url)),
+      { headers },
+    );
   }
 
   if (bucket === undefined) return notFound(baseHeaders);
@@ -200,117 +199,4 @@ async function serveFile(
   }
   headers.set("content-length", String(object.size));
   return new Response(object.body, { headers });
-}
-
-function escapeHtml(text: string): string {
-  return text
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;");
-}
-
-function groupHex(hex: string): string {
-  return (hex.match(/.{1,8}/g) ?? []).join(" ");
-}
-
-const ICON =
-  '<svg viewBox="0 0 108 108" width="64" height="64" aria-hidden="true">' +
-  '<rect width="108" height="108" rx="24" fill="#27407A"/>' +
-  '<g fill="none" stroke="#fff" stroke-linecap="round" stroke-linejoin="round">' +
-  '<path d="M75.96,44.32 A24,24 0 1 1 66.07,33.26" stroke-width="5"/>' +
-  '<path d="M40,55 L50,65 L76,33" stroke-width="7.5"/></g></svg>';
-
-const STYLE = `
-:root{color-scheme:light dark;--bg:#f7f7f5;--sf:#fff;--tx:#1b1d22;--sc:#5a5e68;--ln:#d3d4d1;--pr:#27407a;--op:#fff}
-@media (prefers-color-scheme:dark){:root{--bg:#121317;--sf:#1c1e24;--tx:#eceef2;--sc:#a9adb8;--ln:#363943;--pr:#b3c5f5;--op:#13234d}}
-*{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:var(--tx);font:1rem/1.5 system-ui,sans-serif}
-main{max-width:34rem;margin:0 auto;padding:2.5rem 1.25rem}
-h1{font-size:1.75rem;line-height:1.2;margin:1rem 0 .5rem}
-h2{font-size:1.125rem;margin:2rem 0 .5rem}
-p{margin:.5rem 0}
-.s{color:var(--sc)}
-.b{display:block;margin:1.5rem 0 .5rem;padding:.875rem 1.25rem;min-height:48px;border-radius:999px;background:var(--pr);color:var(--op);font-weight:600;text-align:center;text-decoration:none}
-.b:focus-visible{outline:3px solid var(--tx);outline-offset:3px}
-ol{padding-left:1.25rem}
-li{margin:.5rem 0}
-code{font:.875rem/1.5 ui-monospace,monospace;overflow-wrap:anywhere}
-pre{margin:.5rem 0;padding:.75rem;background:var(--sf);border:1px solid var(--ln);border-radius:.75rem;white-space:pre-wrap;overflow-wrap:anywhere}
-a:not(.b){color:var(--pr)}
-summary{padding:.75rem 0;cursor:pointer}
-`;
-
-/** Los instaladores de PC; nada si todavía no se publicó `csign`. */
-function csignSection(release: CsignRelease | null, origin: string, text: InstallText): string {
-  if (release === null) return "";
-  const hashes = CSIGN_TARGETS.map(
-    (target) =>
-      `<p><a href="/${csignFileName(target)}">${csignFileName(target)}</a></p>
-<pre>${groupHex(release.files[target].sha256)}</pre>`,
-  ).join("\n");
-  return `<h2>${text.csignTitle}</h2>
-<p>${text.csignIntro}</p>
-<p>${text.csignLinux}</p>
-<pre>curl -fsSL ${escapeHtml(origin)}/install.sh | sh</pre>
-<p>${text.csignWindows}</p>
-<pre>irm ${escapeHtml(origin)}/install.ps1 | iex</pre>
-<p class="s">${text.csignNote}</p>
-<details><summary>${text.csignManual(escapeHtml(release.version))}</summary>
-${hashes}
-</details>`;
-}
-
-function installPage(
-  release: Release | null,
-  csign: CsignRelease | null,
-  origin: string,
-  language: Language,
-): string {
-  const text = installText(language);
-  const download =
-    release === null
-      ? `<p>${text.noRelease}</p>`
-      : `<a class="b" href="${APK_PATH}">${text.download}</a>
-<p class="s">${text.version(escapeHtml(release.version), Math.round(release.size / 1e6))}</p>`;
-  const verify =
-    release === null
-      ? ""
-      : `<h2>${text.verifyTitle}</h2>
-<p>${text.fileHash}</p>
-<pre>${groupHex(release.sha256)}</pre>
-<p>${text.certHash}</p>
-<pre>${groupHex(release.certSha256)}</pre>`;
-  return `<!doctype html>
-<html lang="${language}">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="robots" content="noindex">
-<title>${text.title}</title>
-<style>${STYLE}</style>
-</head>
-<body>
-<main>
-${ICON}
-<h1>Countersign</h1>
-<p>${text.intro}</p>
-${download}
-${csignSection(csign, origin, text)}
-<h2>${text.installTitle}</h2>
-<ol>
-<li>${text.openFile}</li>
-<li>${text.showQr}<pre>csign emparejar --url ${escapeHtml(origin)}</pre></li>
-<li>${text.scan}</li>
-</ol>
-<p class="s">${text.update}</p>
-<h2>${text.agentTitle}</h2>
-<p>${text.agentIntro}</p>
-<pre>npx skills add ${escapeHtml(new URL(origin).host)} -g</pre>
-<p class="s">${text.agentNote}</p>
-${verify}
-</main>
-</body>
-</html>
-`;
 }

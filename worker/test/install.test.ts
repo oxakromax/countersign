@@ -17,6 +17,10 @@ const release = {
 
 const SPANISH = { headers: { "accept-language": "es-CL,es;q=0.9" } };
 
+function plain(html: string): string {
+  return html.replace(/<[^>]*>/g, "");
+}
+
 function bucket(): R2Bucket {
   if (env.DOWNLOADS === undefined) throw new Error("falta DOWNLOADS");
   return env.DOWNLOADS;
@@ -59,6 +63,7 @@ describe("instalación", () => {
 
   it("muestra versión, huellas y el comando con su propio origen", async () => {
     await publish();
+    await publishCsign();
     const page = await api("/", SPANISH);
     expect(page.headers.get("content-type")).toBe("text/html; charset=utf-8");
     expect(page.headers.get("content-security-policy")).toContain("default-src 'none'");
@@ -68,7 +73,7 @@ describe("instalación", () => {
     expect(html).toContain("Versión 1.2.3");
     expect(html.replaceAll(" ", "")).toContain(release.sha256);
     expect(html.replaceAll(" ", "")).toContain(release.certSha256);
-    expect(html).toContain("csign emparejar --url https://worker.test<");
+    expect(plain(html)).toContain("csign emparejar --url https://worker.test");
   });
 
   it("publica enlaces y comandos con https aunque la página llegue por http", async () => {
@@ -76,9 +81,9 @@ describe("instalación", () => {
     await publishCsign();
     const page = await SELF.fetch("http://worker.test/", SPANISH);
     const html = await page.text();
-    expect(html).toContain("csign emparejar --url https://worker.test<");
-    expect(html).toContain("curl -fsSL https://worker.test/install.sh | sh");
-    expect(html).toContain("irm https://worker.test/install.ps1 | iex");
+    expect(plain(html)).toContain("csign emparejar --url https://worker.test");
+    expect(plain(html)).toContain("curl -fsSL https://worker.test/install.sh | sh");
+    expect(plain(html)).toContain("irm https://worker.test/install.ps1 | iex");
     expect(html).not.toContain("http://worker.test");
     for (const path of ["/install.sh", "/install.ps1"]) {
       const script = await (await SELF.fetch(`http://worker.test${path}`)).text();
@@ -87,7 +92,7 @@ describe("instalación", () => {
     }
     // En el propio equipo (`wrangler dev`) se queda con http.
     const local = await (await SELF.fetch("http://localhost:8787/", SPANISH)).text();
-    expect(local).toContain("csign emparejar --url http://localhost:8787<");
+    expect(plain(local)).toContain("csign emparejar --url http://localhost:8787");
   });
 
   it("responde en el idioma del navegador", async () => {
@@ -238,8 +243,8 @@ describe("instalación", () => {
   it("entrega csign y sus instaladores con las huellas de esa versión", async () => {
     await publishCsign();
     const html = await (await api("/", SPANISH)).text();
-    expect(html).toContain("curl -fsSL https://worker.test/install.sh | sh");
-    expect(html).toContain("irm https://worker.test/install.ps1 | iex");
+    expect(plain(html)).toContain("curl -fsSL https://worker.test/install.sh | sh");
+    expect(plain(html)).toContain("irm https://worker.test/install.ps1 | iex");
     for (const path of ["/csign-linux-amd64", "/csign-linux-arm64", "/csign-windows-amd64.exe"]) {
       const file = await api(path);
       expect(file.headers.get("content-disposition")).toBe(
