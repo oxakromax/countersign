@@ -2,15 +2,17 @@ import 'package:flutter/material.dart';
 
 import '../l10n/l10n.dart';
 import '../state/app_controller.dart';
+import '../state/update_controller.dart';
 import 'credentials_screen.dart';
 import 'home_screen.dart';
 import 'settings_screen.dart';
 import 'theme.dart';
 
 class MainShell extends StatefulWidget {
-  const MainShell({super.key, required this.controller});
+  const MainShell({super.key, required this.controller, this.updates});
 
   final AppController controller;
+  final UpdateController? updates;
 
   @override
   State<MainShell> createState() => _MainShellState();
@@ -29,6 +31,7 @@ class _MainShellState extends State<MainShell> {
         0 => HomeScreen(
           key: const ValueKey('home-screen'),
           controller: widget.controller,
+          updates: widget.updates,
           onOpenPc: () {
             setState(() {
               _index = 2;
@@ -42,6 +45,7 @@ class _MainShellState extends State<MainShell> {
         _ => SettingsScreen(
           key: const ValueKey('settings-screen'),
           controller: widget.controller,
+          updates: widget.updates,
         ),
       },
       bottomNavigationBar: NavigationBar(

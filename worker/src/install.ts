@@ -14,6 +14,8 @@ import { publicOrigin } from "./origin";
 
 /** Ruta fija del APK vigente; el objeto real cambia de nombre en cada versión. */
 export const APK_PATH = "/countersign.apk";
+/** Ficha pública de la versión vigente, para que la app sepa si hay una nueva. */
+export const INFO_PATH = "/countersign.json";
 export const RELEASE_KEY = "publicado.json";
 
 const MAX_RELEASE_BYTES = 4096;
@@ -21,6 +23,8 @@ const MAX_RELEASE_BYTES = 4096;
 export interface Release {
   key: string;
   version: string;
+  /** Ausente en manifiestos viejos: sin él no se publica la ficha JSON. */
+  versionCode?: number;
   size: number;
   sha256: string;
   certSha256: string;
@@ -39,12 +43,16 @@ function isHex256(value: unknown): value is string {
 
 export function parseRelease(value: unknown): Release | null {
   if (typeof value !== "object" || value === null) return null;
-  const { key, version, size, sha256, certSha256 } = value as Record<string, unknown>;
+  const { key, version, versionCode, size, sha256, certSha256 } = value as Record<string, unknown>;
   if (typeof key !== "string" || !/^countersign-[0-9A-Za-z.-]{1,80}\.apk$/.test(key)) return null;
   if (typeof version !== "string" || !/^[0-9]+(\.[0-9]+){1,3}$/.test(version)) return null;
   if (typeof size !== "number" || !Number.isSafeInteger(size) || size <= 0) return null;
   if (!isHex256(sha256) || !isHex256(certSha256)) return null;
-  return { key, version, size, sha256, certSha256 };
+  if (versionCode === undefined) return { key, version, size, sha256, certSha256 };
+  if (typeof versionCode !== "number" || !Number.isSafeInteger(versionCode) || versionCode <= 0) {
+    return null;
+  }
+  return { key, version, versionCode, size, sha256, certSha256 };
 }
 
 async function readManifest<T>(
@@ -62,7 +70,7 @@ async function readManifest<T>(
 }
 
 export function isInstallPath(pathname: string): boolean {
-  return pathname === "/" || pathname === APK_PATH || isCsignPath(pathname);
+  return pathname === "/" || pathname === APK_PATH || pathname === INFO_PATH || isCsignPath(pathname);
 }
 
 export async function handleInstall(
@@ -96,6 +104,22 @@ export async function handleInstall(
   }
 
   if (bucket === undefined) return notFound(baseHeaders);
+  if (url.pathname === INFO_PATH) {
+    const release = await readManifest(bucket, RELEASE_KEY, parseRelease);
+    if (release === null || release.versionCode === undefined) return notFound(baseHeaders);
+    const headers = new Headers(baseHeaders);
+    headers.set("content-type", "application/json");
+    headers.set("cache-control", "public, max-age=300");
+    const info = {
+      version: release.version,
+      versionCode: release.versionCode,
+      size: release.size,
+      sha256: release.sha256,
+      certSha256: release.certSha256,
+      url: APK_PATH,
+    };
+    return new Response(head ? null : JSON.stringify(info), { headers });
+  }
   if (url.pathname === APK_PATH) {
     const release = await readManifest(bucket, RELEASE_KEY, parseRelease);
     if (release === null) return notFound(baseHeaders);

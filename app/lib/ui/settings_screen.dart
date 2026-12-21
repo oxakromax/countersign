@@ -3,15 +3,18 @@ import 'package:flutter/material.dart';
 import '../l10n/l10n.dart';
 import '../state/app_controller.dart';
 import '../state/stored_state.dart';
+import '../state/update_controller.dart';
 import 'common.dart';
 import 'pair_screen.dart';
 import 'state_views.dart';
+import 'update_widgets.dart';
 import 'theme.dart';
 
 class SettingsScreen extends StatefulWidget {
-  const SettingsScreen({super.key, required this.controller});
+  const SettingsScreen({super.key, required this.controller, this.updates});
 
   final AppController controller;
+  final UpdateController? updates;
 
   @override
   State<SettingsScreen> createState() => _SettingsScreenState();
@@ -359,6 +362,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         ),
                       ),
                     ],
+                    if (widget.updates != null)
+                      UpdateSettingsSection(updates: widget.updates!),
                   ],
                 ),
         );
