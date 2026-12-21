@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../l10n/l10n.dart';
 import '../state/csign_controller.dart';
@@ -31,6 +32,18 @@ class _HomeScreenState extends State<HomeScreen> {
   int _seenVaultTicket = 0;
   String? _seenActiveId;
 
+  /// Una llave por solicitud: al cambiar de solicitud el estado es nuevo y los
+  /// campos escritos se borran; los atajos alcanzan al detalle por ella.
+  final Map<String, GlobalKey<RequestScreenState>> _requestKeys =
+      <String, GlobalKey<RequestScreenState>>{};
+  final GlobalKey<VaultViewState> _vaultKey = GlobalKey<VaultViewState>();
+
+  /// Si el último dibujo usó el riel (ancho) o la barra (angosto).
+  bool _wide = true;
+
+  GlobalKey<RequestScreenState> _keyFor(String id) =>
+      _requestKeys.putIfAbsent(id, GlobalKey<RequestScreenState>.new);
+
   CsignController get controller => widget.controller;
 
   @override
@@ -39,6 +52,7 @@ class _HomeScreenState extends State<HomeScreen> {
     _seenVaultTicket = controller.vaultFocusTicket;
     _seenActiveId = controller.activeRequest?.id;
     controller.addListener(_onController);
+    HardwareKeyboard.instance.addHandler(_onKey);
     _ticker = Timer.periodic(const Duration(seconds: 1), (_) {
       if (!mounted) {
         return;
@@ -51,6 +65,7 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   void dispose() {
     controller.removeListener(_onController);
+    HardwareKeyboard.instance.removeHandler(_onKey);
     _ticker?.cancel();
     super.dispose();
   }
@@ -74,11 +89,144 @@ class _HomeScreenState extends State<HomeScreen> {
         next = HomeSection.requests;
       }
     }
+    _requestKeys.removeWhere(
+      (id, _) => id != activeId && controller.requestById(id) == null,
+    );
     if (next != _section) {
       setState(() {
         _section = next;
       });
     }
+  }
+
+  /// Atajos de teclado. Con un diálogo o un menú abierto no hacen nada.
+  /// Ninguno rechaza o aprueba por una tecla suelta: Esc solo cierra, Enter
+  /// solo cuenta dentro del campo del PIN y aprobar es Ctrl+Enter.
+  bool _onKey(KeyEvent event) {
+    if (!mounted || event is! KeyDownEvent) {
+      return false;
+    }
+    if (ModalRoute.of(context)?.isCurrent != true) {
+      return false;
+    }
+    final keyboard = HardwareKeyboard.instance;
+    final ctrl = keyboard.isControlPressed;
+    final shift = keyboard.isShiftPressed;
+    final key = event.logicalKey;
+    final inText =
+        FocusManager.instance.primaryFocus?.context
+            ?.findAncestorWidgetOfExactType<EditableText>() !=
+        null;
+    final wide = _wide;
+    final active = controller.activeRequest;
+    final request = active == null ? null : _requestKeys[active.id];
+    // En angosto, con una solicitud abierta no se ven las secciones.
+    final sectionsVisible = wide || active == null;
+
+    if (ctrl && !shift) {
+      final number = <LogicalKeyboardKey, HomeSection>{
+        LogicalKeyboardKey.digit1: HomeSection.requests,
+        LogicalKeyboardKey.digit2: HomeSection.vault,
+        LogicalKeyboardKey.digit3: HomeSection.thisPc,
+      }[key];
+      if (number != null) {
+        if (!sectionsVisible) {
+          return false;
+        }
+        _select(number);
+        return true;
+      }
+      if (key == LogicalKeyboardKey.keyL) {
+        if (controller.vaultOpen) {
+          _lock();
+        }
+        return true;
+      }
+      if (key == LogicalKeyboardKey.keyN) {
+        if (sectionsVisible &&
+            _section == HomeSection.vault &&
+            controller.vaultOpen) {
+          _vaultKey.currentState?.openAdd();
+          return true;
+        }
+        return false;
+      }
+      if (key == LogicalKeyboardKey.enter ||
+          key == LogicalKeyboardKey.numpadEnter) {
+        final state = request?.currentState;
+        if (active != null && state != null && state.mounted) {
+          state.approveFromShortcut();
+          return true;
+        }
+        return false;
+      }
+    }
+    if (ctrl && shift && key == LogicalKeyboardKey.delete) {
+      final state = request?.currentState;
+      if (active != null && state != null && state.mounted) {
+        state.denyFromShortcut();
+        return true;
+      }
+      return false;
+    }
+    if (ctrl || keyboard.isAltPressed || keyboard.isMetaPressed) {
+      return false;
+    }
+    if (key == LogicalKeyboardKey.f5) {
+      if (_section == HomeSection.vault && controller.vaultOpen) {
+        _vaultKey.currentState?.refresh();
+      } else {
+        controller.refreshStatus().ignore();
+      }
+      return true;
+    }
+    if (key == LogicalKeyboardKey.escape) {
+      final state = request?.currentState;
+      if (active != null && state != null && state.mounted) {
+        return state.escape(inTextField: inText);
+      }
+      final vault = _vaultKey.currentState;
+      if (!inText &&
+          sectionsVisible &&
+          _section == HomeSection.vault &&
+          vault != null &&
+          vault.hasSelection) {
+        vault.clearSelection();
+        return true;
+      }
+      return false;
+    }
+    if (inText) {
+      return false;
+    }
+    if (key == LogicalKeyboardKey.delete) {
+      final vault = _vaultKey.currentState;
+      if (sectionsVisible &&
+          _section == HomeSection.vault &&
+          vault != null &&
+          vault.hasSelection) {
+        vault.removeSelected();
+        return true;
+      }
+      return false;
+    }
+    if (wide &&
+        _section == HomeSection.requests &&
+        (key == LogicalKeyboardKey.arrowDown ||
+            key == LogicalKeyboardKey.arrowUp)) {
+      final pending = controller.pendingRequests;
+      if (pending.isEmpty) {
+        return false;
+      }
+      final index = pending.indexWhere((item) => item.id == active?.id);
+      final next = key == LogicalKeyboardKey.arrowDown
+          ? (index < 0 ? 0 : (index + 1).clamp(0, pending.length - 1))
+          : (index < 0 ? 0 : (index - 1).clamp(0, pending.length - 1));
+      // Moverse por la lista solo muestra la solicitud; no la responde.
+      controller.openRequest(pending[next].id);
+      return true;
+    }
+    return false;
   }
 
   void _select(HomeSection section) {
@@ -119,8 +267,15 @@ class _HomeScreenState extends State<HomeScreen> {
 
   Widget _body(HomeSection section, {required bool wide}) {
     return switch (section) {
-      HomeSection.requests => RequestsView(controller: controller, wide: wide),
+      HomeSection.requests => RequestsView(
+        controller: controller,
+        wide: wide,
+        detailKey: controller.activeRequest == null
+            ? null
+            : _keyFor(controller.activeRequest!.id),
+      ),
       HomeSection.vault => VaultView(
+        key: _vaultKey,
         controller: controller,
         focusTicket: controller.vaultFocusTicket,
       ),
@@ -172,10 +327,11 @@ class _HomeScreenState extends State<HomeScreen> {
         return LayoutBuilder(
           builder: (context, constraints) {
             final wide = constraints.maxWidth >= CsSpace.wideBreakpoint;
+            _wide = wide;
             final active = controller.activeRequest;
             if (active != null && !wide) {
               return RequestScreen(
-                key: ValueKey('request-${active.id}'),
+                key: _keyFor(active.id),
                 controller: controller,
                 request: active,
               );
@@ -216,6 +372,10 @@ class _HomeScreenState extends State<HomeScreen> {
                 destinations: <NavigationDestination>[
                   for (final section in HomeSection.values)
                     NavigationDestination(
+                      tooltip: context.l10n.homeNavShortcutTooltip(
+                        _title(section),
+                        section.index + 1,
+                      ),
                       icon: _badged(_icons[section]!.$1, _badgeFor(section)),
                       selectedIcon: _badged(
                         _icons[section]!.$2,
@@ -252,6 +412,11 @@ class _HomeScreenState extends State<HomeScreen> {
           width: 32,
           height: 32,
           excludeFromSemantics: true,
+          errorBuilder: (context, error, stackTrace) => Icon(
+            Icons.verified_user_outlined,
+            size: 32,
+            color: CsColors.of(context).primary,
+          ),
         ),
       ),
       trailing: Expanded(

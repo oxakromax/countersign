@@ -70,7 +70,7 @@ class _ThisPcViewState extends State<ThisPcView> {
               _Row(
                 icon: Icon(
                   Icons.circle,
-                  size: 12,
+                  size: scaledIcon(context, 12),
                   color: online ? colors.primary : colors.bad,
                 ),
                 title: online ? l10n.homeAgentRunning : l10n.homeAgentStopped,
@@ -81,7 +81,7 @@ class _ThisPcViewState extends State<ThisPcView> {
                 _Row(
                   icon: Icon(
                     Icons.smartphone_outlined,
-                    size: 20,
+                    size: scaledIcon(context, 20),
                     color: paired ? colors.primary : colors.secondary,
                   ),
                   title: l10n.thisPcPhoneTitle,
@@ -131,7 +131,7 @@ class _ThisPcViewState extends State<ThisPcView> {
                   controller.vaultOpen
                       ? Icons.lock_open_outlined
                       : Icons.lock_outline,
-                  size: 20,
+                  size: scaledIcon(context, 20),
                   color: controller.vaultOpen
                       ? colors.primary
                       : colors.secondary,
@@ -157,7 +157,7 @@ class _ThisPcViewState extends State<ThisPcView> {
               _Row(
                 icon: Icon(
                   Icons.history_toggle_off,
-                  size: 20,
+                  size: scaledIcon(context, 20),
                   color: colors.secondary,
                 ),
                 title: l10n.homeRememberedStatus(remembered),

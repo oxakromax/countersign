@@ -42,7 +42,6 @@
   "commonErrorMalformed": "El agente respondió de una forma inesperada.",
   "commonErrorRejected": "El agente rechazó la operación.",
   "commonErrorUnexpected": "Ocurrió un problema inesperado.",
-  "homeAppTitle": "Countersign",
   "homePinEmpty": "Escribe el PIN de la bóveda.",
   "homePinInvalid": "El PIN debe tener entre 6 y 64 caracteres.",
   "homeVaultOpened": "Bóveda abierta.",
@@ -99,15 +98,6 @@
       }
     }
   },
-  "homeRequestedBy": "Pide: {name}",
-  "@homeRequestedBy": {
-    "placeholders": {
-      "name": {
-        "type": "String"
-      }
-    }
-  },
-  "homeRequestedByUnknown": "Pide: sin nombre",
   "pairingCodeInvalidDigits": "Escribe los 6 dígitos que muestra el celular.",
   "pairingPreparing": "Preparando el código…",
   "pairingChecking": "Comprobando el código…",
@@ -242,7 +232,7 @@
   "vaultRemoveConfirm": "Quitar",
   "vaultEntryRemoved": "Entrada quitada de la bóveda.",
   "vaultEntriesTitle": "Entradas de la bóveda",
-  "vaultRefreshTooltip": "Actualizar",
+  "vaultRefreshTooltip": "Actualizar (F5)",
   "vaultEmptyTitle": "La bóveda no tiene entradas.",
   "vaultEmptyDetail": "Agrega una para usarla en las solicitudes.",
   "vaultTypeSecret": "Secreto",
@@ -381,6 +371,20 @@
     "placeholders": {
       "name": {
         "type": "String"
+      }
+    }
+  },
+  "requestApproveTooltip": "Aprobar (Ctrl+Intro)",
+  "requestDenyTooltip": "Rechazar (Ctrl+Mayús+Supr)",
+  "vaultAddTooltip": "Agregar a la bóveda (Ctrl+N)",
+  "homeNavShortcutTooltip": "{name} (Ctrl+{number})",
+  "@homeNavShortcutTooltip": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      },
+      "number": {
+        "type": "int"
       }
     }
   }

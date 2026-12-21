@@ -24,10 +24,10 @@ class RequestScreen extends StatefulWidget {
   final bool embedded;
 
   @override
-  State<RequestScreen> createState() => _RequestScreenState();
+  State<RequestScreen> createState() => RequestScreenState();
 }
 
-class _RequestScreenState extends State<RequestScreen> {
+class RequestScreenState extends State<RequestScreen> {
   final TextEditingController _pinController = TextEditingController();
   final Map<String, TextEditingController> _inputControllers =
       <String, TextEditingController>{};
@@ -247,6 +247,35 @@ class _RequestScreenState extends State<RequestScreen> {
       _askingPin = false;
     });
     await _submitDecision(approved: true);
+  }
+
+  /// Lo que hace Ctrl+Enter: lo mismo que el botón Aprobar (si la bóveda está
+  /// cerrada, pide el PIN; sin PIN no se aprueba nada).
+  void approveFromShortcut() {
+    if (_askingPin) {
+      _unlockAndApprove();
+    } else {
+      _approve();
+    }
+  }
+
+  /// Lo que hace Ctrl+Mayús+Supr.
+  void denyFromShortcut() {
+    _deny();
+  }
+
+  /// Esc: sale del PIN o cierra el detalle. Nunca rechaza ni aprueba.
+  /// Devuelve `false` si no hizo nada.
+  bool escape({required bool inTextField}) {
+    if (_askingPin) {
+      _cancelPin();
+      return true;
+    }
+    if (inTextField || _busy) {
+      return false;
+    }
+    controller.closeRequest();
+    return true;
   }
 
   void _cancelPin() {
@@ -677,7 +706,11 @@ class _RequestScreenState extends State<RequestScreen> {
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Icon(Icons.lock_outline, size: 20, color: colors.primary),
+                Icon(
+                  Icons.lock_outline,
+                  size: scaledIcon(context, 20),
+                  color: colors.primary,
+                ),
                 const SizedBox(width: CsSpace.s10),
                 Expanded(
                   child: Text(
@@ -808,15 +841,21 @@ class _RequestScreenState extends State<RequestScreen> {
               ),
             ),
           buttons([
-            OutlinedButton(
-              key: const ValueKey('request-deny'),
-              onPressed: _busy ? null : _deny,
-              child: Text(l10n.requestDeny),
+            Tooltip(
+              message: l10n.requestDenyTooltip,
+              child: OutlinedButton(
+                key: const ValueKey('request-deny'),
+                onPressed: _busy ? null : _deny,
+                child: Text(l10n.requestDeny),
+              ),
             ),
-            FilledButton(
-              key: const ValueKey('request-approve'),
-              onPressed: (_busy || !_fieldsComplete) ? null : _approve,
-              child: Text(_busy ? l10n.requestSending : l10n.requestApprove),
+            Tooltip(
+              message: l10n.requestApproveTooltip,
+              child: FilledButton(
+                key: const ValueKey('request-approve'),
+                onPressed: (_busy || !_fieldsComplete) ? null : _approve,
+                child: Text(_busy ? l10n.requestSending : l10n.requestApprove),
+              ),
             ),
           ]),
         ],
@@ -895,31 +934,42 @@ class _ResultView extends StatelessWidget {
         colors.secondary,
       ),
     };
-    return Center(
-      child: SingleChildScrollView(
-        padding: const EdgeInsets.all(CsSpace.screenPadding),
+    final iconSize = MediaQuery.textScalerOf(context)
+        .clamp(maxScaleFactor: 1.5)
+        .scale(28);
+    final circle = iconSize + 28;
+    return SingleChildScrollView(
+      padding: const EdgeInsets.all(CsSpace.screenPadding),
+      child: Align(
+        alignment: Alignment.topLeft,
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: CsSpace.maxBodyWidth),
           child: Column(
-            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Icon(icon, size: 56, color: color),
+              Container(
+                width: circle,
+                height: circle,
+                decoration: BoxDecoration(
+                  color: colors.selection,
+                  shape: BoxShape.circle,
+                ),
+                child: Icon(icon, size: iconSize, color: color),
+              ),
               const SizedBox(height: CsSpace.s16),
               Text(
                 title,
                 key: const ValueKey('request-result-title'),
-                textAlign: TextAlign.center,
                 style: CsType.reason.copyWith(color: colors.text),
               ),
-              const SizedBox(height: CsSpace.s10),
+              const SizedBox(height: CsSpace.s8),
               Text(
                 message,
                 key: const ValueKey('request-result-message'),
-                textAlign: TextAlign.center,
                 style: CsType.body.copyWith(color: colors.secondary),
               ),
               const SizedBox(height: CsSpace.s24),
-              FilledButton(
+              OutlinedButton(
                 key: const ValueKey('request-close'),
                 onPressed: onClose,
                 child: Text(l10n.requestBackButton),

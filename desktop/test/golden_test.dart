@@ -866,6 +866,15 @@ void main() {
           brightness: variant.brightness,
           textScale: variant.textScale,
         );
+        // El logo del riel se carga aparte: sin esperarlo, la primera captura
+        // sale sin él.
+        await tester.runAsync(() async {
+          await precacheImage(
+            const AssetImage('assets/icons/app_icon.png'),
+            tester.element(find.byType(MaterialApp)),
+          );
+        });
+        await settle(tester);
         await scenario.drive?.call(tester, scene);
         await settle(tester);
         await expectLater(

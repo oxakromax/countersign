@@ -38,6 +38,10 @@ class UntrustedText extends StatelessWidget {
   }
 }
 
+/// Tamaño de un ícono que acompaña al texto: crece con él, hasta 1,5 veces.
+double scaledIcon(BuildContext context, double size) =>
+    MediaQuery.textScalerOf(context).clamp(maxScaleFactor: 1.5).scale(size);
+
 /// Lista con scroll cuyo contenido no pasa de [maxWidth] y queda a la
 /// izquierda; la barra de desplazamiento sigue en el borde de la ventana.
 class ReadingList extends StatelessWidget {
@@ -210,7 +214,7 @@ class AgentDownBanner extends StatelessWidget {
                 tooltip: l10n.homeCopyCommand,
                 icon: Icon(
                   Icons.copy_outlined,
-                  size: 18,
+                  size: scaledIcon(context, 18),
                   color: colors.warningText,
                 ),
                 onPressed: () async {

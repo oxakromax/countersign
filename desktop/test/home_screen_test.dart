@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:countersign_desktop/agent/models.dart';
 import 'package:countersign_desktop/l10n/l10n.dart';
@@ -151,6 +152,136 @@ void main() {
       await disposeHome(tester);
     },
   );
+
+  group('atajos de teclado', () {
+    late FakeAgentApi api;
+    late CsignController controller;
+
+    Future<void> openWith(WidgetTester tester, {bool vaultOpen = true}) async {
+      api = FakeAgentApi();
+      api.statusValue = AgentStatus(
+        vaultOpen: vaultOpen,
+        remembered: 0,
+        saved: const <String>[],
+      );
+      api.entries = <VaultEntry>[
+        const VaultEntry(name: 'uno', type: inputTypeSecret),
+      ];
+      controller = CsignController(api: api);
+      addTearDown(controller.dispose);
+      controller.handleWatchMessage(WatchStatusEvent(api.statusValue));
+      controller.handleWatchMessage(
+        WatchPendingEvent(pending('vieja', 'Primera')),
+      );
+      controller.handleWatchMessage(
+        WatchPendingEvent(pending('nueva', 'Segunda')),
+      );
+      await pumpHome(tester, controller, size: const Size(1100, 720));
+    }
+
+    Future<void> ctrl(WidgetTester tester, LogicalKeyboardKey key) async {
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyEvent(key);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('Ctrl+Intro aprueba; Intro solo y Esc no', (tester) async {
+      await openWith(tester);
+      expect(controller.activeRequest?.id, 'nueva');
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pump();
+      expect(api.lastDecideId, isNull);
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pump();
+      // Esc cierra el detalle, pero no responde nada.
+      expect(controller.activeRequest, isNull);
+      expect(api.lastDecideId, isNull);
+      expect(controller.pendingCount, 2);
+
+      await tester.tap(find.byKey(const ValueKey('pending-vieja')));
+      await tester.pump();
+      await ctrl(tester, LogicalKeyboardKey.enter);
+      expect(api.lastDecideId, 'vieja');
+      expect(api.lastApproved, isTrue);
+      await disposeHome(tester);
+    });
+
+    testWidgets('Ctrl+Mayús+Supr rechaza', (tester) async {
+      await openWith(tester);
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.delete);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await tester.pumpAndSettle();
+      expect(api.lastDecideId, 'nueva');
+      expect(api.lastApproved, isFalse);
+      await disposeHome(tester);
+    });
+
+    testWidgets('con la bóveda cerrada Ctrl+Intro pide el PIN, no aprueba', (
+      tester,
+    ) async {
+      await openWith(tester, vaultOpen: false);
+      await ctrl(tester, LogicalKeyboardKey.enter);
+      expect(api.lastDecideId, isNull);
+      expect(find.byKey(const ValueKey('request-pin')), findsOneWidget);
+      // Esc sale del PIN sin cerrar ni rechazar.
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pump();
+      expect(find.byKey(const ValueKey('request-pin')), findsNothing);
+      expect(controller.activeRequest?.id, 'nueva');
+      expect(api.lastDecideId, isNull);
+      await disposeHome(tester);
+    });
+
+    testWidgets('las flechas recorren la lista sin aprobar', (tester) async {
+      await openWith(tester);
+      expect(controller.activeRequest?.id, 'nueva');
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.pump();
+      expect(controller.activeRequest?.id, 'vieja');
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+      await tester.pump();
+      expect(controller.activeRequest?.id, 'nueva');
+      expect(api.lastDecideId, isNull);
+      await disposeHome(tester);
+    });
+
+    testWidgets('Ctrl+2 va a Bóveda, Ctrl+N agrega y Supr pide confirmar', (
+      tester,
+    ) async {
+      await openWith(tester);
+      await ctrl(tester, LogicalKeyboardKey.digit2);
+      expect(find.text('Entradas de la bóveda'), findsOneWidget);
+
+      await ctrl(tester, LogicalKeyboardKey.keyN);
+      expect(find.byKey(const ValueKey('vault-name')), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('vault-add-cancel')));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const ValueKey('vault-select-uno')));
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.delete);
+      await tester.pumpAndSettle();
+      expect(find.text('¿Quitar «uno» de la bóveda?'), findsOneWidget);
+      expect(api.calls.contains('vault_remove'), isFalse);
+      await tester.tap(find.byKey(const ValueKey('remove-cancel')));
+      await tester.pumpAndSettle();
+
+      // Esc quita la selección.
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pump();
+      expect(find.byKey(const ValueKey('vault-selection')), findsNothing);
+
+      await ctrl(tester, LogicalKeyboardKey.digit1);
+      expect(find.byKey(const ValueKey('pending-vieja')), findsOneWidget);
+      await disposeHome(tester);
+    });
+  });
 
   testWidgets('agente en línea permite olvidar lo recordado', (tester) async {
     final api = FakeAgentApi();

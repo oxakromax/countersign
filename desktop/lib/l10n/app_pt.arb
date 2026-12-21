@@ -18,7 +18,6 @@
   "commonErrorMalformed": "O agente respondeu de uma forma inesperada.",
   "commonErrorRejected": "O agente recusou a operação.",
   "commonErrorUnexpected": "Ocorreu um problema inesperado.",
-  "homeAppTitle": "Countersign",
   "homePinEmpty": "Digite o PIN do cofre.",
   "homePinInvalid": "O PIN deve ter entre 6 e 64 caracteres.",
   "homeVaultOpened": "Cofre aberto.",
@@ -54,8 +53,6 @@
   "homeCancel": "Cancelar",
   "homeExpired": "Expirou",
   "homeExpiresIn": "Expira em {time}",
-  "homeRequestedBy": "Solicitado por: {name}",
-  "homeRequestedByUnknown": "Solicitado por: sem nome",
   "pairingCodeInvalidDigits": "Digite os 6 dígitos que aparecem no celular.",
   "pairingPreparing": "Preparando o código…",
   "pairingChecking": "Verificando o código…",
@@ -134,7 +131,7 @@
   "vaultRemoveConfirm": "Remover",
   "vaultEntryRemoved": "Entrada removida do cofre.",
   "vaultEntriesTitle": "Entradas do cofre",
-  "vaultRefreshTooltip": "Atualizar",
+  "vaultRefreshTooltip": "Atualizar (F5)",
   "vaultEmptyTitle": "O cofre não tem entradas.",
   "vaultEmptyDetail": "Adicione uma para usá-la nas solicitações.",
   "vaultTypeSecret": "Segredo",
@@ -266,6 +263,20 @@
     "placeholders": {
       "name": {
         "type": "String"
+      }
+    }
+  },
+  "requestApproveTooltip": "Aprovar (Ctrl+Enter)",
+  "requestDenyTooltip": "Rejeitar (Ctrl+Shift+Del)",
+  "vaultAddTooltip": "Adicionar ao cofre (Ctrl+N)",
+  "homeNavShortcutTooltip": "{name} (Ctrl+{number})",
+  "@homeNavShortcutTooltip": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      },
+      "number": {
+        "type": "int"
       }
     }
   }

@@ -17,16 +17,36 @@ class VaultView extends StatefulWidget {
   final int focusTicket;
 
   @override
-  State<VaultView> createState() => _VaultViewState();
+  State<VaultView> createState() => VaultViewState();
 }
 
-class _VaultViewState extends State<VaultView> {
+class VaultViewState extends State<VaultView> {
   /// Cuántos nombres lista el diálogo de quitar antes de resumir con «y N más».
   static const int _maxListedNames = 6;
 
   final Set<String> _selected = <String>{};
 
   CsignController get controller => widget.controller;
+
+  /// Para los atajos de teclado de la ventana.
+  bool get hasSelection => _selected.isNotEmpty;
+
+  void clearSelection() => setState(_selected.clear);
+
+  Future<void> refresh() => _refresh();
+
+  Future<void> openAdd() => _openAdd();
+
+  /// Supr: pide confirmar el borrado de lo elegido; no borra sin confirmar.
+  Future<void> removeSelected() {
+    final chosen = controller.entries
+        .where((entry) => _selected.contains(entry.name))
+        .toList(growable: false);
+    if (chosen.isEmpty) {
+      return Future<void>.value();
+    }
+    return _confirmRemove(chosen);
+  }
 
   Future<void> _refresh() async {
     try {
@@ -176,7 +196,7 @@ class _VaultViewState extends State<VaultView> {
               SyncStatus.error => Icons.sync_problem,
               _ => upToDate ? Icons.check : Icons.sync,
             },
-            size: 20,
+            size: scaledIcon(context, 20),
             color: needsAttention ? colors.warningText : colors.secondary,
           );
     final button = upToDate
@@ -254,11 +274,14 @@ class _VaultViewState extends State<VaultView> {
             ),
             if (!empty) ...[
               const SizedBox(width: CsSpace.s8),
-              FilledButton.icon(
-                key: const ValueKey('vault-add-open'),
-                onPressed: _openAdd,
-                icon: const Icon(Icons.add),
-                label: Text(l10n.vaultAddButton),
+              Tooltip(
+                message: l10n.vaultAddTooltip,
+                child: FilledButton.icon(
+                  key: const ValueKey('vault-add-open'),
+                  onPressed: _openAdd,
+                  icon: const Icon(Icons.add),
+                  label: Text(l10n.vaultAddButton),
+                ),
               ),
             ],
           ],
@@ -283,13 +306,12 @@ class _VaultViewState extends State<VaultView> {
             onPressed: () => setState(_selected.clear),
           ),
           const SizedBox(width: CsSpace.s4),
-          Expanded(
-            child: Text(
-              l10n.vaultSelected(chosen.length),
-              style: CsType.cardHeading.copyWith(color: colors.text),
-            ),
+          Text(
+            l10n.vaultSelected(chosen.length),
+            style: CsType.cardHeading.copyWith(color: colors.text),
           ),
-          Flexible(
+          const SizedBox(width: CsSpace.s12),
+          Expanded(
             child: Wrap(
               alignment: WrapAlignment.end,
               crossAxisAlignment: WrapCrossAlignment.center,
@@ -331,7 +353,11 @@ class _VaultViewState extends State<VaultView> {
       state = Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(Icons.check, size: 16, color: colors.secondary),
+          Icon(
+            Icons.check,
+            size: scaledIcon(context, 16),
+            color: colors.secondary,
+          ),
           const SizedBox(width: CsSpace.s4),
           Flexible(child: Text(l10n.vaultEntryOnPhone, style: secondary)),
         ],

@@ -10,13 +10,21 @@ import 'theme.dart';
 
 /// Sección «Solicitudes»: lo que está por responder, lo más reciente arriba.
 class RequestsView extends StatelessWidget {
-  const RequestsView({super.key, required this.controller, this.wide = false});
+  const RequestsView({
+    super.key,
+    required this.controller,
+    this.wide = false,
+    this.detailKey,
+  });
 
   final CsignController controller;
 
   /// Con ancho suficiente: lista a la izquierda y la solicitud elegida a la
   /// derecha. Elegir una fila solo la muestra; nunca la aprueba.
   final bool wide;
+
+  /// Para que la ventana alcance al detalle con los atajos de teclado.
+  final GlobalKey<RequestScreenState>? detailKey;
 
   @override
   Widget build(BuildContext context) {
@@ -47,7 +55,7 @@ class RequestsView extends StatelessWidget {
                     ),
                   )
                 : RequestScreen(
-                    key: ValueKey('request-${active.id}'),
+                    key: detailKey ?? ValueKey('request-${active.id}'),
                     controller: controller,
                     request: active,
                     embedded: true,
