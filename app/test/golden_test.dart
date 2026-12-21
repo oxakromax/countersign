@@ -639,7 +639,7 @@ Future<AppController> pumpScenario(
       );
       await scrollAndTap(tester, find.byKey(const ValueKey('fake-scan')));
       return h.controller;
-    case 'pc':
+    case 'ajustes':
       final h = await makeHarness(
         pairings: [testStoredPairing(pcName: 'oxa-pc')],
       );
@@ -1086,7 +1086,7 @@ void main() {
     'solicitud_comando_largo',
     'credenciales',
     'emparejar',
-    'pc',
+    'ajustes',
     'estado_aprobada',
     'estado_rechazada',
     'estado_vencida',
