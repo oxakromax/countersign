@@ -1363,6 +1363,43 @@ void main() {
     await cleanup(tester, h.controller);
   });
 
+  testWidgets('Con texto grande, aprobar va arriba de rechazar', (
+    tester,
+  ) async {
+    setViewport(tester, const Size(412, 915));
+    final payload = await testPayload(
+      createdAt: baseNow,
+      expiresAt: baseNow + 300,
+    );
+    final envelope = await makeEnvelope(payload: payload);
+    final h = await makeHarness(envelopes: [envelope]);
+    final approve = find.byKey(const ValueKey('approve-button'));
+    final deny = find.byKey(const ValueKey('deny-button'));
+
+    await pumpScreen(
+      tester,
+      RequestScreen(
+        controller: h.controller,
+        request: h.controller.pending.single,
+      ),
+    );
+    // Tamaño normal: lado a lado, rechazar a la izquierda.
+    expect(tester.getTopLeft(deny).dy, tester.getTopLeft(approve).dy);
+    expect(tester.getTopLeft(deny).dx, lessThan(tester.getTopLeft(approve).dx));
+
+    await pumpScreen(
+      tester,
+      RequestScreen(
+        controller: h.controller,
+        request: h.controller.pending.single,
+      ),
+      textScale: 2.0,
+    );
+    // Texto grande: apiladas, la principal arriba.
+    expect(tester.getTopLeft(approve).dy, lessThan(tester.getTopLeft(deny).dy));
+    await cleanup(tester, h.controller);
+  });
+
   testWidgets('El botón de actualizar de Inicio vuelve a pedir solicitudes', (
     tester,
   ) async {

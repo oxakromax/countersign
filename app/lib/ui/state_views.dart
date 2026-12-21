@@ -6,6 +6,9 @@ import 'common.dart';
 import 'pair_screen.dart';
 import 'theme.dart';
 
+/// Tono del ícono de un estado final.
+enum TerminalTone { success, warning, neutral }
+
 /// Estados de pantalla completa (aprobada, rechazada, vencida, etc.).
 class TerminalStateView extends StatelessWidget {
   const TerminalStateView({
@@ -15,9 +18,11 @@ class TerminalStateView extends StatelessWidget {
     required this.paragraphs,
     required this.onBack,
     this.backLabel,
+    this.tone = TerminalTone.neutral,
   });
 
   final IconData icon;
+  final TerminalTone tone;
   final String title;
   final List<String> paragraphs;
   final VoidCallback onBack;
@@ -26,6 +31,19 @@ class TerminalStateView extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = CsColors.of(context);
+    final (Color fill, Color border, Color iconColor) = switch (tone) {
+      TerminalTone.success => (
+        colors.selection,
+        colors.selection,
+        colors.primary,
+      ),
+      TerminalTone.warning => (
+        colors.warningBackground,
+        colors.warningBorder,
+        colors.warningText,
+      ),
+      TerminalTone.neutral => (colors.surface, colors.line, colors.text),
+    };
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -38,9 +56,20 @@ class TerminalStateView extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const SizedBox(height: CsSpace.s24),
-                Icon(icon, size: CsSpace.s40, color: colors.text),
-                const SizedBox(height: CsSpace.s16),
+                const SizedBox(height: CsSpace.s40),
+                ExcludeSemantics(
+                  child: Container(
+                    width: 56,
+                    height: 56,
+                    decoration: BoxDecoration(
+                      color: fill,
+                      shape: BoxShape.circle,
+                      border: Border.all(color: border),
+                    ),
+                    child: Icon(icon, size: 28, color: iconColor),
+                  ),
+                ),
+                const SizedBox(height: CsSpace.s20),
                 Semantics(
                   header: true,
                   child: Text(

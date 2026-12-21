@@ -210,10 +210,13 @@ class _VaultScreenState extends State<VaultScreen> {
       children: [
         Semantics(
           header: true,
-          child: Text(title, style: CsType.title.copyWith(color: colors.text)),
+          child: Text(
+            title,
+            style: CsType.cardHeading.copyWith(color: colors.text),
+          ),
         ),
         const SizedBox(height: CsSpace.s4),
-        Text(hint, style: CsType.secondary.copyWith(color: colors.secondary)),
+        Text(hint, style: CsType.body.copyWith(color: colors.secondary)),
         const SizedBox(height: CsSpace.s12),
       ],
     );
@@ -260,54 +263,73 @@ class _VaultScreenState extends State<VaultScreen> {
 
   List<Widget> _deleted(BuildContext context, StoredPairing pairing) {
     final l10n = context.l10n;
-    final colors = CsColors.of(context);
+    final large = MediaQuery.textScalerOf(context).scale(14) > 18;
     return [
       _heading(context, l10n.vaultDeletedTitle, l10n.vaultDeletedHint),
       for (final item in pairing.deleted.reversed)
         Padding(
           key: ValueKey('deleted-${item.name}'),
           padding: const EdgeInsets.only(bottom: CsSpace.s8),
-          child: Row(
-            children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    UntrustedText(
-                      item.name,
-                      style: CsType.rowTitle.copyWith(color: colors.text),
-                    ),
-                    Text(
-                      l10n.vaultDeletedOn(
-                        formatShortDate(item.deletedAt, l10n),
-                      ),
-                      style: CsType.secondary.copyWith(color: colors.secondary),
-                    ),
-                  ],
-                ),
-              ),
-              TextButton(
-                key: ValueKey('restore-${item.name}'),
-                onPressed: _busy
-                    ? null
-                    : () => _run(
-                        () => controller.restoreDeleted(
-                          mailbox: widget.mailbox,
-                          name: item.name,
-                        ),
-                        l10n.vaultDeletedRestored(escapeUntrusted(item.name)),
-                      ),
-                child: Text(l10n.vaultDeletedRestore),
-              ),
-              CsIconButton(
-                key: ValueKey('purge-${item.name}'),
-                icon: Icons.delete_forever,
-                label: l10n.vaultDeletedPurge(escapeUntrusted(item.name)),
-                onPressed: _busy ? null : () => _purge(item.name),
-              ),
-            ],
-          ),
+          child: _deletedRow(context, item, large),
         ),
     ];
+  }
+
+  Widget _deletedRow(BuildContext context, DeletedCredential item, bool large) {
+    final l10n = context.l10n;
+    final colors = CsColors.of(context);
+    final info = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        UntrustedText(
+          item.name,
+          style: CsType.rowTitle.copyWith(color: colors.text),
+        ),
+        Text(
+          l10n.vaultDeletedOn(formatShortDate(item.deletedAt, l10n)),
+          style: CsType.secondary.copyWith(color: colors.secondary),
+        ),
+      ],
+    );
+    final restore = TextButton(
+      key: ValueKey('restore-${item.name}'),
+      onPressed: _busy
+          ? null
+          : () => _run(
+              () => controller.restoreDeleted(
+                mailbox: widget.mailbox,
+                name: item.name,
+              ),
+              l10n.vaultDeletedRestored(escapeUntrusted(item.name)),
+            ),
+      child: Text(l10n.vaultDeletedRestore),
+    );
+    final purge = CsIconButton(
+      key: ValueKey('purge-${item.name}'),
+      icon: Icons.delete_forever,
+      color: colors.bad,
+      label: l10n.vaultDeletedPurge(escapeUntrusted(item.name)),
+      onPressed: _busy ? null : () => _purge(item.name),
+    );
+    if (large) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          info,
+          Wrap(
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: CsSpace.s8,
+            children: [restore, purge],
+          ),
+        ],
+      );
+    }
+    return Row(
+      children: [
+        Expanded(child: info),
+        restore,
+        purge,
+      ],
+    );
   }
 }

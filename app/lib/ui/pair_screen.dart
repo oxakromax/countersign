@@ -380,11 +380,15 @@ class _PairScreenState extends State<PairScreen> {
                 Semantics(
                   label: l10n.pairCodeSemantics(spacedDigits),
                   child: ExcludeSemantics(
-                    child: Text(
-                      spacedCode,
-                      key: const ValueKey('pairing-sas'),
-                      style: CsType.sas.copyWith(color: colors.text),
-                      textDirection: TextDirection.ltr,
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      alignment: Alignment.centerLeft,
+                      child: Text(
+                        spacedCode,
+                        key: const ValueKey('pairing-sas'),
+                        style: CsType.sas.copyWith(color: colors.text),
+                        textDirection: TextDirection.ltr,
+                      ),
                     ),
                   ),
                 ),
@@ -431,46 +435,26 @@ class _PairScreenState extends State<PairScreen> {
           ),
           child: SafeArea(
             top: false,
-            child: Row(
-              children: [
-                Expanded(
-                  child: OutlinedButton(
-                    key: const ValueKey('pair-no-match-button'),
-                    style: OutlinedButton.styleFrom(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: CsSpace.s8,
-                        vertical: CsSpace.s12,
-                      ),
-                    ),
-                    onPressed: _busy ? null : () => unawaited(_cancelPairing()),
-                    child: Text(
-                      l10n.pairCancelButton,
-                      textAlign: TextAlign.center,
-                      softWrap: true,
-                    ),
-                  ),
+            child: ActionPair(
+              stacked: MediaQuery.textScalerOf(context).scale(14) > 18,
+              primary: FilledButton(
+                key: const ValueKey('pair-confirmed-button'),
+                onPressed: _busy ? null : () => unawaited(_checkConfirmed()),
+                child: Text(
+                  l10n.pairCodeEnteredButton,
+                  textAlign: TextAlign.center,
+                  softWrap: true,
                 ),
-                const SizedBox(width: CsSpace.s12),
-                Expanded(
-                  child: FilledButton(
-                    key: const ValueKey('pair-confirmed-button'),
-                    style: FilledButton.styleFrom(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: CsSpace.s8,
-                        vertical: CsSpace.s12,
-                      ),
-                    ),
-                    onPressed: _busy
-                        ? null
-                        : () => unawaited(_checkConfirmed()),
-                    child: Text(
-                      l10n.pairCodeEnteredButton,
-                      textAlign: TextAlign.center,
-                      softWrap: true,
-                    ),
-                  ),
+              ),
+              secondary: OutlinedButton(
+                key: const ValueKey('pair-no-match-button'),
+                onPressed: _busy ? null : () => unawaited(_cancelPairing()),
+                child: Text(
+                  l10n.pairCancelButton,
+                  textAlign: TextAlign.center,
+                  softWrap: true,
                 ),
-              ],
+              ),
             ),
           ),
         ),

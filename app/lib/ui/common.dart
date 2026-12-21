@@ -93,11 +93,15 @@ class CsIconButton extends StatelessWidget {
     required this.icon,
     required this.label,
     required this.onPressed,
+    this.color,
   });
 
   final IconData icon;
   final String label;
   final VoidCallback? onPressed;
+
+  /// Color del ícono; por omisión el del tema.
+  final Color? color;
 
   @override
   Widget build(BuildContext context) {
@@ -105,7 +109,7 @@ class CsIconButton extends StatelessWidget {
       width: CsSpace.iconTarget,
       height: CsSpace.iconTarget,
       child: IconButton(
-        icon: Icon(icon, size: CsSpace.iconSize),
+        icon: Icon(icon, size: CsSpace.iconSize, color: color),
         tooltip: label,
         onPressed: onPressed,
         padding: EdgeInsets.zero,
@@ -259,12 +263,45 @@ class CsSectionLabel extends StatelessWidget {
         header: true,
         child: Text(
           text,
-          style: CsType.secondary.copyWith(
-            color: colors.secondary,
-            fontWeight: FontWeight.w500,
-          ),
+          style: CsType.sectionTitle.copyWith(color: colors.secondary),
         ),
       ),
+    );
+  }
+}
+
+/// Acción principal y secundaria: lado a lado, o apiladas con texto grande
+/// (la principal arriba).
+class ActionPair extends StatelessWidget {
+  const ActionPair({
+    super.key,
+    required this.stacked,
+    required this.primary,
+    required this.secondary,
+  });
+
+  final bool stacked;
+  final Widget primary;
+  final Widget secondary;
+
+  @override
+  Widget build(BuildContext context) {
+    if (stacked) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          primary,
+          const SizedBox(height: CsSpace.s8),
+          secondary,
+        ],
+      );
+    }
+    return Row(
+      children: [
+        Expanded(child: secondary),
+        const SizedBox(width: CsSpace.s12),
+        Expanded(child: primary),
+      ],
     );
   }
 }

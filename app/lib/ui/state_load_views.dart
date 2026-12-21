@@ -62,10 +62,18 @@ class _StateLoadFailedViewState extends State<StateLoadFailedView> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Icon(
-                  Icons.error_outline,
-                  size: CsSpace.s40,
-                  color: colors.text,
+                Text(
+                  'Countersign',
+                  style: CsType.label.copyWith(color: colors.secondary),
+                ),
+                const SizedBox(height: CsSpace.s16),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: Icon(
+                    Icons.error_outline,
+                    size: CsSpace.s40,
+                    color: colors.text,
+                  ),
                 ),
                 const SizedBox(height: CsSpace.s16),
                 Semantics(
@@ -88,7 +96,10 @@ class _StateLoadFailedViewState extends State<StateLoadFailedView> {
                   onPressed: controller.isLoading
                       ? null
                       : () => controller.retryLoadState(),
-                  child: Text(context.l10n.loadRetry),
+                  child: Text(
+                    context.l10n.loadRetry,
+                    textAlign: TextAlign.center,
+                  ),
                 ),
                 const SizedBox(height: CsSpace.s12),
                 OutlinedButton(
@@ -96,7 +107,10 @@ class _StateLoadFailedViewState extends State<StateLoadFailedView> {
                   onPressed: controller.isLoading
                       ? null
                       : () => _confirmReset(context),
-                  child: Text(context.l10n.loadReset),
+                  child: Text(
+                    context.l10n.loadReset,
+                    textAlign: TextAlign.center,
+                  ),
                 ),
               ],
             ),
@@ -157,10 +171,18 @@ class CorruptStateView extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Icon(
-                  Icons.warning_amber_rounded,
-                  size: CsSpace.s40,
-                  color: colors.text,
+                Text(
+                  'Countersign',
+                  style: CsType.label.copyWith(color: colors.secondary),
+                ),
+                const SizedBox(height: CsSpace.s16),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: Icon(
+                    Icons.warning_amber_rounded,
+                    size: CsSpace.s40,
+                    color: colors.text,
+                  ),
                 ),
                 const SizedBox(height: CsSpace.s16),
                 Semantics(
@@ -179,7 +201,10 @@ class CorruptStateView extends StatelessWidget {
                 FilledButton(
                   key: const ValueKey('reset-corrupt-button'),
                   onPressed: () => _confirmReset(context),
-                  child: Text(context.l10n.loadReset),
+                  child: Text(
+                    context.l10n.loadReset,
+                    textAlign: TextAlign.center,
+                  ),
                 ),
               ],
             ),
