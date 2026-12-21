@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:countersign/protocol/protocol.dart';
 import 'package:countersign/services/push_service.dart';
@@ -61,8 +62,11 @@ void main() {
       controller.pairingForMailbox(testMailbox)!;
   List<String> names(AppController controller) =>
       controller.credentialsFor(testMailbox).map((item) => item.name).toList();
-  List<String> waiting(AppController controller) =>
-      pairingOf(controller).sync.pending.map((op) => op.name).toList();
+  List<String> sealedNames(AppController controller) =>
+      pairingOf(controller).credentials
+          .where((item) => item.isSealed)
+          .map((item) => item.name)
+          .toList();
   String valueOf(AppController controller, String name) {
     final item = pairingOf(controller).credentialByName(name)!;
     return utf8.decode(
@@ -79,6 +83,16 @@ void main() {
     security.storage['csign_state_v1']!,
     nowSeconds: 1800000000,
   ).pairings.first;
+
+  /// Recibir del PC no usa nada de la huella ni de las llaves del celular.
+  void expectNoBiometrics() {
+    expect(security.confirmCalls, 0);
+    expect(security.authorizeCalls, 0);
+    expect(security.completeCalls, 0);
+    expect(security.encryptCalls, 0);
+    expect(security.decryptCalls, 0);
+    expect(security.reencryptCalls, 0);
+  }
 
   group('activación', () {
     test('el saludo solo ofrece; la huella fija la clave y responde', () async {
@@ -173,53 +187,102 @@ void main() {
   });
 
   group('del PC al celular', () {
-    test('espera la huella y guarda lo aceptado', () async {
+    test('llega sellado, compartido y sin tocar la huella', () async {
       final controller = await start(
         await pc.activePairing(credentials: [testCredential('mia')]),
       );
-      fromPc(
-        await pc.send(const [
-          SyncChange.set('npm', inputTypeSecret, 'uno'),
-          SyncChange.set('usuario', inputTypeText, 'ñandú'),
-        ]),
-      );
+      final message = await pc.send(const [
+        SyncChange.set('npm', inputTypeSecret, 'uno'),
+        SyncChange.set('usuario', inputTypeText, 'ñandú'),
+      ]);
+      fromPc(message);
       await refresh(controller);
-      expect(waiting(controller), ['npm', 'usuario']);
-      expect(names(controller), ['mia']);
-      expect(security.confirmCalls, 0);
+      expect(names(controller), ['mia', 'npm', 'usuario']);
+      expect(sealedNames(controller), ['npm', 'usuario']);
+      expectNoBiometrics();
+      // Nada en claro: ni el valor ni lo que tenga que ver con él.
       expect(security.storage['csign_state_v1'], isNot(contains('ñandú')));
-
-      await controller.resolveIncoming(
-        mailbox: testMailbox,
-        shown: {'npm', 'usuario'},
-        accepted: {'npm'},
-      );
-      expect(security.confirmCalls, 1);
-      expect(names(controller), ['mia', 'npm']);
-      expect(valueOf(controller, 'npm'), 'uno');
-      expect(
-        pairingOf(controller).credentialByName('npm')!.share,
-        CredentialShare.shared,
-      );
-      expect(waiting(controller), isEmpty);
-      expect(stored().sync.incoming, isEmpty);
+      expect(security.storage['csign_state_v1'], isNot(contains('uno')));
+      for (final item in [
+        pairingOf(controller).credentialByName('npm')!,
+        stored().credentialByName('usuario')!,
+      ]) {
+        expect(item.sealedSeq, message.seq);
+        expect(item.cipher, isEmpty);
+        expect(item.share, CredentialShare.shared);
+      }
+      expect(stored().sync.sealed.single.seq, message.seq);
+      expect(stored().sync.ack, message.seq);
+      expect(pairingOf(controller).credentialByName('mia')!.isSealed, isFalse);
     });
 
-    test('descartar no pide huella', () async {
+    test('lo que no se puede verificar no guarda nada', () async {
       final controller = await start(await pc.activePairing());
-      fromPc(await pc.set('npm', 'uno'));
+      final good = await pc.set('npm', 'uno');
+      final forged = b64Encode(Uint8List.fromList(List.filled(32, 7)));
+      final bad = <String, SyncMessage>{
+        'caja alterada': SyncMessage(
+          seq: good.seq + 1,
+          nonce: good.nonce,
+          box: (good.box.startsWith('A') ? 'B' : 'A') + good.box.substring(1),
+        ),
+        'otro seq': SyncMessage(
+          seq: good.seq + 50,
+          nonce: good.nonce,
+          box: good.box,
+        ),
+        'firma de otro': await pc.send(const [
+          SyncChange.set('aws', inputTypeSecret, 'x'),
+        ], pcSeed: forged),
+      };
+      for (final entry in bad.entries) {
+        push.syncController.add(
+          SyncPush(mailbox: testMailbox, message: entry.value),
+        );
+        await pumpEventQueue();
+        fromPc(entry.value);
+        await refresh(controller);
+        expect(names(controller), isEmpty, reason: entry.key);
+        expect(stored().sync.sealed, isEmpty, reason: entry.key);
+        expect(stored().sync.ack, 0, reason: entry.key);
+        expect(pairingOf(controller).deleted, isEmpty, reason: entry.key);
+      }
+      // Auténtico pero cifrado a otra clave del celular: no se guarda nada.
+      final elsewhere = await pc.send(const [
+        SyncChange.set('aws', inputTypeSecret, 'x'),
+      ], to: (await newSyncKeyPair()).publicKey);
+      fromPc(elsewhere);
       await refresh(controller);
-      await controller.resolveIncoming(
-        mailbox: testMailbox,
-        shown: {'npm'},
-        accepted: const {},
-      );
-      expect(security.confirmCalls, 0);
-      expect(controller.vaultNews, isEmpty);
       expect(names(controller), isEmpty);
+      expect(stored().sync.sealed, isEmpty);
+      expectNoBiometrics();
+      // Lo rechazado no mueve el orden: el siguiente bueno entra.
+      final next = await pc.set('npm', 'uno');
+      fromPc(next);
+      await refresh(controller);
+      expect(sealedNames(controller), ['npm']);
+      // Y repetirlo no duplica nada.
+      push.syncController.add(SyncPush(mailbox: testMailbox, message: next));
+      await pumpEventQueue();
+      expect(stored().sync.sealed, hasLength(1));
+      expect(names(controller), ['npm']);
     });
 
-    test('el valor más nuevo gana y un borrado cancela la espera', () async {
+    test('de una bóveda que nadie aceptó no se guarda: se ofrece', () async {
+      final controller = await start(await pc.activePairing());
+      final other = await FakePcVault.create();
+      other.phoneKey = pc.phoneKey;
+      fromPc(
+        await other.send(const [SyncChange.set('npm', inputTypeSecret, 'x')]),
+      );
+      await refresh(controller);
+      expect(controller.vaultNews.single.changedVault, isTrue);
+      expect(names(controller), isEmpty);
+      expect(stored().sync.sealed, isEmpty);
+      expectNoBiometrics();
+    });
+
+    test('el valor más nuevo gana y un borrado se va a la papelera', () async {
       final controller = await start(await pc.activePairing());
       fromPc(
         await pc.send(const [
@@ -227,61 +290,24 @@ void main() {
           SyncChange.set('aws', inputTypeSecret, 'clave'),
         ]),
       );
-      fromPc(await pc.set('npm', 'nuevo'));
+      final newest = await pc.set('npm', 'nuevo');
+      fromPc(newest);
       fromPc(await pc.send(const [SyncChange.delete('aws')]));
       await refresh(controller);
-      expect(waiting(controller), ['npm']);
-      await controller.resolveIncoming(
-        mailbox: testMailbox,
-        shown: {'npm'},
-        accepted: {'npm'},
+      expect(sealedNames(controller), ['npm']);
+      expect(
+        pairingOf(controller).credentialByName('npm')!.sealedSeq,
+        newest.seq,
       );
-      expect(valueOf(controller, 'npm'), 'nuevo');
-    });
+      // 'aws' se borró, pero su valor sigue en el mensaje que lo trajo.
+      final trash = pairingOf(controller).deleted.single;
+      expect(trash.name, 'aws');
+      expect(trash.isSealed, isTrue);
+      expect(stored().sync.sealed.map((m) => m.seq), contains(trash.sealedSeq));
 
-    test(
-      'lo que cambia con la huella abierta no se guarda ni se pierde',
-      () async {
-        final controller = await start(await pc.activePairing());
-        fromPc(await pc.set('npm', 'viejo'));
-        await refresh(controller);
-        final newer = await pc.set('npm', 'nuevo');
-        security.onConfirmBiometric = (_) async {
-          push.syncController.add(
-            SyncPush(mailbox: testMailbox, message: newer),
-          );
-          await pumpEventQueue();
-          return const AuthOutcome.success();
-        };
-        await controller.resolveIncoming(
-          mailbox: testMailbox,
-          shown: {'npm'},
-          accepted: {'npm'},
-        );
-        expect(names(controller), isEmpty);
-        expect(waiting(controller), ['npm']);
-      },
-    );
-
-    test('reemplazar quita la regla automática y su clave', () async {
-      final rule = AutoRule(
-        expiresAt: null,
-        cipher: fakeEncode(utf8Bytes('x'), autoRuleAad(testMailbox, 'npm')),
-      );
-      final controller = await start(
-        await pc.activePairing(
-          credentials: [testCredential('npm', autoRule: rule)],
-        ),
-      );
-      fromPc(await pc.set('npm', 'otro'));
-      await refresh(controller);
-      await controller.resolveIncoming(
-        mailbox: testMailbox,
-        shown: {'npm'},
-        accepted: {'npm'},
-      );
-      expect(controller.autoRuleFor(testMailbox, 'npm'), isNull);
-      expect(security.deletedAutoKeyMailboxes, [testMailbox]);
+      await controller.purgeDeleted(mailbox: testMailbox, name: 'aws');
+      // Sin credencial que lo cite, el mensaje sellado se descarta.
+      expect(stored().sync.sealed.map((m) => m.seq), [newest.seq]);
     });
 
     test('un borrado solo alcanza a las compartidas y se recupera', () async {
@@ -331,38 +357,261 @@ void main() {
       await refresh(controller);
       expect(pairingOf(controller).deleted, isEmpty);
     });
+  });
+
+  group('abrir lo que llegó sellado', () {
+    Future<AppController> withSealed({
+      String name = 'npm',
+      Map<String, String> more = const {'usuario': 'ñandú'},
+    }) async {
+      final controller = await start(await pc.activePairing());
+      fromPc(
+        await pc.send([
+          SyncChange.set(name, inputTypeSecret, 'uno'),
+          for (final entry in more.entries)
+            SyncChange.set(entry.key, inputTypeText, entry.value),
+        ]),
+      );
+      await refresh(controller);
+      expect(sealedNames(controller), isNotEmpty);
+      expectNoBiometrics();
+      return controller;
+    }
 
     test(
-      'ignora repetidos, ajenos, alterados y los cifrados a otra clave',
+      'con la huella de la regla automática: una vez, y abre todas',
       () async {
-        final controller = await start(await pc.activePairing());
-        final good = await pc.set('npm', 'uno');
-        fromPc(good);
-        await refresh(controller);
-        await controller.resolveIncoming(
-          mailbox: testMailbox,
-          shown: {'npm'},
-          accepted: const {},
+        final controller = await withSealed();
+        await controller.enableAutoRule(mailbox: testMailbox, name: 'npm');
+        expect(security.confirmCalls, 1);
+        expect(security.authorizeCalls, 0);
+        expect(security.encryptCreateFlags, everyElement(isFalse));
+        expect(sealedNames(controller), isEmpty);
+        expect(valueOf(controller, 'npm'), 'uno');
+        expect(valueOf(controller, 'usuario'), 'ñandú');
+        expect(stored().sync.sealed, isEmpty);
+        expect(stored().credentialByName('npm')!.isSealed, isFalse);
+        expect(controller.autoRuleFor(testMailbox, 'npm'), isNotNull);
+      },
+    );
+
+    test('al responder con la credencial, una sola huella', () async {
+      worker.fallbackEnvelopes.add(await testEnvelope());
+      final controller = await withSealed(name: 'npm-publicar');
+      final result = await controller.approve(
+        request: controller.pending.single,
+        choices: const [ApprovalInputChoice.saved('npm-publicar')],
+      );
+      expect(result.outcome, SubmitOutcome.sent);
+      expect(security.authorizeCalls, 1);
+      expect(security.confirmCalls, 0);
+      expect(sealedNames(controller), isEmpty);
+      expect(valueOf(controller, 'npm-publicar'), 'uno');
+      expect(valueOf(controller, 'usuario'), 'ñandú');
+      expect(stored().sync.sealed, isEmpty);
+    });
+
+    test('al renombrar, con la huella de la propia operación', () async {
+      final controller = await withSealed();
+      await controller.renameCredential(
+        mailbox: testMailbox,
+        oldName: 'usuario',
+        newName: 'usuario-2',
+      );
+      await pumpEventQueue();
+      expect(security.authorizeCalls, 1);
+      expect(sealedNames(controller), isEmpty);
+      expect(valueOf(controller, 'usuario-2'), 'ñandú');
+      expect(valueOf(controller, 'npm'), 'uno');
+      // Y el PC recibe el nombre nuevo con el valor que él mismo mandó.
+      expect(await pc.values(worker.syncSent.single), {'usuario-2': 'ñandú'});
+    });
+
+    test('sin huella no se abre nada y sigue sellado', () async {
+      final controller = await withSealed();
+      security.onConfirmBiometric = (_) async =>
+          const AuthOutcome.failure('cancelled');
+      await expectLater(
+        controller.enableAutoRule(mailbox: testMailbox, name: 'npm'),
+        fails('cancelled'),
+      );
+      expect(security.decryptCalls, 0);
+      expect(security.encryptCalls, 0);
+      expect(sealedNames(controller), ['npm', 'usuario']);
+      expect(stored().sync.sealed, hasLength(1));
+    });
+
+    test(
+      'si no se puede guardar lo abierto, sigue sellado e intacto',
+      () async {
+        final controller = await withSealed();
+        security.failWrite = true;
+        await expectLater(
+          controller.enableAutoRule(mailbox: testMailbox, name: 'npm'),
+          throwsA(anything),
         );
-        for (final message in [
-          good,
-          SyncMessage(seq: good.seq + 50, nonce: good.nonce, box: good.box),
-          await pc.send(const [
-            SyncChange.set('aws', inputTypeSecret, 'x'),
-          ], to: (await newSyncKeyPair()).publicKey),
-        ]) {
+        security.failWrite = false;
+        expect(sealedNames(controller), ['npm', 'usuario']);
+        expect(stored().sync.sealed, hasLength(1));
+      },
+    );
+
+    test('lo que cambia con la huella abierta no se pierde', () async {
+      final controller = await withSealed();
+      final newer = await pc.set('npm', 'nuevo');
+      var injected = false;
+      security.onDecryptCredential = (cipher, aad, prompt) async {
+        if (!injected) {
+          // El PC manda otro valor justo mientras se abre el anterior.
+          injected = true;
           push.syncController.add(
-            SyncPush(mailbox: testMailbox, message: message),
+            SyncPush(mailbox: testMailbox, message: newer),
           );
           await pumpEventQueue();
         }
-        expect(waiting(controller), isEmpty);
-        // Un mensaje sin verificar no mueve el orden: el siguiente bueno entra.
-        fromPc(await pc.set('aws', 'dos'));
-        await refresh(controller);
-        expect(waiting(controller), ['aws']);
-      },
-    );
+        return fakeDecode(cipher, aad);
+      };
+      await controller.enableAutoRule(mailbox: testMailbox, name: 'usuario');
+      await pumpEventQueue();
+      // El valor nuevo sigue sellado: el viejo no lo pisó al abrirse.
+      expect(
+        pairingOf(controller).credentialByName('npm')!.sealedSeq,
+        newer.seq,
+      );
+      expect(sealedNames(controller), ['npm']);
+      expect(valueOf(controller, 'usuario'), 'ñandú');
+    });
+  });
+
+  group('conflictos: gana el PC', () {
+    test('un valor distinto del celular va a la papelera', () async {
+      final controller = await start(
+        await pc.activePairing(credentials: [testCredential('npm')]),
+      );
+      fromPc(await pc.set('npm', 'del pc'));
+      await refresh(controller);
+      expect(sealedNames(controller), ['npm']);
+      final old = pairingOf(controller).deleted.single;
+      expect(old.name, 'npm');
+      expect(old.isSealed, isFalse);
+      expect(old.deletedAt, 1800000000);
+      expect(old.seen, isFalse);
+      expect(
+        utf8.decode(fakeDecode(old.cipher, credentialAad(testMailbox, 'npm'))),
+        'valor',
+      );
+      expect(controller.vaultNews.single.deleted.single.name, 'npm');
+      expectNoBiometrics();
+    });
+
+    test('también la que quedó desactualizada', () async {
+      final controller = await start(
+        await pc.activePairing(
+          credentials: [testCredential('npm', share: CredentialShare.outdated)],
+        ),
+      );
+      fromPc(await pc.set('npm', 'del pc'));
+      await refresh(controller);
+      expect(pairingOf(controller).deleted.single.name, 'npm');
+      expect(sealedNames(controller), ['npm']);
+    });
+
+    test('lo que ya era del PC se reemplaza sin papelera', () async {
+      final controller = await start(
+        await pc.activePairing(
+          credentials: [testCredential('npm', share: CredentialShare.shared)],
+        ),
+      );
+      fromPc(await pc.set('npm', 'uno'));
+      await refresh(controller);
+      fromPc(await pc.set('npm', 'dos'));
+      await refresh(controller);
+      expect(sealedNames(controller), ['npm']);
+      expect(pairingOf(controller).deleted, isEmpty);
+      expect(stored().sync.sealed, hasLength(1));
+    });
+
+    Future<AppController> changedHere() async {
+      final controller = await start(
+        await pc.activePairing(
+          credentials: [testCredential('npm', share: CredentialShare.shared)],
+        ),
+      );
+      await controller.replaceCredential(
+        mailbox: testMailbox,
+        name: 'npm',
+        value: 'nuevo',
+      );
+      await pumpEventQueue();
+      expect(worker.syncSent, hasLength(1));
+      expect(
+        pairingOf(controller).credentialByName('npm')!.localSeq,
+        worker.syncSent.single.seq,
+      );
+      return controller;
+    }
+
+    test('lo que cambié aquí y el PC no había visto no se pierde', () async {
+      final controller = await changedHere();
+      // El PC contesta sin haber visto mi mensaje (seen = 0).
+      fromPc(await pc.set('npm', 'del pc'));
+      await refresh(controller);
+      expect(sealedNames(controller), ['npm']);
+      final old = pairingOf(controller).deleted.single;
+      expect(old.name, 'npm');
+      expect(
+        utf8.decode(fakeDecode(old.cipher, credentialAad(testMailbox, 'npm'))),
+        'nuevo',
+      );
+      // El valor del PC no hereda la marca; sobrevive a reiniciar.
+      expect(pairingOf(controller).credentialByName('npm')!.localSeq, isNull);
+      expect(stored().credentialByName('npm')!.localSeq, isNull);
+    });
+
+    test('lo que el PC ya había visto se reemplaza sin copia', () async {
+      final controller = await changedHere();
+      pc.seen = worker.syncSent.single.seq;
+      fromPc(await pc.set('npm', 'del pc'));
+      await refresh(controller);
+      expect(sealedNames(controller), ['npm']);
+      expect(pairingOf(controller).deleted, isEmpty);
+    });
+
+    test('reemplazar quita la regla automática y su clave', () async {
+      final rule = AutoRule(
+        expiresAt: null,
+        cipher: fakeEncode(utf8Bytes('x'), autoRuleAad(testMailbox, 'npm')),
+      );
+      final controller = await start(
+        await pc.activePairing(
+          credentials: [testCredential('npm', autoRule: rule)],
+        ),
+      );
+      fromPc(await pc.set('npm', 'otro'));
+      await refresh(controller);
+      expect(controller.autoRuleFor(testMailbox, 'npm'), isNull);
+      expect(security.deletedAutoKeyMailboxes, [testMailbox]);
+    });
+
+    test('un valor que el PC mandó durante la firma no se pisa', () async {
+      final controller = await start(
+        await pc.activePairing(credentials: [testCredential('npm')]),
+      );
+      fromPc(await pc.set('npm', 'del pc'));
+      final sign = security.onComplete!;
+      security.onComplete = (data) async {
+        await controller.refresh();
+        return sign(data);
+      };
+      await expectLater(
+        controller.shareCredentials(mailbox: testMailbox, names: {'npm'}),
+        fails('incomingConflict'),
+      );
+      await pumpEventQueue();
+      expect(worker.syncSent, isEmpty);
+      expect(sealedNames(controller), ['npm']);
+      expect(pairingOf(controller).deleted.single.name, 'npm');
+    });
   });
 
   group('llamadas al Worker', () {
@@ -383,7 +632,7 @@ void main() {
         SyncPush(mailbox: testMailbox, message: await pc.set('npm', 'uno')),
       );
       await pumpEventQueue();
-      expect(waiting(controller), ['npm']);
+      expect(sealedNames(controller), ['npm']);
       expect(worker.syncCalls, 0);
       expect(worker.getRequestsCalls, calls);
     });
@@ -393,7 +642,7 @@ void main() {
       fromPc(await pc.set('npm', 'uno'));
       push.syncController.add(const SyncPush(mailbox: testMailbox));
       await pumpEventQueue();
-      expect(waiting(controller), ['npm']);
+      expect(sealedNames(controller), ['npm']);
       expect(worker.syncCalls, 1);
     });
 
@@ -402,11 +651,11 @@ void main() {
       fromPc(await pc.set('npm', 'uno'));
       security.failWrite = true;
       await refresh(controller);
-      expect(waiting(controller), isEmpty);
+      expect(sealedNames(controller), isEmpty);
       security.failWrite = false;
       await refresh(controller);
       expect(worker.syncAcks, [0, 0, 0]);
-      expect(waiting(controller), ['npm']);
+      expect(sealedNames(controller), ['npm']);
     });
 
     test('no confirma mientras no termine de guardar', () async {
@@ -431,7 +680,7 @@ void main() {
       await refreshing;
       await pumpEventQueue();
       expect(worker.syncAcks, [0, 0]);
-      expect(waiting(controller), ['npm']);
+      expect(sealedNames(controller), ['npm']);
       expect(stored().sync.ack, message.seq);
     });
 
@@ -458,8 +707,8 @@ void main() {
       gate.complete();
       await deleting;
       await pumpEventQueue();
-      expect(names(controller), ['a']);
-      expect(waiting(controller), ['npm']);
+      expect(names(controller), ['a', 'npm']);
+      expect(sealedNames(controller), ['npm']);
       expect(stored().sync.ack, message.seq);
     });
 
@@ -521,7 +770,7 @@ void main() {
       fromPc(await pc.set('npm', 'uno'));
       final controller = await start(pairing, syncVaults: false);
       expect(worker.syncAcks, [null]);
-      expect(waiting(controller), isEmpty);
+      expect(sealedNames(controller), isEmpty);
     });
 
     test(
@@ -530,7 +779,7 @@ void main() {
         final controller = await start(await pc.activePairing());
         fromPc(await pc.set('npm', 'x' * 12000));
         await refresh(controller);
-        expect(waiting(controller), ['npm']);
+        expect(sealedNames(controller), ['npm']);
         expect(worker.syncCalls, 1);
       },
     );
@@ -563,92 +812,6 @@ void main() {
       expect(security.cancelCalls, 1);
       expect(worker.syncSent, isEmpty);
     });
-
-    test('no pisa una que el PC mandó y nadie vio', () async {
-      final controller = await start(
-        await pc.activePairing(credentials: [testCredential('npm')]),
-      );
-      fromPc(await pc.set('npm', 'del pc'));
-      await refresh(controller);
-      await expectLater(
-        controller.shareCredentials(mailbox: testMailbox, names: {'npm'}),
-        fails('incomingConflict'),
-      );
-      expect(waiting(controller), ['npm']);
-    });
-
-    test('ningún cambio de una compartida pisa el valor que espera', () async {
-      final controller = await start(
-        await pc.activePairing(
-          credentials: [testCredential('npm', share: CredentialShare.shared)],
-        ),
-      );
-      fromPc(await pc.set('npm', 'del pc'));
-      fromPc(await pc.set('otra', 'del pc'));
-      await refresh(controller);
-      for (final change in <Future<void> Function()>[
-        () => controller.replaceCredential(
-          mailbox: testMailbox,
-          name: 'npm',
-          value: 'nuevo',
-        ),
-        () => controller.renameCredential(
-          mailbox: testMailbox,
-          oldName: 'npm',
-          newName: 'npm-2',
-        ),
-      ]) {
-        await expectLater(change(), fails('incomingConflict'));
-      }
-      expect(security.authorizeCalls, 0);
-      expect(waiting(controller), ['npm', 'otra']);
-      expect(names(controller), ['npm']);
-    });
-
-    test('cambiar el tipo tampoco pisa el valor que espera', () async {
-      final controller = await start(
-        await pc.activePairing(
-          credentials: [
-            testCredential(
-              'npm',
-              share: CredentialShare.shared,
-            ).copyWith(type: inputTypeText),
-          ],
-        ),
-      );
-      fromPc(await pc.set('npm', 'del pc'));
-      await refresh(controller);
-      await expectLater(
-        controller.setCredentialType(
-          mailbox: testMailbox,
-          name: 'npm',
-          type: inputTypeSecret,
-        ),
-        fails('incomingConflict'),
-      );
-      expect(waiting(controller), ['npm']);
-    });
-
-    test('si llega otro valor con la huella abierta, no lo pisa', () async {
-      final controller = await start(
-        await pc.activePairing(credentials: [testCredential('npm')]),
-      );
-      fromPc(await pc.set('npm', 'del pc'));
-      final sign = security.onComplete!;
-      security.onComplete = (data) async {
-        await controller.refresh();
-        return sign(data);
-      };
-      await expectLater(
-        controller.shareCredentials(mailbox: testMailbox, names: {'npm'}),
-        fails('incomingConflict'),
-      );
-      await pumpEventQueue();
-      expect(waiting(controller), ['npm']);
-      expect(worker.syncSent, isEmpty);
-      expect(pairingOf(controller).credentials.single.isShared, isFalse);
-    });
-
     test('dice hasta dónde había visto los cambios del PC', () async {
       final controller = await start(
         await pc.activePairing(
@@ -671,44 +834,73 @@ void main() {
       }
     });
 
-    test('descartar la del PC deja la propia como desactualizada', () async {
-      final controller = await start(
-        await pc.activePairing(
-          credentials: [testCredential('npm', share: CredentialShare.shared)],
-        ),
-      );
-      fromPc(await pc.set('npm', 'del pc'));
-      await refresh(controller);
-      await controller.resolveIncoming(
-        mailbox: testMailbox,
-        shown: {'npm'},
-        accepted: const {},
-      );
-      final item = pairingOf(controller).credentials.single;
-      expect(item.share, CredentialShare.outdated);
-      expect(valueOf(controller, 'npm'), 'valor');
-    });
+    test(
+      'cambiar una sellada la abre con la misma huella y llega al PC',
+      () async {
+        final controller = await start(await pc.activePairing());
+        fromPc(
+          await pc.send(const [
+            SyncChange.set('npm', inputTypeSecret, 'uno'),
+            SyncChange.set('otra', inputTypeText, 'ñandú'),
+          ]),
+        );
+        await refresh(controller);
+        await controller.replaceCredential(
+          mailbox: testMailbox,
+          name: 'npm',
+          value: 'nuevo',
+        );
+        await pumpEventQueue();
+        expect(security.authorizeCalls, 1);
+        expect(await pc.values(worker.syncSent.single), {'npm': 'nuevo'});
+        expect(sealedNames(controller), isEmpty);
+        expect(valueOf(controller, 'npm'), 'nuevo');
+        expect(valueOf(controller, 'otra'), 'ñandú');
+      },
+    );
+
+    test(
+      'cambiar el tipo de una sellada manda el valor que el PC mandó',
+      () async {
+        final controller = await start(await pc.activePairing());
+        fromPc(
+          await pc.send(const [SyncChange.set('npm', inputTypeText, 'uno')]),
+        );
+        await refresh(controller);
+        await controller.setCredentialType(
+          mailbox: testMailbox,
+          name: 'npm',
+          type: inputTypeSecret,
+        );
+        await pumpEventQueue();
+        expect(security.authorizeCalls, 1);
+        expect(await pc.values(worker.syncSent.single), {'npm': 'uno'});
+        expect(
+          pairingOf(controller).credentialByName('npm')!.type,
+          inputTypeSecret,
+        );
+        expect(sealedNames(controller), isEmpty);
+      },
+    );
 
     test('no abre dos huellas a la vez', () async {
       final controller = await start(
-        await pc.activePairing(credentials: [testCredential('npm')]),
+        await pc.activePairing(
+          credentials: [testCredential('npm'), testCredential('otra')],
+        ),
       );
-      fromPc(await pc.set('otra', 'del pc'));
+      fromPc(await pc.set('nueva', 'del pc'));
       await refresh(controller);
       final sign = security.onComplete!;
       security.onComplete = (data) async {
         await expectLater(
-          controller.resolveIncoming(
-            mailbox: testMailbox,
-            shown: {'otra'},
-            accepted: {'otra'},
-          ),
+          controller.shareCredentials(mailbox: testMailbox, names: {'otra'}),
           fails('error'),
         );
         return sign(data);
       };
       await controller.shareCredentials(mailbox: testMailbox, names: {'npm'});
-      expect(waiting(controller), ['otra']);
+      expect(security.authorizeCalls, 1);
     });
 
     test('reemplazar, renombrar y cambiar el tipo llegan al PC', () async {
@@ -922,7 +1114,7 @@ void main() {
       await refresh(controller);
       await controller.unshareCredential(mailbox: testMailbox, name: 'a');
       await pumpEventQueue();
-      expect(waiting(controller), isEmpty);
+      expect(sealedNames(controller), ['a']);
       expect(names(controller), ['a']);
       expect(pairingOf(controller).credentials.single.isShared, isFalse);
       expect((await pc.open(worker.syncSent.single)).ops.single.op, syncDelete);
@@ -940,10 +1132,17 @@ void main() {
       expect(pairing.credentials.single.isShared, isFalse);
     });
 
-    test('ida y vuelta completa, y rechazo de lo inválido', () async {
-      final message = await (await FakePcVault.create()).greeting();
-      final pairing = (await pc.activePairing(
-        credentials: [testCredential('a', share: CredentialShare.outdated)],
+    Future<(StoredPairing, SyncMessage)> sealedPairing() async {
+      final base = await pc.activePairing(
+        credentials: [
+          testCredential(
+            'a',
+            share: CredentialShare.outdated,
+          ).copyWith(localSeq: 3),
+        ],
+      );
+      final message = await pc.set('c', 'x');
+      final pairing = base.copyWith(
         deleted: [
           const DeletedCredential(
             name: 'b',
@@ -952,23 +1151,40 @@ void main() {
             deletedAt: 5,
             seen: true,
           ),
+          DeletedCredential(
+            name: 'd',
+            cipher: '',
+            type: inputTypeText,
+            deletedAt: 6,
+            sealedSeq: message.seq,
+          ),
         ],
-      ));
+      );
       final full = pairing.copyWith(
+        credentials: [
+          ...pairing.credentials,
+          StoredCredential(
+            name: 'c',
+            cipher: '',
+            savedAt: 1800000000,
+            share: CredentialShare.shared,
+            sealedSeq: message.seq,
+          ),
+        ],
         sync: pairing.sync.copyWith(
           offeredKey: pairing.sync.pcKey,
           offerDismissed: true,
           seq: 7,
           ack: 8,
           outbox: [message],
-          incoming: [
-            IncomingSync(
-              message: message,
-              pending: const [SyncOp.set('c', inputTypeText)],
-            ),
-          ],
+          sealed: [message],
         ),
       );
+      return (full, message);
+    }
+
+    test('ida y vuelta completa, y rechazo de lo inválido', () async {
+      final (full, _) = await sealedPairing();
       final json = jsonEncode(full.toJson());
       expect(
         jsonEncode(
@@ -977,22 +1193,291 @@ void main() {
         ),
         json,
       );
-      for (final bad in {
-        'pcKey': 'AAAA',
-        'phoneKey': '',
-        'seq': -1,
-        'ack': '1',
-        'outbox': [1],
-        'incoming': [<String, Object>{}],
-      }.entries) {
-        final map = jsonDecode(json) as Map<String, dynamic>;
-        (map['sync'] as Map<String, dynamic>)[bad.key] = bad.value;
+      expect(full.credentials.first.localSeq, 3);
+      Map<String, dynamic> fresh() => jsonDecode(json) as Map<String, dynamic>;
+      Map<String, dynamic> syncOf(Map<String, dynamic> map) =>
+          map['sync'] as Map<String, dynamic>;
+      final mutations = <String, void Function(Map<String, dynamic>)>{
+        'pcKey': (map) => syncOf(map)['pcKey'] = 'AAAA',
+        'phoneKey': (map) => syncOf(map)['phoneKey'] = '',
+        'seq': (map) => syncOf(map)['seq'] = -1,
+        'ack': (map) => syncOf(map)['ack'] = '1',
+        'outbox': (map) => syncOf(map)['outbox'] = [1],
+        'sealed no es lista': (map) => syncOf(map)['sealed'] = 1,
+        'sealed vacío': (map) => syncOf(map)['sealed'] = [<String, Object>{}],
+        'sealed repetido': (map) {
+          final list = syncOf(map)['sealed'] as List;
+          syncOf(map)['sealed'] = [...list, ...list];
+        },
+        'credencial sin su mensaje': (map) =>
+            ((map['credentials'] as List)[1] as Map)['sealed'] = 99,
+        'sellada con cifrado': (map) =>
+            ((map['credentials'] as List)[1] as Map)['cipher'] = 'x',
+        'sellada sin número': (map) =>
+            ((map['credentials'] as List)[1] as Map)['sealed'] = 'x',
+        'sellada con regla automática': (map) =>
+            ((map['credentials'] as List)[1] as Map)['autoRule'] = {
+              'expiresAt': null,
+              'cipher': 'x',
+            },
+        'papelera sin su mensaje': (map) =>
+            ((map['deleted'] as List)[1] as Map)['sealed'] = 99,
+        'papelera sellada con cifrado': (map) =>
+            ((map['deleted'] as List)[1] as Map)['cipher'] = 'x',
+        'localSeq cero': (map) =>
+            ((map['credentials'] as List)[0] as Map)['localSeq'] = 0,
+        'localSeq texto': (map) =>
+            ((map['credentials'] as List)[0] as Map)['localSeq'] = 'x',
+        'sellada con localSeq': (map) =>
+            ((map['credentials'] as List)[1] as Map)['localSeq'] = 5,
+        'sin sellar y sin cifrado': (map) =>
+            ((map['credentials'] as List)[0] as Map)['cipher'] = '',
+      };
+      for (final entry in mutations.entries) {
+        final map = fresh();
+        entry.value(map);
         expect(
           () => StoredPairing.fromJson(map),
           throwsA(isA<ProtocolException>()),
-          reason: bad.key,
+          reason: entry.key,
         );
       }
+    });
+
+    test('un mensaje sellado que nadie cita se descarta al guardar', () async {
+      final (full, _) = await sealedPairing();
+      final bare = full.copyWith(
+        credentials: [full.credentials.first],
+        deleted: [full.deleted.first],
+      );
+      expect(bare.sync.sealed, isEmpty);
+    });
+
+    test('un estado de 1.3.0 con valores en espera pasa a sellado', () async {
+      final base = await pc.activePairing(
+        credentials: [
+          testCredential('npm'),
+          testCredential('mia'),
+          testCredential('aws', share: CredentialShare.shared),
+        ],
+      );
+      final waitingMessage = await pc.send(const [
+        SyncChange.set('npm', inputTypeSecret, 'uno'),
+        SyncChange.set('aws', inputTypeText, 'dos'),
+      ]);
+      final map = jsonDecode(
+        encodeStoredState(
+          StoredState(pairings: [base], answered: AnsweredIds()),
+        ),
+      ) as Map<String, dynamic>;
+      final sync =
+          ((map['pairings'] as List).single as Map<String, dynamic>)['sync']
+              as Map<String, dynamic>;
+      sync['incoming'] = [
+        {
+          'message': waitingMessage.toJson(),
+          'pending': [
+            {'npm': inputTypeSecret},
+            {'aws': inputTypeText},
+          ],
+        },
+      ];
+      final state = StoredState.decode(jsonEncode(map), nowSeconds: 1800000000);
+      final pairing = state.pairings.single;
+      expect(pairing.credentialByName('npm')!.sealedSeq, waitingMessage.seq);
+      expect(pairing.credentialByName('aws')!.sealedSeq, waitingMessage.seq);
+      expect(pairing.credentialByName('mia')!.isSealed, isFalse);
+      expect(
+        pairing.credentials.where((c) => c.isSealed).every((c) => c.isShared),
+        isTrue,
+      );
+      expect(pairing.sync.sealed.single.seq, waitingMessage.seq);
+      // El valor propio distinto del PC va a la papelera; el ya compartido, no.
+      expect(pairing.deleted.map((item) => item.name), ['npm']);
+      expect(pairing.sync.legacyIncoming, isEmpty);
+      expect(jsonEncode(pairing.toJson()), isNot(contains('incoming')));
+      expect(state.migrated, isTrue);
+    });
+  });
+
+  group('con la app cerrada', () {
+    List<String> notified = [];
+
+    setUp(() => notified = []);
+
+    Future<void> receive(SyncPush sync) => processBackgroundSyncPush(
+      sync,
+      security: security,
+      worker: worker,
+      push: push,
+      clock: clock.call,
+      notify: (mailbox) async => notified.add(mailbox),
+    );
+
+    Future<void> install(StoredPairing pairing) async {
+      security.storage['csign_state_v1'] = encodeStoredState(
+        StoredState(pairings: [pairing], answered: AnsweredIds()),
+      );
+    }
+
+    test('guarda sellado lo que viene en el aviso y no avisa', () async {
+      await install(await pc.activePairing());
+      final message = await pc.set('npm', 'uno');
+      await receive(SyncPush(mailbox: testMailbox, message: message));
+      expect(notified, isEmpty);
+      expect(worker.syncCalls, 0);
+      expect(stored().credentialByName('npm')!.sealedSeq, message.seq);
+      expect(stored().credentialByName('npm')!.isShared, isTrue);
+      expect(stored().sync.ack, message.seq);
+      expectNoBiometrics();
+      expect(security.storage['csign_state_v1'], isNot(contains('uno')));
+    });
+
+    test('con el aviso vacío lo pide al Worker', () async {
+      await install(await pc.activePairing());
+      final message = await pc.set('npm', 'uno');
+      fromPc(message);
+      await receive(const SyncPush(mailbox: testMailbox));
+      expect(notified, isEmpty);
+      expect(worker.syncCalls, 1);
+      expect(stored().credentialByName('npm')!.sealedSeq, message.seq);
+      expectNoBiometrics();
+    });
+
+    test('lo que no se puede verificar no se guarda ni avisa', () async {
+      await install(await pc.activePairing());
+      final good = await pc.set('npm', 'uno');
+      final forged = await pc.send(const [
+        SyncChange.set('aws', inputTypeSecret, 'x'),
+      ], pcSeed: b64Encode(Uint8List.fromList(List.filled(32, 7))));
+      for (final message in [
+        SyncMessage(seq: good.seq + 50, nonce: good.nonce, box: good.box),
+        forged,
+      ]) {
+        await receive(SyncPush(mailbox: testMailbox, message: message));
+      }
+      expect(notified, isEmpty);
+      expect(stored().credentials, isEmpty);
+      expect(stored().sync.sealed, isEmpty);
+      expect(stored().sync.ack, 0);
+      // Auténtico pero cifrado a otra clave del celular: tampoco guarda nada.
+      final elsewhere = await pc.send(const [
+        SyncChange.set('aws', inputTypeSecret, 'x'),
+      ], to: (await newSyncKeyPair()).publicKey);
+      await receive(SyncPush(mailbox: testMailbox, message: elsewhere));
+      expect(notified, isEmpty);
+      expect(stored().credentials, isEmpty);
+      expect(stored().sync.sealed, isEmpty);
+      expectNoBiometrics();
+    });
+
+    test(
+      'si no puede guardar, avisa como antes y el cambio sigue en el Worker',
+      () async {
+        await install(await pc.activePairing());
+        final message = await pc.set('npm', 'uno');
+        fromPc(message);
+        security.failWrite = true;
+        await receive(const SyncPush(mailbox: testMailbox));
+        security.failWrite = false;
+        expect(notified, [testMailbox]);
+        expect(stored().credentials, isEmpty);
+        expect(stored().sync.ack, 0);
+        // La app lo recoge al abrirse: el Worker no lo había confirmado.
+        final controller = await start(stored());
+        expect(sealedNames(controller), ['npm']);
+      },
+    );
+
+    test('una bóveda nueva sin aceptar avisa y no guarda', () async {
+      await install(await pc.activePairing());
+      final other = await FakePcVault.create();
+      other.phoneKey = pc.phoneKey;
+      await receive(
+        SyncPush(
+          mailbox: testMailbox,
+          message: await other.send(const [
+            SyncChange.set('npm', inputTypeSecret, 'x'),
+          ]),
+        ),
+      );
+      expect(notified, [testMailbox]);
+      expect(stored().credentials, isEmpty);
+    });
+
+    test('un emparejamiento que no existe avisa sin tocar nada', () async {
+      await install(await pc.activePairing());
+      final before = security.storage['csign_state_v1'];
+      await receive(
+        SyncPush(
+          mailbox: 'AAECAwQFBgcICQoLDA0ODw',
+          message: await pc.set('npm', 'uno'),
+        ),
+      );
+      expect(notified, ['AAECAwQFBgcICQoLDA0ODw']);
+      expect(security.storage['csign_state_v1'], before);
+    });
+
+    test(
+      'la app lo ve al abrirse, sellado, y lo abre con una huella',
+      () async {
+        await install(await pc.activePairing());
+        await receive(
+          SyncPush(mailbox: testMailbox, message: await pc.set('npm', 'uno')),
+        );
+        final controller = await start(stored());
+        expect(sealedNames(controller), ['npm']);
+        await controller.enableAutoRule(mailbox: testMailbox, name: 'npm');
+        expect(security.confirmCalls, 1);
+        expect(valueOf(controller, 'npm'), 'uno');
+      },
+    );
+
+    test(
+      'lo que la app guarda mientras el proceso de fondo consulta se conserva',
+      () async {
+        final pairing = await pc.activePairing();
+        final controller = await start(pairing);
+        final message = await pc.set('npm', 'uno');
+        fromPc(message);
+        worker.onSync = () async {
+          await controller.addCredential(
+            mailbox: testMailbox,
+            name: 'propia',
+            value: 'mía',
+          );
+        };
+        await receive(const SyncPush(mailbox: testMailbox));
+        worker.onSync = null;
+        expect(notified, isEmpty);
+        expect(stored().credentials.map((c) => c.name).toSet(), {
+          'npm',
+          'propia',
+        });
+        expect(stored().credentialByName('npm')!.isSealed, isTrue);
+      },
+    );
+
+    test('una app con copia vieja adopta lo del fondo y no lo pisa', () async {
+      final controller = await start(await pc.activePairing());
+      final message = await pc.set('npm', 'uno');
+      await receive(SyncPush(mailbox: testMailbox, message: message));
+      // La app no sabía nada: escribe a partir de su copia en memoria.
+      expect(names(controller), isEmpty);
+      await controller.addCredential(
+        mailbox: testMailbox,
+        name: 'propia',
+        value: 'mía',
+      );
+      expect(sealedNames(controller), ['npm']);
+      expect(names(controller).toSet(), {'npm', 'propia'});
+      expect(stored().credentialByName('npm')!.sealedSeq, message.seq);
+      expect(stored().sync.sealed.single.seq, message.seq);
+      expect(stored().sync.ack, message.seq);
+      expect(stored().credentialByName('propia'), isNotNull);
+      // Y como ya lo tiene, no lo vuelve a pedir ni lo confirma de menos.
+      await refresh(controller);
+      expect(worker.syncAcks.last, message.seq);
     });
   });
 

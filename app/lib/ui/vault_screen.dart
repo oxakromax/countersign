@@ -3,7 +3,6 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../l10n/l10n.dart';
-import '../protocol/protocol.dart';
 import '../state/app_controller.dart';
 import '../state/stored_state.dart';
 import 'common.dart';
@@ -36,8 +35,6 @@ class VaultCard extends StatelessWidget {
     final lines = <String>[
       if (news.offer)
         news.changedVault ? l10n.vaultOfferChangedTitle : l10n.vaultNewsOffer,
-      if (news.incoming.isNotEmpty)
-        l10n.vaultNewsIncoming(news.incoming.length),
       if (news.deleted.isNotEmpty) l10n.vaultNewsDeleted(news.deleted.length),
     ];
     if (lines.isEmpty) {
@@ -88,8 +85,8 @@ class VaultCard extends StatelessWidget {
   }
 }
 
-/// Todo lo pendiente con la bóveda de un PC: activarla, aceptar lo que mandó y
-/// recuperar lo que borró.
+/// Todo lo pendiente con la bóveda de un PC: activarla y recuperar lo que se
+/// borró o se reemplazó desde el PC.
 class VaultScreen extends StatefulWidget {
   const VaultScreen({
     super.key,
@@ -105,8 +102,6 @@ class VaultScreen extends StatefulWidget {
 }
 
 class _VaultScreenState extends State<VaultScreen> {
-  /// Lo que la persona desmarcó. Lo nuevo aparece marcado.
-  final Set<String> _declined = <String>{};
   bool _busy = false;
 
   AppController get controller => widget.controller;
@@ -134,23 +129,6 @@ class _VaultScreenState extends State<VaultScreen> {
       showMessage(context, done);
     }
     return succeeded;
-  }
-
-  Future<void> _resolve(Set<String> shown, Set<String> accepted) async {
-    final resolved = await _run(
-      () => controller.resolveIncoming(
-        mailbox: widget.mailbox,
-        shown: shown,
-        accepted: accepted,
-      ),
-      accepted.isEmpty
-          ? null
-          : context.l10n.vaultIncomingSaved(accepted.length),
-    );
-    if (resolved) {
-      // Si el PC vuelve a mandar una descartada, aparece marcada.
-      _declined.removeAll(shown);
-    }
   }
 
   Future<void> _purge(String name) async {
@@ -197,7 +175,6 @@ class _VaultScreenState extends State<VaultScreen> {
           );
         }
         final sync = pairing.sync;
-        final pending = sync.pending;
         final colors = CsColors.of(context);
         return Scaffold(
           appBar: AppBar(
@@ -207,9 +184,8 @@ class _VaultScreenState extends State<VaultScreen> {
             padding: const EdgeInsets.all(CsSpace.screenPadding),
             children: [
               if (sync.hasOffer) ..._offer(context, pairing),
-              if (pending.isNotEmpty) ..._incoming(context, pairing, pending),
               if (pairing.deleted.isNotEmpty) ..._deleted(context, pairing),
-              if (!sync.hasOffer && pending.isEmpty && pairing.deleted.isEmpty)
+              if (!sync.hasOffer && pairing.deleted.isEmpty)
                 Text(
                   sync.active ? l10n.vaultUpToDate : l10n.vaultInactiveHint,
                   key: const ValueKey('vault-empty'),
@@ -273,63 +249,6 @@ class _VaultScreenState extends State<VaultScreen> {
           child: Text(l10n.vaultOfferLater),
         ),
       ],
-      const SizedBox(height: CsSpace.s24),
-    ];
-  }
-
-  List<Widget> _incoming(
-    BuildContext context,
-    StoredPairing pairing,
-    List<SyncOp> pending,
-  ) {
-    final l10n = context.l10n;
-    final colors = CsColors.of(context);
-    final shown = pending.map((op) => op.name).toSet();
-    final accepted = shown.difference(_declined);
-    return [
-      _heading(context, l10n.vaultIncomingTitle, l10n.vaultIncomingHint),
-      for (final op in pending)
-        CheckboxListTile(
-          key: ValueKey('incoming-${op.name}'),
-          contentPadding: EdgeInsets.zero,
-          controlAffinity: ListTileControlAffinity.leading,
-          value: !_declined.contains(op.name),
-          onChanged: _busy
-              ? null
-              : (value) => setState(() {
-                  if (value ?? false) {
-                    _declined.remove(op.name);
-                  } else {
-                    _declined.add(op.name);
-                  }
-                }),
-          title: UntrustedText(
-            op.name,
-            style: CsType.body.copyWith(
-              color: colors.text,
-              fontWeight: FontWeight.w700,
-            ),
-          ),
-          subtitle: Text(switch (pairing.credentialByName(op.name)) {
-            null => l10n.vaultIncomingNew,
-            StoredCredential(autoRule: null) => l10n.vaultIncomingReplaces,
-            _ => l10n.vaultIncomingReplacesRule,
-          }),
-        ),
-      const SizedBox(height: CsSpace.s12),
-      if (accepted.isEmpty)
-        OutlinedButton(
-          key: const ValueKey('vault-discard'),
-          onPressed: _busy ? null : () => _resolve(shown, accepted),
-          child: Text(l10n.vaultIncomingDiscard),
-        )
-      else
-        FilledButton.icon(
-          key: const ValueKey('vault-save'),
-          onPressed: _busy ? null : () => _resolve(shown, accepted),
-          icon: const Icon(Icons.fingerprint),
-          label: Text(l10n.vaultIncomingSave(accepted.length)),
-        ),
       const SizedBox(height: CsSpace.s24),
     ];
   }

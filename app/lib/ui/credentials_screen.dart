@@ -453,6 +453,18 @@ class _CredentialRow extends StatelessWidget {
                           ),
                         ),
                       ],
+                      if (credential.isSealed) ...[
+                        const SizedBox(height: CsSpace.s2),
+                        Text(
+                          l10n.credentialsSealed,
+                          key: ValueKey(
+                            'credential-sealed-${entry.pairing.mailbox}-${credential.name}',
+                          ),
+                          style: CsType.secondary.copyWith(
+                            color: colors.secondary,
+                          ),
+                        ),
+                      ],
                       if (_autoRuleLabel(context, credential)
                           case final label?) ...[
                         const SizedBox(height: CsSpace.s4),

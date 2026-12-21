@@ -3,6 +3,7 @@ import 'package:countersign/protocol/protocol.dart';
 import 'package:countersign/services/security_service.dart';
 import 'package:countersign/state/app_controller.dart';
 import 'package:countersign/state/stored_state.dart';
+import 'package:countersign/ui/credentials_screen.dart';
 import 'package:countersign/ui/vault_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -113,7 +114,9 @@ void main() {
     await close(tester);
   });
 
-  testWidgets('guarda solo lo marcado, con una huella', (tester) async {
+  testWidgets('lo del PC llega sellado: sin elegir, sin huella y sin verse', (
+    tester,
+  ) async {
     final pairing = await pc.activePairing(credentials: [testCredential('a')]);
     await open(
       tester,
@@ -125,29 +128,31 @@ void main() {
         ]),
       ],
     );
-    await tap(tester, 'vault-card-$testMailbox');
-    expect(find.textContaining('secreto-'), findsNothing);
-    await tap(tester, 'incoming-a');
-    await tap(tester, 'vault-save');
-    expect(current().sync.pending, isEmpty);
+    expect(security.confirmCalls + security.authorizeCalls, 0);
     expect(current().credentials.map((item) => item.name), ['a', 'b']);
-    expect(
-      current().credentialByName('a')!.cipher,
-      fakeCipherFor(testMailbox, 'a', 'valor'),
-    );
+    expect(current().credentials.every((item) => item.isSealed), isTrue);
+    // Ya no hay nada que elegir ni guardar con una huella.
+    await tap(tester, 'vault-card-$testMailbox');
+    expect(key('vault-save'), findsNothing);
+    expect(key('vault-discard'), findsNothing);
+    expect(key('incoming-a'), findsNothing);
+    // El valor propio que el PC reemplazó se puede recuperar.
+    expect(key('restore-a'), findsOneWidget);
+    expect(find.textContaining('secreto-'), findsNothing);
     await close(tester);
   });
 
-  testWidgets('sin nada marcado solo se puede descartar', (tester) async {
+  testWidgets('la lista muestra lo sellado con su aviso', (tester) async {
     final pairing = await pc.activePairing();
-    await open(tester, pairing, fromPc: [await pc.set('a', 'secreto')]);
-    await tap(tester, 'vault-card-$testMailbox');
-    expect(key('vault-discard'), findsNothing);
-    await tap(tester, 'incoming-a');
-    expect(key('vault-save'), findsNothing);
-    await tap(tester, 'vault-discard');
-    expect(current().credentials, isEmpty);
-    expect(current().sync.pending, isEmpty);
+    await open(tester, pairing, fromPc: [await pc.set('b', 'secreto-dos')]);
+    Navigator.of(tester.element(find.byType(Scaffold).first)).push(
+      MaterialPageRoute<void>(
+        builder: (_) => CredentialsScreen(controller: controller),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(key('credential-sealed-$testMailbox-b'), findsOneWidget);
+    expect(find.textContaining('secreto-'), findsNothing);
     await close(tester);
   });
 

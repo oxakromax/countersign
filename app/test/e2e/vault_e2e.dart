@@ -53,13 +53,14 @@ void main() {
 
     await until('el PC saludara', () => pairing().sync.hasOffer);
     await controller.activateVaultSync(testMailbox);
-    await until('llegara lo del PC', () => pairing().sync.pending.isNotEmpty);
-    expect(pairing().sync.pending.single.name, 'desde-pc');
-    await controller.resolveIncoming(
-      mailbox: testMailbox,
-      shown: {'desde-pc'},
-      accepted: {'desde-pc'},
+    await until(
+      'llegara lo del PC',
+      () => pairing().credentialByName('desde-pc') != null,
     );
+    // Llega sellado, sin huella; se abre con la primera huella que haga falta.
+    expect(pairing().credentialByName('desde-pc')!.isSealed, isTrue);
+    await controller.enableAutoRule(mailbox: testMailbox, name: 'desde-pc');
+    expect(pairing().credentialByName('desde-pc')!.isSealed, isFalse);
     expect(
       utf8.decode(
         fakeDecode(

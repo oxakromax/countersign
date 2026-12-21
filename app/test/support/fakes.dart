@@ -744,6 +744,9 @@ class FakeWorkerClient implements WorkerClient {
   int syncCalls = 0;
   WorkerException? syncError;
 
+  /// Corre dentro de la consulta de sincronización, antes de responder.
+  Future<void> Function()? onSync;
+
   List<SyncMessage> _vaultPage(String mailbox, int ack) {
     final waiting = vaultChanges[mailbox] ?? <SyncMessage>[];
     waiting.removeWhere((message) => message.seq <= ack);
@@ -769,6 +772,7 @@ class FakeWorkerClient implements WorkerClient {
     if (message != null) {
       syncSent.add(message);
     }
+    await onSync?.call();
     return _vaultPage(mailbox, ack);
   }
 

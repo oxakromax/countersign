@@ -1029,7 +1029,7 @@
     }
   },
   "promptSyncActivate": "Sincronizar con este PC",
-  "promptSyncReceive": "Guardar lo que mandó el PC",
+  "promptSyncReceive": "Abrir lo que mandó el PC",
   "promptSyncSend": "Guardar también en el PC",
   "pushChannelVault": "Cambios en tus bóvedas",
   "pushChannelVaultDescription": "Credenciales que se agregaron o borraron en tu PC",
@@ -1044,15 +1044,7 @@
     }
   },
   "vaultNewsOffer": "Puedes sincronizar las credenciales con este PC",
-  "vaultNewsIncoming": "{count, plural, =1{1 credencial espera tu huella} other{{count} credenciales esperan tu huella}}",
-  "@vaultNewsIncoming": {
-    "placeholders": {
-      "count": {
-        "type": "int"
-      }
-    }
-  },
-  "vaultNewsDeleted": "{count, plural, =1{Se borró 1 credencial desde el PC} other{Se borraron {count} credenciales desde el PC}}",
+  "vaultNewsDeleted": "{count, plural, =1{1 credencial se quitó o se reemplazó desde el PC} other{{count} credenciales se quitaron o se reemplazaron desde el PC}}",
   "@vaultNewsDeleted": {
     "placeholders": {
       "count": {
@@ -1064,37 +1056,15 @@
   "vaultStatusInactive": "Sin sincronizar",
   "vaultStatusSending": "Enviando cambios al PC…",
   "vaultOfferTitle": "Sincronizar con este PC",
-  "vaultOfferBody": "Lo que guardes en la bóveda del PC llegará a este celular, y lo aceptas con tu huella. Lo que está en el celular no va al PC, salvo que tú lo marques.",
+  "vaultOfferBody": "Lo que guardes en la bóveda del PC llegará solo a este celular, sin que tengas que elegir. Los valores se abren con tu huella la primera vez que los uses. Lo que está en el celular no va al PC, salvo que tú lo marques.",
   "vaultOfferChangedTitle": "La bóveda de este PC cambió",
   "vaultOfferChangedBody": "No es la misma que aceptaste antes. Es normal si la creaste de nuevo. Si no fuiste tú, no la actives y revisa el PC.",
   "vaultOfferAccept": "Activar con huella",
   "vaultOfferLater": "Ahora no",
-  "vaultOfferDone": "Listo: las credenciales del PC llegarán cuando su bóveda esté abierta.",
-  "vaultIncomingTitle": "Llegaron desde el PC",
-  "vaultIncomingHint": "Las que desmarques se descartan aquí y siguen en el PC.",
-  "vaultIncomingNew": "Nueva",
-  "vaultIncomingReplaces": "Reemplaza la que tienes",
-  "vaultIncomingReplacesRule": "Reemplaza la que tienes y quita su entrega automática",
-  "vaultIncomingSave": "{count, plural, =1{Guardar 1 con huella} other{Guardar {count} con huella}}",
-  "@vaultIncomingSave": {
-    "placeholders": {
-      "count": {
-        "type": "int"
-      }
-    }
-  },
-  "vaultIncomingDiscard": "Descartar todas",
-  "vaultIncomingSaved": "{count, plural, =1{1 credencial guardada.} other{{count} credenciales guardadas.}}",
-  "@vaultIncomingSaved": {
-    "placeholders": {
-      "count": {
-        "type": "int"
-      }
-    }
-  },
-  "vaultDeletedTitle": "Borradas desde el PC",
-  "vaultDeletedHint": "Se guardan 30 días por si fue un error.",
-  "vaultDeletedOn": "Borrada el {date}",
+  "vaultOfferDone": "Listo: las credenciales del PC llegarán solas cuando su bóveda esté abierta.",
+  "vaultDeletedTitle": "Quitadas por el PC",
+  "vaultDeletedHint": "Borradas en el PC, o reemplazadas por otro valor del PC cuando aquí tenías uno distinto. Se guardan 30 días por si fue un error.",
+  "vaultDeletedOn": "Quitada el {date}",
   "@vaultDeletedOn": {
     "placeholders": {
       "date": {
@@ -1137,6 +1107,7 @@
       }
     }
   },
+  "credentialsSealed": "Llegó del PC; se abre con tu huella la primera vez",
   "credentialsSelected": "{count, plural, =1{1 elegida} other{{count} elegidas}}",
   "@credentialsSelected": {
     "placeholders": {
@@ -1183,7 +1154,7 @@
     }
   },
   "credentialsErrorSyncInactive": "Este PC todavía no está sincronizado.",
-  "credentialsErrorIncomingConflict": "El PC mandó otra con ese nombre. Revísala antes de enviar la tuya.",
+  "credentialsErrorIncomingConflict": "El PC cambió esta credencial mientras tanto. Su valor es el que vale; revísalo y vuelve a intentarlo.",
   "credentialDetailShare": "Tener también en este PC",
   "credentialDetailShareHint": "Se guarda en la bóveda de {pc}. Con la bóveda abierta, los comandos de ese PC pueden usarla sin el celular.",
   "@credentialDetailShareHint": {

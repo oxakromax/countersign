@@ -458,6 +458,60 @@ Future<bool> runBackgroundAutoDelivery(
   }
 }
 
+/// Procesa en el isolate de fondo un aviso de cambios en la bóveda de un PC:
+/// los guarda sellados (ver `receiveSyncInBackground`). Devuelve true si
+/// quedaron guardados y no hay nada que avisar.
+Future<bool> runBackgroundVaultSync(
+  SyncPush sync, {
+  required SecurityService security,
+  required WorkerClient worker,
+  required PushService push,
+  DateTime Function()? clock,
+}) async {
+  final controller = AppController(
+    security: security,
+    worker: worker,
+    push: push,
+    clock: clock,
+    pollInterval: const Duration(hours: 1),
+    syncVaults: false,
+  );
+  try {
+    return await controller.receiveSyncInBackground(sync);
+  } finally {
+    controller.dispose();
+  }
+}
+
+/// [runBackgroundVaultSync] y, si no se pudo, el aviso genérico por [notify].
+/// Un fallo nunca muestra detalles: el cambio sigue en el Worker.
+Future<void> processBackgroundSyncPush(
+  SyncPush sync, {
+  required SecurityService security,
+  required WorkerClient worker,
+  required PushService push,
+  required Future<void> Function(String mailbox) notify,
+  DateTime Function()? clock,
+}) async {
+  var stored = false;
+  try {
+    stored = await runBackgroundVaultSync(
+      sync,
+      security: security,
+      worker: worker,
+      push: push,
+      clock: clock,
+    );
+  } catch (error) {
+    if (kDebugMode) {
+      debugPrint('countersign sync: bg ${error.runtimeType}');
+    }
+  }
+  if (!stored) {
+    await notify(sync.mailbox);
+  }
+}
+
 @pragma('vm:entry-point')
 Future<void> countersignFcmBackgroundHandler(RemoteMessage message) async {
   PushTarget? target;
@@ -469,9 +523,16 @@ Future<void> countersignFcmBackgroundHandler(RemoteMessage message) async {
     WidgetsFlutterBinding.ensureInitialized();
     final sync = syncPushFromData(message.data);
     if (sync != null) {
-      // Aquí solo se avisa: el cambio sigue en el Worker y la app lo recoge al
-      // abrirse, junto con las solicitudes.
-      await showVaultNotification(sync.mailbox);
+      // Los cambios se guardan aquí mismo, sellados y sin huella. Solo si no se
+      // pudo (o hay una bóveda nueva que aceptar) se avisa, y la app recoge lo
+      // pendiente al abrirse, junto con las solicitudes.
+      await processBackgroundSyncPush(
+        sync,
+        security: MethodChannelSecurityService(),
+        worker: HttpWorkerClient(),
+        push: const _BackgroundPushService(),
+        notify: showVaultNotification,
+      );
       return;
     }
     if (Firebase.apps.isEmpty) {

@@ -294,6 +294,10 @@ class AppController extends ChangeNotifier {
   int? _lastConnectedAt;
   StateLoadProblem _stateLoadProblem = StateLoadProblem.none;
   bool _approvalInProgress = false;
+
+  /// Lo leído traía valores de 1.3.0 que esperaban la huella: ya pasaron a
+  /// credenciales selladas en memoria y falta guardarlas así.
+  bool _stateMigrated = false;
   bool _pushSetupDone = false;
   Future<void>? _storing;
   final Map<String, ({DateTime at, Duration wait})> _syncRetries =
@@ -452,6 +456,13 @@ class AppController extends ChangeNotifier {
       if (!loaded) {
         return;
       }
+      if (_stateMigrated && syncVaults) {
+        try {
+          await _exclusive(_persist);
+        } catch (_) {
+          // Se guarda con el próximo cambio; la lectura repite la conversión.
+        }
+      }
       await _refreshSecurity();
       await _setupPushOnce();
       if (_pairings.isNotEmpty && !_requiresRepair) {
@@ -537,6 +548,7 @@ class AppController extends ChangeNotifier {
     }
     try {
       final state = StoredState.decode(raw, nowSeconds: nowSeconds());
+      _stateMigrated = state.migrated;
       _pairings = List<StoredPairing>.of(state.pairings);
       _pendingPairings = List<PendingPairing>.of(state.pendingPairings);
       _pendingResponses
@@ -573,6 +585,9 @@ class AppController extends ChangeNotifier {
     final done = Completer<void>();
     _storing = done.future;
     try {
+      if (syncVaults) {
+        await _adoptBackgroundSync();
+      }
       return await action();
     } finally {
       _storing = null;
@@ -587,10 +602,11 @@ class AppController extends ChangeNotifier {
     }
   }
 
-  Future<int?> _savedSyncAck(String mailbox) async {
-    await _settled();
-    return pairingForMailbox(mailbox)?.sync.ack;
-  }
+  /// El último mensaje del PC guardado en disco: lo que confirma al Worker.
+  /// Pasa por [_exclusive] para tomar antes lo que recibió el proceso de los
+  /// avisos, y nunca confirma más de lo que de verdad quedó guardado.
+  Future<int?> _savedSyncAck(String mailbox) =>
+      _exclusive(() async => pairingForMailbox(mailbox)?.sync.ack);
 
   /// El proceso de fondo no toca las credenciales ni la sincronización, y la
   /// app pudo guardarlas mientras él trabajaba: solo agrega el uso.
@@ -610,11 +626,11 @@ class AppController extends ChangeNotifier {
       final used = mine?.credentialByName(item.name);
       final rule = item.autoRule;
       return item.copyWith(
-        lastUsedAt: used?.cipher == item.cipher ? used?.lastUsedAt : null,
-        lastUsedProgram: used?.cipher == item.cipher
+        lastUsedAt: used?.hasSameValue(item) == true ? used?.lastUsedAt : null,
+        lastUsedProgram: used?.hasSameValue(item) == true
             ? used?.lastUsedProgram
             : null,
-        pairs: used?.cipher == item.cipher ? used?.pairs : null,
+        pairs: used?.hasSameValue(item) == true ? used?.pairs : null,
         clearAutoRule: rule != null && !rule.isActiveAt(now),
       );
     }
@@ -2434,13 +2450,19 @@ class AppController extends ChangeNotifier {
       throw const CredentialException('missing');
     }
     Future<(String, AutoRule?)> reencrypt() async {
+      // Una credencial que llegó del PC se abre antes, con la misma huella.
+      await _unseal(mailbox, deviceL10n.promptRenameCredential);
+      final current = pairingForMailbox(mailbox)?.credentialByName(oldName);
+      if (current == null || current.isSealed) {
+        throw const CredentialException('missing');
+      }
       final cipher = await security.reencryptCredential(
-        ciphertext: credential.cipher,
+        ciphertext: current.cipher,
         oldAad: credentialAad(mailbox, oldName),
         newAad: credentialAad(mailbox, newName),
         prompt: deviceL10n.promptRenameCredential,
       );
-      final rule = credential.autoRule;
+      final rule = current.autoRule;
       if (rule == null) {
         return (cipher, null);
       }
@@ -2674,12 +2696,18 @@ class AppController extends ChangeNotifier {
       }
       throw CredentialException(_mappedSecurityError(SecurityException(code)));
     }
+    // Con la misma huella, lo que llegó del PC sin abrir se abre y se guarda.
+    await _unseal(mailbox, prompt);
+    final opened = pairingForMailbox(mailbox)?.credentialByName(name);
+    if (opened == null || opened.isSealed) {
+      throw const CredentialException('missing');
+    }
     Uint8List? plain;
     final String autoCipher;
     try {
       try {
         plain = await security.decryptCredential(
-          ciphertext: credential.cipher,
+          ciphertext: opened.cipher,
           aad: credentialAad(mailbox, name),
           prompt: prompt,
         );
@@ -3379,7 +3407,7 @@ class AppController extends ChangeNotifier {
         return const SubmitResult(SubmitOutcome.alreadyAnswered);
       }
 
-      final pairing = pairingForMailbox(request.mailbox);
+      var pairing = pairingForMailbox(request.mailbox);
       if (pairing == null) {
         return const SubmitResult(SubmitOutcome.requiresRepair);
       }
@@ -3387,6 +3415,33 @@ class AppController extends ChangeNotifier {
       final pendingSaves = <_PendingCredentialSave>[];
       if (inputs.isNotEmpty) {
         final list = ownedChoices!;
+        var anySealed = false;
+        for (final choice in list) {
+          if (choice.credentialName != null &&
+              pairing.credentialByName(choice.credentialName!)?.isSealed ==
+                  true) {
+            anySealed = true;
+          }
+        }
+        if (anySealed) {
+          // Con esta misma huella se abren las que llegaron del PC.
+          try {
+            await _unsealRaw(request.mailbox, deviceL10n.promptSyncReceive);
+          } on SecurityException catch (error) {
+            return await _handleCredentialSecurityFailure(error);
+          } on ProtocolException {
+            return const SubmitResult(SubmitOutcome.failed);
+          } on CredentialException {
+            return SubmitResult(
+              SubmitOutcome.failed,
+              deviceL10n.submitStoreFailed,
+            );
+          }
+          pairing = pairingForMailbox(request.mailbox);
+          if (pairing == null) {
+            return const SubmitResult(SubmitOutcome.requiresRepair);
+          }
+        }
         for (var i = 0; i < inputs.length; i++) {
           final input = inputs[i];
           final choice = list[i];

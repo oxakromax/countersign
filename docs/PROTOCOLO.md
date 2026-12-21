@@ -184,7 +184,8 @@ escritorio. Una credencial `secret` recordada nunca llena un campo `text`.
 
 La bóveda de `csign agente` y las credenciales del celular se mantienen iguales en lo que la persona comparte:
 
-- **Del PC al celular va todo**, pero el celular no guarda ningún valor sin huella.
+- **Del PC al celular va todo**, y el celular lo guarda al llegar, sin elegir y sin huella, pero **sellado**: el valor sigue
+  cifrado a la clave pública del celular y solo se abre con la huella (ver «Sellado»).
 - **Del celular al PC va solo lo marcado** con «Tener también en este PC», apagado por defecto, y marcarlo pide huella.
 - **Borrar se propaga** en los dos sentidos, después de confirmar en el lado donde se borra. No pide huella: no revela nada.
   El celular guarda 30 días lo que se borró desde el PC, para recuperarlo.
@@ -216,19 +217,37 @@ sin aplicar nada un mensaje que no verifique.
 
 1. Al abrirse, la bóveda del PC saluda: un mensaje firmado con su `key`, sin `to` ni cambios.
 2. El celular ofrece activar la sincronización. Con la huella fija esa `key`, crea su par y contesta firmado con la suya.
-3. El PC fija la clave del celular y manda toda la bóveda. El celular muestra los nombres y guarda los elegidos con una huella.
+3. El PC fija la clave del celular y manda toda la bóveda. El celular la guarda al llegar, sellada, sin pedir huella ni elegir.
 
 Si después llega otra `key` del PC (bóveda creada de nuevo), el celular no aplica nada, avisa que la bóveda cambió y pide
 activarla otra vez. Ninguna credencial queda marcada como compartida hasta que la persona la marque de nuevo. Un
 emparejamiento nuevo empieza de cero.
 
-**Conflictos.** Gana el último cambio de cada nombre, salvo que quien lo hizo no hubiera visto uno del otro lado:
+**Sellado.** Un mensaje del PC que verifica (firma `pcSig`, `key` igual a la fijada, `to` igual a la clave del celular) se
+guarda al llegar, sin huella: cada `set` queda como credencial compartida con el valor «sellado», y se conserva el mensaje
+verificado, que la credencial cita por su `seq`. En claro no se guarda nada; los nombres y los tipos sí se muestran. Uno que no
+verifica, o con otra `to` o `key`, no guarda ninguna credencial (una `key` nueva solo se ofrece, como en la activación).
+
+- Abrir lo sellado ocurre dentro de la huella que la acción ya pedía (responder una solicitud, activar una regla, compartir,
+  reemplazar, renombrar, cambiar de tipo o reactivar la bóveda), nunca con una huella propia. Con esa huella se descifra la clave
+  privada del celular, se abren los valores con ella y se vuelven a cifrar con la llave de credenciales, como cualquier otra.
+  Se abren todos los sellados de una vez, no solo el que hacía falta, y se borran la clave y los valores en claro. Si el PC
+  mandó otro valor mientras tanto, ese queda sellado.
+- Al reactivar la bóveda con otra clave del celular, lo sellado se abre antes con la huella de la activación; lo que no se pueda
+  abrir se descarta.
+
+**Conflictos.** Gana el PC en cada nombre. Entre los cambios de los dos lados gana el último, salvo que quien lo hizo no hubiera
+visto uno del otro lado:
 
 - El PC no aplica un cambio del celular sobre un nombre que él agregó, cambió o borró después de `seen`, o que aún no le
   manda. El suyo llega al celular, y ahí decide la persona.
-- Mientras un valor que mandó el PC espera la huella, el celular no deja compartir, reemplazar, renombrar ni cambiar de tipo la
-  compartida del mismo nombre, aunque el valor llegue con la huella ya abierta. Si la persona descarta el del PC, la suya queda
-  como desactualizada en el PC.
+- Si el PC manda un valor para un nombre que el celular ya tenía con un valor propio distinto (no compartido, o desactualizado
+  en el PC), el del PC lo reemplaza y el valor del celular va a la lista «Quitadas por el PC», 30 días, para recuperarlo. Como
+  no se pueden comparar valores sin la huella, no se distingue si eran iguales. Una compartida (el PC ya tiene ese valor) o una
+  sellada se reemplaza sin dejar copia, salvo que el celular la haya cambiado con un mensaje que el PC aún no había visto (el
+  `seen` del mensaje del PC es menor que el `seq` del celular): entonces el valor del celular también va a la lista. Si había una regla automática de ese nombre, se quita junto con su clave.
+- Si el PC manda otro valor de un nombre mientras el celular firma un cambio de ese mismo nombre, aunque llegue con la huella ya
+  abierta, el celular no manda su cambio («el PC cambió esta credencial mientras tanto»).
 - Si al aprobar una solicitud se guarda un valor nuevo sobre una credencial compartida, el celular avisa que el PC tiene el
   anterior y ofrece enviarlo, con huella.
 
@@ -236,7 +255,13 @@ emparejamiento nuevo empieza de cero.
 confirma con `ack`. Para gastar pocas llamadas:
 
 - Los cambios del PC llegan al celular dentro del push de FCM cuando caben (3.600 caracteres) y no hay otro sin confirmar. Si
-  no, el push solo avisa. Con la app cerrada se muestra un aviso genérico; los cambios se procesan al abrirla.
+  no, el push solo avisa. Con la app cerrada, el proceso de fondo del push verifica y guarda sellado lo que llegó (con el
+  mensaje en el push, o pidiéndolo al Worker), igual que con la app abierta, y no muestra ningún aviso. Solo si no puede (o hay
+  una bóveda nueva que aceptar) muestra el aviso genérico, y los cambios se recogen al abrir la app.
+- El proceso de fondo y la app son dos isolates con su copia del estado y sin un candado entre ambos. El de fondo lee el estado
+  guardado justo antes de aplicar y escribir, y comprueba que quedó. No confirma con `ack`: la confirmación sale con la
+  siguiente consulta de la app, que antes adopta lo que el fondo guardó si es más nuevo que su copia. Si un guardado se pisara,
+  el Worker aún tendría el mensaje y la app lo recogería al abrirse.
 - El celular recoge y confirma en la misma consulta de solicitudes que ya hace (`?sync=`).
 - El PC no consulta cada cierto tiempo: sincroniza al abrir la bóveda, 2 s después de un cambio, al volver a la app de
   escritorio si pasó más de 1 minuto, o cuando una respuesta trae `"sync":true`. Mientras espera la activación o tras un

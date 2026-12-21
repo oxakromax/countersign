@@ -23,7 +23,11 @@ class FakePcVault {
   /// Último mensaje del celular que ya recibió.
   int seen = 0;
 
-  Future<SyncMessage> send(List<SyncChange> changes, {Uint8List? to}) async {
+  Future<SyncMessage> send(
+    List<SyncChange> changes, {
+    Uint8List? to,
+    String? pcSeed,
+  }) async {
     final prepared = await prepareSync(
       mailbox: testMailbox,
       seq: ++_seq,
@@ -36,7 +40,7 @@ class FakePcVault {
     final ed = Ed25519();
     final signature = await ed.sign(
       prepared.signingMessage,
-      keyPair: await ed.newKeyPairFromSeed(b64Decode(testPcSeed)),
+      keyPair: await ed.newKeyPairFromSeed(b64Decode(pcSeed ?? testPcSeed)),
     );
     return prepared.seal(
       await testKeys(),

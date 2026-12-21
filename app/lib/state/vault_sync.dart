@@ -11,6 +11,9 @@ const int _syncPageHint = 8 * 1024;
 const Duration _syncRetryFirst = Duration(seconds: 30);
 const Duration _syncRetryMax = Duration(minutes: 15);
 
+/// Páginas que el proceso de fondo recoge del Worker en un solo aviso.
+const int _backgroundSyncPages = 4;
+
 /// AAD local de la clave privada con que el PC cifra sus credenciales.
 Uint8List syncKeyAad(String mailbox) =>
     lp([utf8Bytes('${protocolPrefix}sync-key'), utf8Bytes(mailbox)]);
@@ -25,11 +28,10 @@ class VaultNews {
 
   /// La oferta viene de una bóveda distinta de la que ya se había aceptado.
   bool get changedVault => offer && pairing.sync.active;
-  List<SyncOp> get incoming => pairing.sync.pending;
   List<DeletedCredential> get deleted =>
       pairing.deleted.where((item) => !item.seen).toList(growable: false);
 
-  bool get isEmpty => !offer && incoming.isEmpty && deleted.isEmpty;
+  bool get isEmpty => !offer && deleted.isEmpty;
 }
 
 class _SyncDraft {
@@ -90,6 +92,10 @@ extension VaultSyncController on AppController {
     await _signedSync(
       mailbox: mailbox,
       title: deviceL10n.promptSyncActivate,
+      // Lo sellado con la clave anterior se abre ahora, mientras la huella
+      // está abierta y esa clave todavía existe. Lo que no se pueda abrir se
+      // pierde: con la clave nueva ya no habría cómo.
+      dropUnopenable: true,
       prepare: (pairing) async {
         final own = await newSyncKeyPair();
         try {
@@ -115,9 +121,12 @@ extension VaultSyncController on AppController {
         }
         return pairing.copyWith(
           credentials: List<StoredCredential>.unmodifiable(
-            pairing.credentials.map(
-              (item) => item.copyWith(share: CredentialShare.none),
-            ),
+            pairing.credentials
+                .where((item) => !item.isSealed)
+                .map((item) => item.copyWith(share: CredentialShare.none)),
+          ),
+          deleted: List<DeletedCredential>.unmodifiable(
+            pairing.deleted.where((item) => !item.isSealed),
           ),
           sync: PairingSync(
             pcKey: offered,
@@ -137,116 +146,6 @@ extension VaultSyncController on AppController {
     (pairing) =>
         pairing.copyWith(sync: pairing.sync.copyWith(offerDismissed: true)),
   );
-
-  /// Guarda con la huella las credenciales [accepted] que mandó el PC y
-  /// descarta las demás de [shown]. Las que llegaron después siguen esperando.
-  Future<void> resolveIncoming({
-    required String mailbox,
-    required Set<String> shown,
-    required Set<String> accepted,
-  }) async {
-    final pairing = _requirePairing(mailbox);
-    if (_approvalInProgress) {
-      throw const CredentialException('error');
-    }
-    final stored = <String, StoredCredential>{};
-    final seqs = <String, int>{};
-    if (accepted.isNotEmpty) {
-      final prompt = deviceL10n.promptSyncReceive;
-      Uint8List? privateKey;
-      _approvalInProgress = true;
-      try {
-        final auth = await security.confirmBiometric(prompt: prompt);
-        if (!auth.succeeded) {
-          throw SecurityException(auth.errorCode ?? 'error');
-        }
-        privateKey = await security.decryptCredential(
-          ciphertext: pairing.sync.phoneKeyCipher,
-          aad: syncKeyAad(mailbox),
-          prompt: prompt,
-        );
-        final keys = await pairing.deriveKeys();
-        for (final item in pairing.sync.incoming) {
-          final wanted = item.pending.where((op) => accepted.contains(op.name));
-          if (wanted.isEmpty) {
-            continue;
-          }
-          final batch = await openSyncFromPc(
-            keys: keys,
-            pcSigPub: pairing.pcSigPubBytes,
-            mailbox: mailbox,
-            message: item.message,
-          );
-          final values = await batch.openValues(privateKey);
-          for (final op in wanted) {
-            final bytes = utf8Bytes(values[op.name]!);
-            try {
-              stored[op.name] = StoredCredential(
-                name: op.name,
-                cipher: await security.encryptCredential(
-                  value: bytes,
-                  aad: credentialAad(mailbox, op.name),
-                  prompt: prompt,
-                  createIfMissing: false,
-                ),
-                savedAt: nowSeconds(),
-                type: op.type,
-                share: CredentialShare.shared,
-              );
-              seqs[op.name] = item.message.seq;
-            } finally {
-              zeroBytes(bytes);
-            }
-          }
-        }
-      } on SecurityException catch (error) {
-        throw _credentialError(error.code);
-      } on ProtocolException {
-        throw const CredentialException('error');
-      } finally {
-        zeroBytes(privateKey);
-        _approvalInProgress = false;
-      }
-    }
-    await _updateDroppingRules(mailbox, (current) {
-      // Con la huella abierta pudo llegar un valor más nuevo o un borrado: se
-      // guarda solo lo que sigue siendo lo mismo que se mostró.
-      final waiting = <String, int>{
-        for (final item in current.sync.incoming)
-          for (final op in item.pending) op.name: item.message.seq,
-      };
-      final before = <String, int>{
-        for (final item in pairing.sync.incoming)
-          for (final op in item.pending) op.name: item.message.seq,
-      };
-      final resolved = shown
-          .where((name) => waiting[name] == before[name])
-          .toSet();
-      final credentials = List<StoredCredential>.of(current.credentials);
-      for (final name in resolved) {
-        final record = stored[name];
-        final index = credentials.indexWhere((item) => item.name == name);
-        if (record == null || waiting[name] != seqs[name]) {
-          if (index >= 0 && credentials[index].isShared) {
-            // Se queda con la suya: el PC tiene otra y se puede actualizar.
-            credentials[index] = credentials[index].copyWith(
-              share: CredentialShare.outdated,
-            );
-          }
-          continue;
-        }
-        if (index < 0) {
-          credentials.add(record);
-        } else {
-          credentials[index] = record;
-        }
-      }
-      return current.copyWith(
-        credentials: List<StoredCredential>.unmodifiable(credentials),
-        sync: current.sync.withoutIncoming(resolved),
-      );
-    });
-  }
 
   // ---------------------------------------------------------------- Enviar
 
@@ -283,11 +182,21 @@ extension VaultSyncController on AppController {
     );
   }
 
-  /// El PC mandó otra con el mismo nombre y nadie la ha visto: mandar la de
-  /// aquí la borraría sin avisar.
-  void _rejectIncomingConflict(StoredPairing pairing, Set<String> names) {
-    if (pairing.sync.pending.any((op) => names.contains(op.name))) {
-      throw const CredentialException('incomingConflict');
+  /// El PC cambió o borró alguno de [names] mientras se abría la huella: gana
+  /// el del PC, así que no se manda ni se marca nada sobre un valor que ya no
+  /// es el que se preparó.
+  void _rejectChangedValues(
+    StoredPairing before,
+    StoredPairing now,
+    Set<String> names,
+  ) {
+    for (final name in names) {
+      final was = before.credentialByName(name);
+      final is_ = now.credentialByName(name);
+      if ((was == null) != (is_ == null) ||
+          (was != null && !was.hasSameValue(is_!))) {
+        throw const CredentialException('incomingConflict');
+      }
     }
   }
 
@@ -304,7 +213,6 @@ extension VaultSyncController on AppController {
         credentials: _mapCredentials(current, {
           name,
         }, (item) => item.copyWith(share: CredentialShare.none)),
-        sync: queued.sync.withoutIncoming({name}, upTo: pairing.sync.ack),
       );
     });
     unawaited(_runSync(mailbox));
@@ -350,16 +258,11 @@ extension VaultSyncController on AppController {
           next.add(current);
           continue;
         }
-        final shared = current.credentials
-            .where((item) => names.contains(item.name) && item.isShared)
-            .map((item) => item.name)
-            .toSet();
         final queued = _queue(current, before, messages[current.mailbox]!);
         var updated = queued.copyWith(
           credentials: List<StoredCredential>.unmodifiable(
             current.credentials.where((item) => !names.contains(item.name)),
           ),
-          sync: queued.sync.withoutIncoming(shared, upTo: before.sync.ack),
         );
         if (_leavesRuleKeyOrphan(current, updated, now)) {
           updated = updated.copyWith(clearDeliveredAutoKey: true);
@@ -420,6 +323,7 @@ extension VaultSyncController on AppController {
             cipher: item.cipher,
             savedAt: nowSeconds(),
             type: item.type,
+            sealedSeq: item.sealedSeq,
           ),
         ]),
         deleted: _without(current.deleted, name),
@@ -543,13 +447,22 @@ extension VaultSyncController on AppController {
     String mailbox,
     StoredCredential credential,
   ) async {
+    var source = credential;
+    if (source.isSealed) {
+      // Ya se abrió al pedir la huella: el valor vive ahora en el estado.
+      final opened = pairingForMailbox(mailbox)?.credentialByName(source.name);
+      if (opened == null || opened.isSealed) {
+        throw const CredentialException('error');
+      }
+      source = opened.copyWith(type: source.type);
+    }
     final bytes = await security.decryptCredential(
-      ciphertext: credential.cipher,
-      aad: credentialAad(mailbox, credential.name),
+      ciphertext: source.cipher,
+      aad: credentialAad(mailbox, source.name),
       prompt: deviceL10n.promptSyncSend,
     );
     try {
-      return _setChange(credential.name, credential.type, _decodeUtf8(bytes));
+      return _setChange(source.name, source.type, _decodeUtf8(bytes));
     } finally {
       zeroBytes(bytes);
     }
@@ -636,19 +549,22 @@ extension VaultSyncController on AppController {
     required String mailbox,
     required String title,
     Set<String> names = const <String>{},
+    bool dropUnopenable = false,
     required Future<_SyncDraft> Function(StoredPairing pairing) prepare,
     required StoredPairing Function(StoredPairing pairing) apply,
   }) async {
-    final pairing = _requirePairing(mailbox);
+    var pairing = _requirePairing(mailbox);
     if (_requiresRepair || _approvalInProgress) {
       throw CredentialException(_requiresRepair ? 'changed' : 'error');
     }
-    _rejectIncomingConflict(pairing, names);
     _approvalInProgress = true;
     var unusedSignature = false;
     try {
       await _authorizeSync(title, pairing);
       unusedSignature = true;
+      // La misma huella abre lo que llegó del PC sin abrir.
+      await _unsealRaw(mailbox, title, tolerant: dropUnopenable);
+      pairing = _requirePairing(mailbox);
       final keys = await pairing.deriveKeys();
       final draft = await prepare(pairing);
       final batches = draft.changes.isEmpty
@@ -656,6 +572,7 @@ extension VaultSyncController on AppController {
           : splitSyncChanges(draft.changes);
       final messages = <SyncMessage>[];
       var seq = pairing.sync.seq;
+      final localSeqs = <String, int>{};
       for (final batch in batches) {
         if (!unusedSignature) {
           // Cada firma necesita su huella: solo pasa con grupos muy grandes.
@@ -679,10 +596,31 @@ extension VaultSyncController on AppController {
           throw SecurityException(signed.errorCode ?? 'error');
         }
         messages.add(await prepared.seal(keys, signature: signed.signature));
+        for (final change in batch) {
+          if (change.value != null) {
+            localSeqs[change.name] = seq;
+          }
+        }
       }
+      final prepared = pairing;
       await _updateDroppingRules(mailbox, (current) {
-        _rejectIncomingConflict(current, names);
-        return _queue(apply(current), pairing, messages);
+        _rejectChangedValues(prepared, current, names);
+        final applied = apply(current);
+        // Recuerda qué mensaje firmó cada valor, para no perderlo si el PC
+        // manda el suyo sin haberlo visto.
+        final marked = localSeqs.isEmpty
+            ? applied
+            : applied.copyWith(
+                credentials: List<StoredCredential>.unmodifiable(
+                  applied.credentials.map((item) {
+                    final mark = localSeqs[item.name];
+                    return mark == null || item.isSealed
+                        ? item
+                        : item.copyWith(localSeq: mark);
+                  }),
+                ),
+              );
+        return _queue(marked, prepared, messages);
       });
     } on SecurityException catch (error) {
       throw _credentialError(error.code);
@@ -818,8 +756,50 @@ extension VaultSyncController on AppController {
     _syncRetries[mailbox] = (at: _clock().add(wait), wait: wait);
   }
 
-  /// Verifica y guarda los mensajes del PC. Los que no se pueden verificar se
-  /// saltan sin confirmar nada. Devuelve si conviene pedir más.
+  /// Verifica los mensajes del PC con la firma del PC y la clave del
+  /// emparejamiento. Los que no se pueden verificar se saltan sin confirmar
+  /// nada: sin verificar, ni su número de orden es de fiar.
+  Future<List<(SyncMessage, SyncBatch)>> _verifyPcMessages(
+    StoredPairing pairing,
+    Keys keys,
+    List<SyncMessage> messages,
+  ) async {
+    final batches = <(SyncMessage, SyncBatch)>[];
+    for (final message in messages) {
+      if (message.seq <= pairing.sync.ack) {
+        continue;
+      }
+      try {
+        final batch = await openSyncFromPc(
+          keys: keys,
+          pcSigPub: pairing.pcSigPubBytes,
+          mailbox: pairing.mailbox,
+          message: message,
+        );
+        batches.add((message, batch));
+      } on ProtocolException {
+        // Sin verificar.
+      }
+    }
+    batches.sort((a, b) => a.$1.seq.compareTo(b.$1.seq));
+    return batches;
+  }
+
+  StoredPairing _applyPcBatches(
+    StoredPairing current,
+    List<(SyncMessage, SyncBatch)> batches,
+    int now,
+  ) {
+    var next = current;
+    for (final (message, batch) in batches) {
+      if (message.seq > next.sync.ack) {
+        next = _applyPcBatch(next, message, batch, now);
+      }
+    }
+    return next;
+  }
+
+  /// Verifica y guarda los mensajes del PC. Devuelve si conviene pedir más.
   Future<bool> _receiveSync(
     String mailbox,
     Keys keys,
@@ -830,35 +810,13 @@ extension VaultSyncController on AppController {
     if (pairing == null) {
       return false;
     }
-    final batches = <(SyncMessage, SyncBatch)>[];
-    for (final message in messages) {
-      if (message.seq <= pairing.sync.ack) {
-        continue;
-      }
-      try {
-        final batch = await openSyncFromPc(
-          keys: keys,
-          pcSigPub: pairing.pcSigPubBytes,
-          mailbox: mailbox,
-          message: message,
-        );
-        batches.add((message, batch));
-      } on ProtocolException {
-        // Sin verificar, ni su número de orden es de fiar.
-      }
-    }
+    final batches = await _verifyPcMessages(pairing, keys, messages);
     if (batches.isEmpty && delivered == null) {
       return false;
     }
-    batches.sort((a, b) => a.$1.seq.compareTo(b.$1.seq));
     final now = nowSeconds();
     await _updateDroppingRules(mailbox, (current) {
-      var next = current;
-      for (final (message, batch) in batches) {
-        if (message.seq > next.sync.ack) {
-          next = _applyPcBatch(next, message, batch, now);
-        }
-      }
+      var next = _applyPcBatches(current, batches, now);
       if (delivered != null) {
         next = next.copyWith(
           sync: next.sync.copyWith(
@@ -874,6 +832,9 @@ extension VaultSyncController on AppController {
     return batches.isNotEmpty && size > _syncPageHint;
   }
 
+  /// Un lote del PC verificado: cada valor queda guardado y sellado, sin huella
+  /// y sin elegir. El valor sigue cifrado a la clave del celular (solo se abre
+  /// con la huella), pero el nombre y el tipo ya se muestran. Gana el PC.
   StoredPairing _applyPcBatch(
     StoredPairing pairing,
     SyncMessage message,
@@ -894,8 +855,6 @@ extension VaultSyncController on AppController {
     if (batch.ops.isEmpty || b64Encode(batch.to) != sync.phoneKey) {
       return pairing.copyWith(sync: sync);
     }
-    // El último cambio de cada nombre reemplaza a los que esperaban.
-    final names = batch.ops.map((op) => op.name).toSet();
     final sets = batch.ops.where((op) => op.isSet).toList(growable: false);
     final removed = pairing.credentials
         .where(
@@ -905,27 +864,341 @@ extension VaultSyncController on AppController {
         )
         .toList(growable: false);
     final removedNames = removed.map((item) => item.name).toSet();
-    final waiting = sync.withoutIncoming(names);
-    return pairing.copyWith(
-      sync: waiting.copyWith(
-        incoming: List<IncomingSync>.unmodifiable([
-          ...waiting.incoming,
-          if (sets.isNotEmpty) IncomingSync(message: message, pending: sets),
-        ]),
-      ),
-      credentials: List<StoredCredential>.unmodifiable(
-        pairing.credentials.where((item) => !removedNames.contains(item.name)),
-      ),
-      deleted: List<DeletedCredential>.unmodifiable([
-        ...pairing.deleted.where((item) => !removedNames.contains(item.name)),
-        for (final item in removed)
-          DeletedCredential(
-            name: item.name,
-            cipher: item.cipher,
-            type: item.type,
-            deletedAt: now,
+    return pairing
+        .copyWith(
+          sync: sync,
+          credentials: List<StoredCredential>.unmodifiable(
+            pairing.credentials.where(
+              (item) => !removedNames.contains(item.name),
+            ),
           ),
-      ]),
+          deleted: List<DeletedCredential>.unmodifiable([
+            ...pairing.deleted.where(
+              (item) => !removedNames.contains(item.name),
+            ),
+            for (final item in removed)
+              DeletedCredential(
+                name: item.name,
+                cipher: item.cipher,
+                type: item.type,
+                deletedAt: now,
+                sealedSeq: item.sealedSeq,
+              ),
+          ]),
+        )
+        .withSealed(message, sets, now, seen: batch.seen);
+  }
+
+  // ------------------------------------------------------------ Abrir sellado
+
+  /// Con la huella ya abierta, abre los valores que llegaron del PC y siguen
+  /// sellados y los cifra con la llave de credenciales, como cualquier otra.
+  /// Abre todos, no solo el que se necesita, para que lo sellado dure poco.
+  /// Sin nada sellado no hace nada. Con [tolerant], lo que no se puede abrir se
+  /// deja como está en vez de fallar (solo al cambiar la clave del celular).
+  /// Lanza [SecurityException] o [ProtocolException]; nunca deja valores en
+  /// claro más allá de esta llamada.
+  Future<void> _unsealRaw(
+    String mailbox,
+    String prompt, {
+    bool tolerant = false,
+  }) async {
+    final pairing = pairingForMailbox(mailbox);
+    if (pairing == null) {
+      return;
+    }
+    final credentials = pairing.credentials
+        .where((item) => item.isSealed)
+        .toList(growable: false);
+    final trashed = pairing.deleted
+        .where((item) => item.isSealed)
+        .toList(growable: false);
+    if (credentials.isEmpty && trashed.isEmpty) {
+      return;
+    }
+    if (pairing.sync.phoneKeyCipher.isEmpty) {
+      throw const ProtocolException();
+    }
+    final opened = <String, String>{};
+    final openedTrash = <String, String>{};
+    Uint8List? privateKey;
+    try {
+      privateKey = await security.decryptCredential(
+        ciphertext: pairing.sync.phoneKeyCipher,
+        aad: syncKeyAad(mailbox),
+        prompt: prompt,
+      );
+      final keys = await pairing.deriveKeys();
+      final values = <int, Map<String, String>?>{};
+      Future<String?> reseal(int seq, String name) async {
+        if (!values.containsKey(seq)) {
+          try {
+            final message = pairing.sync.sealedMessage(seq);
+            if (message == null) {
+              throw const ProtocolException();
+            }
+            final batch = await openSyncFromPc(
+              keys: keys,
+              pcSigPub: pairing.pcSigPubBytes,
+              mailbox: mailbox,
+              message: message,
+            );
+            if (b64Encode(batch.key) != pairing.sync.pcKey) {
+              throw const ProtocolException();
+            }
+            values[seq] = await batch.openValues(privateKey!);
+          } on ProtocolException {
+            if (!tolerant) {
+              rethrow;
+            }
+            values[seq] = null;
+          }
+        }
+        final value = values[seq]?[name];
+        if (value == null) {
+          if (tolerant) {
+            return null;
+          }
+          throw const ProtocolException();
+        }
+        final bytes = utf8Bytes(value);
+        try {
+          return await security.encryptCredential(
+            value: bytes,
+            aad: credentialAad(mailbox, name),
+            prompt: prompt,
+            createIfMissing: false,
+          );
+        } finally {
+          zeroBytes(bytes);
+        }
+      }
+
+      for (final item in credentials) {
+        final cipher = await reseal(item.sealedSeq!, item.name);
+        if (cipher != null) {
+          opened['${item.sealedSeq}/${item.name}'] = cipher;
+        }
+      }
+      for (final item in trashed) {
+        final cipher = await reseal(item.sealedSeq!, item.name);
+        if (cipher != null) {
+          openedTrash['${item.sealedSeq}/${item.name}'] = cipher;
+        }
+      }
+    } finally {
+      zeroBytes(privateKey);
+    }
+    // Solo lo que sigue igual que cuando se abrió: si el PC mandó otro valor
+    // mientras tanto, ese se queda sellado.
+    await _storeCredentialUpdate(
+      mailbox,
+      (current) => current.copyWith(
+        credentials: List<StoredCredential>.unmodifiable(
+          current.credentials.map((item) {
+            final cipher = opened['${item.sealedSeq}/${item.name}'];
+            return item.isSealed && cipher != null
+                ? item.copyWith(cipher: cipher)
+                : item;
+          }),
+        ),
+        deleted: List<DeletedCredential>.unmodifiable(
+          current.deleted.map((item) {
+            final cipher = openedTrash['${item.sealedSeq}/${item.name}'];
+            return item.isSealed && cipher != null
+                ? item.unsealed(cipher)
+                : item;
+          }),
+        ),
+      ),
     );
+  }
+
+  /// [_unsealRaw] para quien responde con [CredentialException].
+  Future<void> _unseal(String mailbox, String prompt) async {
+    try {
+      await _unsealRaw(mailbox, prompt);
+    } on SecurityException catch (error) {
+      throw _credentialError(error.code);
+    } on ProtocolException {
+      throw const CredentialException('error');
+    }
+  }
+
+  // ------------------------------------------------------------------ Fondo
+
+  /// Con la app cerrada llega un aviso de cambios: se verifican, se guardan
+  /// sellados y listo, sin huella. Devuelve true si no queda nada que avisar;
+  /// con false (un fallo, o una bóveda nueva que la persona debe aceptar) quien
+  /// llama muestra el aviso genérico, y lo pendiente se recoge al abrir la app.
+  ///
+  /// Corre en otro isolate mientras la app puede estar viva con su propia copia
+  /// del estado. Por eso [_storeFresh] lee el estado guardado justo antes de
+  /// aplicar y escribir, y no confirma al Worker: la confirmación sale con la
+  /// próxima consulta, y si un guardado se pisara, el Worker aún tendría el
+  /// mensaje.
+  Future<bool> receiveSyncInBackground(SyncPush push) async {
+    if (!await _loadState() || pairingForMailbox(push.mailbox) == null) {
+      return false;
+    }
+    final first = pairingForMailbox(push.mailbox)!;
+    final keys = await first.deriveKeys();
+    var inline = push.message;
+    var ack = first.sync.ack;
+    try {
+      for (var page = 0; page < _backgroundSyncPages; page++) {
+        final List<SyncMessage> messages;
+        if (inline != null) {
+          messages = [inline];
+          inline = null;
+        } else {
+          // Sin confirmar nada nuevo: solo con una página llena se confirma
+          // lo ya guardado para recibir la siguiente.
+          messages = await worker.sync(
+            baseUrl: first.baseUrl,
+            mailbox: first.mailbox,
+            token: keys.phoneToken,
+            ack: ack,
+          );
+        }
+        final batches = await _verifyPcMessages(first, keys, messages);
+        if (batches.isEmpty) {
+          break;
+        }
+        final now = nowSeconds();
+        final saved = await _storeFresh(
+          push.mailbox,
+          (current) => _applyPcBatches(current, batches, now),
+        );
+        ack = saved.sync.ack;
+        final size = messages.fold<int>(
+          0,
+          (sum, item) => sum + item.box.length,
+        );
+        if (size <= _syncPageHint) {
+          break;
+        }
+      }
+    } on Exception {
+      return false;
+    }
+    final result = pairingForMailbox(push.mailbox);
+    return result != null && !VaultNews(result).offer;
+  }
+
+  /// Aplica [update] sobre lo último que hay guardado (no sobre la copia en
+  /// memoria), lo escribe y comprueba que quedó; si otro proceso lo pisó,
+  /// repite. Solo toca ese emparejamiento: lo demás se conserva tal cual.
+  Future<StoredPairing> _storeFresh(
+    String mailbox,
+    StoredPairing Function(StoredPairing current) update,
+  ) => _exclusive(() async {
+    for (var attempt = 0; attempt < 3; attempt++) {
+      final raw = await security.readSecure(AppController._stateKey);
+      if (raw == null) {
+        throw const SecurityException('stateUnavailable');
+      }
+      final StoredState saved;
+      try {
+        saved = StoredState.decode(raw, nowSeconds: nowSeconds());
+      } on StoredStateCorruptException {
+        throw const SecurityException('stateUnavailable');
+      }
+      final index = saved.pairings.indexWhere(
+        (item) => item.mailbox == mailbox,
+      );
+      if (index < 0) {
+        throw const CredentialException('missingPairing');
+      }
+      final before = saved.pairings[index];
+      var updated = update(before);
+      final orphan = _leavesRuleKeyOrphan(before, updated, nowSeconds());
+      if (orphan) {
+        updated = updated.copyWith(clearDeliveredAutoKey: true);
+      }
+      final pairings = List<StoredPairing>.of(saved.pairings)
+        ..[index] = updated;
+      await security.writeSecure(
+        AppController._stateKey,
+        encodeStoredState(
+          StoredState(
+            pairings: pairings,
+            pendingPairings: saved.pendingPairings,
+            pendingResponses: saved.pendingResponses,
+            answered: saved.answered,
+          ),
+        ),
+      );
+      final check = await security.readSecure(AppController._stateKey);
+      StoredPairing? landed;
+      if (check != null) {
+        try {
+          landed = StoredState.decode(
+            check,
+            nowSeconds: nowSeconds(),
+          ).pairings.where((item) => item.mailbox == mailbox).firstOrNull;
+        } on StoredStateCorruptException {
+          landed = null;
+        }
+      }
+      if (landed != null && landed.sync.ack >= updated.sync.ack) {
+        _pairings = [
+          for (final item in _pairings) item.mailbox == mailbox ? landed : item,
+        ];
+        if (orphan) {
+          try {
+            await security.deleteAutoKey(mailbox: mailbox);
+          } catch (_) {
+            // Sin reglas vigentes no hay respuesta automática posible.
+          }
+        }
+        return landed;
+      }
+    }
+    throw const CredentialException('secureStore');
+  });
+
+  /// Antes de cada cambio guardado: si otro proceso (el de los avisos) recibió
+  /// mensajes del PC desde que esta copia se leyó, esta toma lo suyo en vez de
+  /// pisarlo. Solo se adopta lo que ese proceso toca: credenciales, papelera y
+  /// estado de sincronización de un emparejamiento cuyo último mensaje
+  /// recibido es más nuevo.
+  Future<void> _adoptBackgroundSync() async {
+    if (storageBlocked || _pairings.isEmpty) {
+      return;
+    }
+    final StoredState saved;
+    try {
+      final raw = await security.readSecure(AppController._stateKey);
+      if (raw == null) {
+        return;
+      }
+      saved = StoredState.decode(raw, nowSeconds: nowSeconds());
+    } catch (_) {
+      return; // El guardado normal falla o no según su propio camino.
+    }
+    var changed = false;
+    final next = <StoredPairing>[];
+    for (final mine in _pairings) {
+      final theirs = saved.pairings
+          .where((item) => item.mailbox == mine.mailbox)
+          .firstOrNull;
+      if (theirs != null && theirs.sync.ack > mine.sync.ack) {
+        next.add(
+          mine.copyWith(
+            credentials: theirs.credentials,
+            deleted: theirs.deleted,
+            sync: theirs.sync,
+          ),
+        );
+        changed = true;
+      } else {
+        next.add(mine);
+      }
+    }
+    if (changed) {
+      _pairings = next;
+      _notify();
+    }
   }
 }

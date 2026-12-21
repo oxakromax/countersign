@@ -68,9 +68,14 @@ class StoredCredential {
     this.pairs = const <CredentialPair>[],
     this.autoRule,
     this.share = CredentialShare.none,
+    this.sealedSeq,
+    this.localSeq,
   });
 
   final String name;
+
+  /// Valor cifrado con la llave de credenciales (que exige huella). Vacío en
+  /// una credencial sellada.
   final String cipher;
   final int savedAt;
   final String type;
@@ -80,8 +85,24 @@ class StoredCredential {
   final AutoRule? autoRule;
   final CredentialShare share;
 
+  /// Credencial que llegó del PC y todavía no se abrió con la huella: su valor
+  /// sigue en el mensaje `seq` de `PairingSync.sealed`, cifrado a la clave del
+  /// celular, y no hay [cipher].
+  final int? sealedSeq;
+
+  /// `seq` del último mensaje del celular que firmó un `set` de este nombre.
+  /// Sirve para saber si el PC ya lo había visto cuando mandó el suyo. Un valor
+  /// del PC lo borra.
+  final int? localSeq;
+
+  bool get isSealed => sealedSeq != null;
+
   /// La bóveda del PC también la tiene: los borrados se propagan.
   bool get isShared => share != CredentialShare.none;
+
+  /// Guarda el mismo valor que [other], sea cifrado o sellado.
+  bool hasSameValue(StoredCredential other) =>
+      cipher == other.cipher && sealedSeq == other.sealedSeq;
 
   bool hasPair(String program, String field) {
     return pairs.any((pair) => pair.program == program && pair.field == field);
@@ -99,10 +120,13 @@ class StoredCredential {
     AutoRule? autoRule,
     bool clearAutoRule = false,
     CredentialShare? share,
+    int? localSeq,
   }) {
     return StoredCredential(
       name: name ?? this.name,
       cipher: cipher ?? this.cipher,
+      // Un valor cifrado nuevo reemplaza al sellado.
+      sealedSeq: cipher != null ? null : sealedSeq,
       savedAt: savedAt ?? this.savedAt,
       type: type ?? this.type,
       lastUsedAt: clearLastUsed ? null : (lastUsedAt ?? this.lastUsedAt),
@@ -112,12 +136,14 @@ class StoredCredential {
       pairs: pairs ?? this.pairs,
       autoRule: clearAutoRule ? null : (autoRule ?? this.autoRule),
       share: share ?? this.share,
+      localSeq: localSeq ?? this.localSeq,
     );
   }
 
   Map<String, dynamic> toJson() => <String, dynamic>{
     'name': name,
     'cipher': cipher,
+    if (isSealed) 'sealed': sealedSeq,
     'savedAt': savedAt,
     'type': type,
     'lastUsedAt': lastUsedAt,
@@ -125,6 +151,7 @@ class StoredCredential {
     'pairs': pairs.map((pair) => pair.toJson()).toList(),
     if (autoRule != null) 'autoRule': autoRule!.toJson(),
     if (isShared) 'share': share.name,
+    if (localSeq != null) 'localSeq': localSeq,
   };
 
   static StoredCredential fromJson(Map<String, dynamic> map) {
@@ -137,10 +164,16 @@ class StoredCredential {
     final lastUsedProgram = map['lastUsedProgram'];
     final rawPairs = map['pairs'];
     final rawAutoRule = map['autoRule'];
+    final sealed = map['sealed'];
+    final localSeq = map['localSeq'];
     if (name is! String ||
         !isValidCredentialName(name) ||
         cipher is! String ||
-        cipher.isEmpty ||
+        (localSeq != null && (localSeq is! int || localSeq <= 0)) ||
+        (localSeq != null && sealed != null) ||
+        (sealed == null ? cipher.isEmpty : cipher.isNotEmpty) ||
+        (sealed != null && (sealed is! int || sealed <= 0)) ||
+        (sealed != null && map['autoRule'] != null) ||
         savedAt is! int ||
         (type != inputTypeSecret && type != inputTypeText) ||
         (lastUsedAt != null && lastUsedAt is! int) ||
@@ -190,6 +223,8 @@ class StoredCredential {
       pairs: List<CredentialPair>.unmodifiable(pairs),
       autoRule: autoRule,
       share: CredentialShare.fromJson(map['share']),
+      sealedSeq: sealed as int?,
+      localSeq: localSeq as int?,
     );
   }
 }
@@ -252,19 +287,115 @@ class StoredPairing {
     PairingSync? sync,
     List<DeletedCredential>? deleted,
   }) {
+    final nextCredentials = credentials ?? this.credentials;
+    final nextDeleted = deleted ?? this.deleted;
+    var nextSync = sync ?? this.sync;
+    // Un mensaje sellado solo se guarda mientras algo lo cite.
+    final used = <int>{
+      for (final item in nextCredentials) ?item.sealedSeq,
+      for (final item in nextDeleted) ?item.sealedSeq,
+    };
+    if (nextSync.sealed.any((message) => !used.contains(message.seq))) {
+      nextSync = nextSync.copyWith(
+        sealed: List<SyncMessage>.unmodifiable(
+          nextSync.sealed.where((message) => used.contains(message.seq)),
+        ),
+      );
+    }
     return StoredPairing(
       mailbox: mailbox,
       workerUrl: workerUrl,
       pcName: pcName,
       pcSigPub: pcSigPub,
       root: root,
-      credentials: credentials ?? this.credentials,
+      credentials: nextCredentials,
       deliveredAutoKey: clearDeliveredAutoKey
           ? null
           : (deliveredAutoKey ?? this.deliveredAutoKey),
-      sync: sync ?? this.sync,
-      deleted: deleted ?? this.deleted,
+      sync: nextSync,
+      deleted: nextDeleted,
     );
+  }
+
+  /// Aplica los `set` de un mensaje del PC ya verificado: cada uno queda como
+  /// credencial compartida y sellada, sin huella ni elección. Gana el cambio del
+  /// PC; si pisa un valor del celular que el PC no tenía (uno propio con ese
+  /// nombre o uno compartido que se cambió aquí), el valor anterior pasa a la
+  /// papelera de [deleted] por 30 días y no se pierde.
+  StoredPairing withSealed(
+    SyncMessage message,
+    Iterable<SyncOp> sets,
+    int now, {
+    int seen = 0,
+  }) {
+    final nextCredentials = List<StoredCredential>.of(credentials);
+    var nextDeleted = List<DeletedCredential>.of(deleted);
+    var any = false;
+    for (final op in sets) {
+      final index = nextCredentials.indexWhere((item) => item.name == op.name);
+      if (index >= 0) {
+        final old = nextCredentials[index];
+        // Un valor compartido que se cambió aquí y el PC aún no había visto
+        // (`localSeq > seen`) tampoco se pierde: el PC no lo aceptó.
+        final unseenHere =
+            old.share == CredentialShare.shared &&
+            old.localSeq != null &&
+            old.localSeq! > seen;
+        if (!old.isSealed &&
+            (old.share != CredentialShare.shared || unseenHere)) {
+          nextDeleted = [
+            ...nextDeleted.where((item) => item.name != op.name),
+            DeletedCredential(
+              name: old.name,
+              cipher: old.cipher,
+              type: old.type,
+              deletedAt: now,
+            ),
+          ];
+        }
+      }
+      final record = StoredCredential(
+        name: op.name,
+        cipher: '',
+        savedAt: now,
+        type: op.type,
+        share: CredentialShare.shared,
+        sealedSeq: message.seq,
+      );
+      if (index < 0) {
+        nextCredentials.add(record);
+      } else {
+        nextCredentials[index] = record;
+      }
+      any = true;
+    }
+    if (!any) {
+      return this;
+    }
+    return copyWith(
+      credentials: List<StoredCredential>.unmodifiable(nextCredentials),
+      deleted: List<DeletedCredential>.unmodifiable(nextDeleted),
+      sync: sync.copyWith(
+        sealed: List<SyncMessage>.unmodifiable([
+          ...sync.sealed.where((item) => item.seq != message.seq),
+          message,
+        ]),
+      ),
+    );
+  }
+
+  /// Pasa a credenciales selladas lo que 1.3.0 dejaba esperando la huella.
+  StoredPairing withLegacyIncomingSealed(int now) {
+    if (sync.legacyIncoming.isEmpty) {
+      return this;
+    }
+    final items = List<IncomingSync>.of(sync.legacyIncoming)
+      ..sort((a, b) => a.message.seq.compareTo(b.message.seq));
+    var next = copyWith(sync: sync.copyWith());
+    for (final item in items) {
+      next = next.withSealed(item.message, item.pending, now);
+    }
+    return next;
   }
 
   Map<String, dynamic> toJson() => <String, dynamic>{
@@ -336,6 +467,23 @@ class StoredPairing {
       }
       credentials.add(credential);
     }
+    final sync = PairingSync.fromJson(map['sync']);
+    final deleted = deletedCredentialsFromJson(map['deleted']);
+    final sealedSeqs = <int>{};
+    for (final message in sync.sealed) {
+      if (!sealedSeqs.add(message.seq)) {
+        throw const ProtocolException();
+      }
+    }
+    // Una credencial sellada sin su mensaje no se podría abrir nunca.
+    for (final seq in <int?>[
+      for (final item in credentials) item.sealedSeq,
+      for (final item in deleted) item.sealedSeq,
+    ]) {
+      if (seq != null && !sealedSeqs.contains(seq)) {
+        throw const ProtocolException();
+      }
+    }
     return StoredPairing(
       mailbox: mailbox,
       workerUrl: workerUrl,
@@ -344,8 +492,8 @@ class StoredPairing {
       root: root,
       credentials: List<StoredCredential>.unmodifiable(credentials),
       deliveredAutoKey: deliveredAutoKey,
-      sync: PairingSync.fromJson(map['sync']),
-      deleted: deletedCredentialsFromJson(map['deleted']),
+      sync: sync,
+      deleted: deleted,
     );
   }
 }
@@ -500,6 +648,7 @@ class StoredState {
     List<PendingPairing>? pendingPairings,
     List<StoredPendingResponse>? pendingResponses,
     required this.answered,
+    this.migrated = false,
   }) : pendingPairings = pendingPairings ?? const <PendingPairing>[],
        pendingResponses = pendingResponses ?? const <StoredPendingResponse>[];
 
@@ -507,6 +656,10 @@ class StoredState {
   final List<PendingPairing> pendingPairings;
   final List<StoredPendingResponse> pendingResponses;
   final AnsweredIds answered;
+
+  /// Al leerlo se pasó lo que esperaba la huella (1.3.0) a credenciales
+  /// selladas: conviene guardarlo ya en el formato nuevo.
+  final bool migrated;
 
   Map<String, dynamic> toJson() => <String, dynamic>{
     'v': 1,
@@ -557,6 +710,7 @@ class StoredState {
         throw const StoredStateCorruptException();
       }
       final pairings = <StoredPairing>[];
+      var migrated = false;
       final seen = <String>{};
       for (final item in rawPairings) {
         if (item is! Map) {
@@ -573,7 +727,10 @@ class StoredState {
         if (!seen.add(pairing.mailbox)) {
           throw const StoredStateCorruptException();
         }
-        pairings.add(pairing);
+        if (pairing.sync.legacyIncoming.isNotEmpty) {
+          migrated = true;
+        }
+        pairings.add(pairing.withLegacyIncomingSealed(nowSeconds));
       }
       final pendingPairings = <PendingPairing>[];
       for (final item in rawPendingPairings) {
@@ -625,6 +782,7 @@ class StoredState {
         pendingPairings: pendingPairings,
         pendingResponses: pendingResponses,
         answered: answered,
+        migrated: migrated,
       );
     } catch (_) {
       throw const StoredStateCorruptException();

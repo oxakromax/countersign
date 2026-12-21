@@ -100,8 +100,10 @@ inventarlos ni repetirlos. Además:
 
 - Lo que marcas con «Tener también en este PC» queda protegido en el PC por el PIN de la bóveda, no por tu huella, y con la
   bóveda abierta cualquier proceso con tu usuario puede pedirlo.
-- Un proceso con tu usuario puede agregar, cambiar o borrar entradas de la bóveda abierta, y eso llega al celular. Un valor
-  cambiado necesita tu huella; un borrado no, pero se puede recuperar durante 30 días.
+- Un proceso con tu usuario puede agregar, cambiar o borrar entradas de la bóveda abierta, y eso llega al celular sin pedirte
+  nada: se guarda sellado (el valor sigue cifrado a la clave del celular y solo se abre con tu huella) y reemplaza el nombre.
+  El valor que tenías en el celular, si era distinto, y lo borrado quedan 30 días en «Quitadas por el PC» para recuperarlos.
+  Lo cambiado se usaría la próxima vez que apruebes una solicitud que lo pida, así que revisa la solicitud como siempre.
 - El celular confía en la primera bóveda que aceptas. Un proceso que lea el llavero del PC podría presentarse antes que la
   verdadera: recibiría lo que marques después, no lo que ya tenías. Cuando la verdadera se presente, el celular avisa que la
   bóveda cambió. Activa la sincronización solo si acabas de abrir la bóveda en el PC.
