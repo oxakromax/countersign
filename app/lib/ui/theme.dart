@@ -207,6 +207,7 @@ class CsType {
     height: 1.3,
     fontWeight: FontWeight.w500,
   );
+
   /// Título de pantalla (barra superior).
   static const TextStyle screenTitle = TextStyle(
     fontFamily: sans,

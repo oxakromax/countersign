@@ -232,6 +232,17 @@
       }
     }
   },
+  "credentialsUseAndSaved": "{use} · guardada {date}",
+  "@credentialsUseAndSaved": {
+    "placeholders": {
+      "use": {
+        "type": "String"
+      },
+      "date": {
+        "type": "String"
+      }
+    }
+  },
   "credentialsOptionsFor": "Opciones de {name}",
   "@credentialsOptionsFor": {
     "placeholders": {

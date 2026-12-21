@@ -11,6 +11,7 @@ import 'package:countersign/services/security_service.dart';
 import 'package:countersign/services/worker_client.dart';
 import 'package:countersign/state/app_controller.dart';
 import 'package:countersign/state/stored_state.dart';
+import 'package:countersign/ui/common.dart' show UntrustedText;
 import 'package:countersign/ui/credentials_screen.dart';
 import 'package:countersign/ui/home_screen.dart';
 import 'package:countersign/ui/pair_screen.dart';
@@ -952,7 +953,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Credenciales'), findsWidgets);
       expect(find.text('npm-publicar'), findsOneWidget);
-      expect(find.textContaining('Guardada el'), findsOneWidget);
+      expect(find.textContaining('· guardada'), findsOneWidget);
       expect(find.textContaining('Usada'), findsOneWidget);
       for (final text in renderedTexts(tester)) {
         expect(text.contains('valor-super-secreto-falso'), isFalse);
@@ -961,7 +962,7 @@ void main() {
       // Agregar
       await scrollAndTap(
         tester,
-        find.byKey(const ValueKey('add-credential-button')),
+        find.byKey(const ValueKey('add-credential-action')),
       );
       await tester.enterText(
         find.byKey(const ValueKey('credential-name-field')),
@@ -2748,24 +2749,33 @@ void main() {
       await pumpApp(tester, h.controller);
       await tester.tap(find.byKey(const ValueKey('nav-credenciales')));
       await tester.pumpAndSettle();
+      // El tipo se ve como ícono y se lee como texto.
       expect(
         tester
-            .widget<Text>(
+            .widget<Icon>(
               find.byKey(
                 const ValueKey('credential-type-$testMailbox-npm-publicar'),
               ),
             )
-            .data,
-        'Tipo: secreto (oculto)',
+            .icon,
+        Icons.password,
       );
       expect(
         tester
-            .widget<Text>(
+            .widget<Icon>(
               find.byKey(const ValueKey('credential-type-$testMailbox-correo')),
             )
-            .data,
-        'Tipo: dato visible',
+            .icon,
+        Icons.text_fields,
       );
+      final semantics = tester.ensureSemantics();
+      await tester.pump();
+      expect(find.bySemanticsLabel(RegExp('Tipo: secreto')), findsOneWidget);
+      expect(
+        find.bySemanticsLabel(RegExp('Tipo: dato visible')),
+        findsOneWidget,
+      );
+      semantics.dispose();
 
       await scrollAndTap(
         tester,
@@ -3372,6 +3382,215 @@ void main() {
         findsOneWidget,
       );
       expect(h.controller.pendingPairings, hasLength(1));
+      await cleanup(tester, h.controller);
+    },
+  );
+
+  testWidgets(
+    'Credenciales: agregar vive en la barra superior; el botón grande solo en el estado vacío',
+    (tester) async {
+      setViewport(tester, const Size(412, 915));
+      final withCredential = await makeHarness(
+        pairings: [
+          testStoredPairing(
+            credentials: [
+              credentialFor(name: 'npm-publicar', value: 'valor-falso'),
+            ],
+          ),
+        ],
+      );
+      await pumpApp(tester, withCredential.controller);
+      await tester.tap(find.byKey(const ValueKey('nav-credenciales')));
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('add-credential-action')),
+        findsOneWidget,
+      );
+      expect(find.byKey(const ValueKey('add-credential-button')), findsNothing);
+      await tester.tap(find.byKey(const ValueKey('add-credential-action')));
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('credential-name-field')),
+        findsOneWidget,
+      );
+      await cleanup(tester, withCredential.controller);
+
+      final empty = await makeHarness();
+      await pumpApp(tester, empty.controller);
+      await tester.tap(find.byKey(const ValueKey('nav-credenciales')));
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('add-credential-action')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('add-credential-button')),
+        findsOneWidget,
+      );
+      await cleanup(tester, empty.controller);
+
+      // Sin PC emparejado no hay dónde guardar: ninguno de los dos.
+      final unpaired = await makeHarness(preload: false);
+      await pumpApp(tester, unpaired.controller);
+      await tester.tap(find.byKey(const ValueKey('nav-credenciales')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('add-credential-action')), findsNothing);
+      expect(find.byKey(const ValueKey('add-credential-button')), findsNothing);
+      await cleanup(tester, unpaired.controller);
+    },
+  );
+
+  testWidgets('Menú de fila: hoja con íconos, sin Entregar sin preguntar', (
+    tester,
+  ) async {
+    setViewport(tester, const Size(412, 915));
+    final h = await makeHarness(
+      pairings: [
+        testStoredPairing(
+          credentials: [
+            credentialFor(name: 'npm-publicar', value: 'valor-falso'),
+          ],
+        ),
+      ],
+    );
+    await pumpApp(tester, h.controller);
+    await tester.tap(find.byKey(const ValueKey('nav-credenciales')));
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.byKey(const ValueKey('credential-menu-$testMailbox-npm-publicar')),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(BottomSheet), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('credential-rename-option')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey('credential-replace-option')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey('credential-select-option')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey('credential-delete-option')),
+      findsOneWidget,
+    );
+    expect(find.byKey(const ValueKey('credential-auto-option')), findsNothing);
+    expect(find.text('Entregar sin preguntar'), findsNothing);
+    // Lo destructivo va en el color de error.
+    final delete = tester.widget<Text>(
+      find.descendant(
+        of: find.byKey(const ValueKey('credential-delete-option')),
+        matching: find.text('Borrar'),
+      ),
+    );
+    expect(delete.style?.color, CsColors.light.bad);
+
+    await tester.tap(find.byKey(const ValueKey('credential-select-option')));
+    await tester.pumpAndSettle();
+    expect(find.text('1 elegida'), findsOneWidget);
+    await cleanup(tester, h.controller);
+  });
+
+  testWidgets(
+    'Detalle de credencial: el menú de la barra renombra, reemplaza y borra',
+    (tester) async {
+      setViewport(tester, const Size(412, 915));
+      final h = await makeHarness(
+        pairings: [
+          testStoredPairing(
+            credentials: [
+              credentialFor(name: 'npm-publicar', value: 'valor-falso'),
+            ],
+          ),
+        ],
+      );
+      await pumpApp(tester, h.controller);
+      await tester.tap(find.byKey(const ValueKey('nav-credenciales')));
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(const ValueKey('credential-row-$testMailbox-npm-publicar')),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('credential-detail-name')),
+        findsOneWidget,
+      );
+
+      Future<void> openMenu() async {
+        await tester.tap(find.byKey(const ValueKey('credential-detail-menu')));
+        await tester.pumpAndSettle();
+      }
+
+      await openMenu();
+      expect(find.byKey(const ValueKey('detail-rename')), findsOneWidget);
+      expect(find.byKey(const ValueKey('detail-replace')), findsOneWidget);
+      expect(find.byKey(const ValueKey('detail-delete')), findsOneWidget);
+      final delete = tester.widget<Text>(
+        find.descendant(
+          of: find.byKey(const ValueKey('detail-delete')),
+          matching: find.text('Borrar'),
+        ),
+      );
+      expect(delete.style?.color, CsColors.light.bad);
+
+      // Renombrar: la pantalla sigue con el nombre nuevo.
+      await tester.tap(find.byKey(const ValueKey('detail-rename')));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(const ValueKey('rename-credential-field')),
+        'npm-otra',
+      );
+      await tester.tap(
+        find.byKey(const ValueKey('confirm-rename-credential-button')),
+      );
+      await tester.pumpAndSettle();
+      expect(h.controller.credentialsFor(testMailbox).map((c) => c.name), [
+        'npm-otra',
+      ]);
+      expect(
+        tester
+            .widget<UntrustedText>(
+              find.byKey(const ValueKey('credential-detail-name')),
+            )
+            .text,
+        'npm-otra',
+      );
+      expect(find.text('Credencial no encontrada.'), findsNothing);
+
+      // Reemplazar abre el diálogo del valor.
+      await openMenu();
+      await tester.tap(find.byKey(const ValueKey('detail-replace')));
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('credential-value-field')),
+        findsOneWidget,
+      );
+      await tester.tap(find.text('Cancelar'));
+      await tester.pumpAndSettle();
+      expect(h.controller.credentialsFor(testMailbox), hasLength(1));
+
+      // Borrar pide confirmación y vuelve a la lista.
+      await openMenu();
+      await tester.tap(find.byKey(const ValueKey('detail-delete')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Cancelar'));
+      await tester.pumpAndSettle();
+      expect(h.controller.credentialsFor(testMailbox), hasLength(1));
+      await openMenu();
+      await tester.tap(find.byKey(const ValueKey('detail-delete')));
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(const ValueKey('confirm-delete-credential-button')),
+      );
+      await tester.pumpAndSettle();
+      expect(h.controller.credentialsFor(testMailbox), isEmpty);
+      expect(
+        find.byKey(const ValueKey('credential-detail-name')),
+        findsNothing,
+      );
       await cleanup(tester, h.controller);
     },
   );

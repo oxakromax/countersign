@@ -88,6 +88,7 @@
   "credentialsTypeVisible": "Tipo: dado visível",
   "credentialsTypeSecret": "Tipo: segredo (oculto)",
   "credentialsSavedOn": "Salva em {date}",
+  "credentialsUseAndSaved": "{use} · salva em {date}",
   "credentialsOptionsFor": "Opções de {name}",
   "credentialsErrorInvalidName": "Use letras minúsculas, números, ponto, hífen ou sublinhado; deve começar com letra ou número e ter até 64 caracteres.",
   "credentialsErrorDuplicateName": "Já existe uma credencial com esse nome.",

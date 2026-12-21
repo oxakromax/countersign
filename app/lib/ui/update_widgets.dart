@@ -240,10 +240,7 @@ class UpdateBanner extends StatelessWidget {
                         detail,
                         if (action != null) ...[
                           const SizedBox(height: CsSpace.s8),
-                          Align(
-                            alignment: Alignment.centerLeft,
-                            child: action,
-                          ),
+                          Align(alignment: Alignment.centerLeft, child: action),
                         ],
                         const SizedBox(height: CsSpace.s8),
                       ],

@@ -88,6 +88,7 @@
   "credentialsTypeVisible": "Type: visible data",
   "credentialsTypeSecret": "Type: secret (hidden)",
   "credentialsSavedOn": "Saved on {date}",
+  "credentialsUseAndSaved": "{use} · saved {date}",
   "credentialsOptionsFor": "Options for {name}",
   "credentialsErrorInvalidName": "Use lowercase letters, numbers, dots, hyphens, or underscores; it must start with a letter or number and be up to 64 characters long.",
   "credentialsErrorDuplicateName": "A credential with that name already exists.",
