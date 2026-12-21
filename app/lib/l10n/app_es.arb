@@ -1224,7 +1224,7 @@
   },
   "credentialDetailUnshareMessage": "Se borrará de la bóveda de ese PC y quedará solo en este celular.",
   "credentialDetailUnshare": "Quitar del PC",
-  "updateBannerTitle": "Hay una versión nueva ({version})",
+  "updateBannerTitle": "Versión {version}",
   "@updateBannerTitle": {
     "placeholders": {
       "version": {
@@ -1263,5 +1263,24 @@
   "updateCheckButton": "Buscar actualizaciones",
   "updateChecking": "Buscando…",
   "updateUpToDate": "Tienes la última versión.",
-  "updateCheckFailed": "No se pudo comprobar si hay una versión nueva. Revisa la conexión e inténtalo de nuevo."
+  "updateCheckFailed": "No se pudo comprobar si hay una versión nueva. Revisa la conexión e inténtalo de nuevo.",
+  "updateSettingsAppTitle": "Countersign {version}",
+  "@updateSettingsAppTitle": {
+    "placeholders": {
+      "version": {
+        "type": "String"
+      }
+    }
+  },
+  "updateCheckHint": "Busca si hay una versión nueva",
+  "updateCheckShort": "Buscar",
+  "updateInstalledIs": "Nueva · tienes la {version}",
+  "@updateInstalledIs": {
+    "placeholders": {
+      "version": {
+        "type": "String"
+      }
+    }
+  },
+  "updatePermissionShort": "Falta permiso para instalar"
 }

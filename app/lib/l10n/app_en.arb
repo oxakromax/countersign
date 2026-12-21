@@ -418,7 +418,7 @@
   "credentialDetailUnshareTitle": "Remove it from {pc}?",
   "credentialDetailUnshareMessage": "It will be deleted from that PC's vault and stay only on this phone.",
   "credentialDetailUnshare": "Remove from PC",
-  "updateBannerTitle": "A new version is available ({version})",
+  "updateBannerTitle": "Version {version}",
   "@updateBannerTitle": {
     "placeholders": {
       "version": {
@@ -457,5 +457,24 @@
   "updateCheckButton": "Check for updates",
   "updateChecking": "Checking…",
   "updateUpToDate": "You have the latest version.",
-  "updateCheckFailed": "Could not check for a new version. Check your connection and try again."
+  "updateCheckFailed": "Could not check for a new version. Check your connection and try again.",
+  "updateSettingsAppTitle": "Countersign {version}",
+  "@updateSettingsAppTitle": {
+    "placeholders": {
+      "version": {
+        "type": "String"
+      }
+    }
+  },
+  "updateCheckHint": "Check for a new version",
+  "updateCheckShort": "Check",
+  "updateInstalledIs": "New · you have {version}",
+  "@updateInstalledIs": {
+    "placeholders": {
+      "version": {
+        "type": "String"
+      }
+    }
+  },
+  "updatePermissionShort": "Permission needed to install"
 }

@@ -630,7 +630,7 @@ void main() {
       final h = Harness();
       await tester.runAsync(h.controller.checkOnStart);
       await tester.pumpWidget(app(UpdateBanner(updates: h.controller)));
-      expect(find.text('Hay una versión nueva (1.4.0)'), findsOneWidget);
+      expect(find.text('Versión 1.4.0'), findsOneWidget);
       expect(find.text('Actualizar'), findsOneWidget);
 
       await tester.tap(find.byKey(const ValueKey('update-start')));
@@ -708,7 +708,7 @@ void main() {
         () => Future<void>.delayed(const Duration(milliseconds: 50)),
       );
       await tester.pumpAndSettle();
-      expect(find.text('Versión instalada: 1.3.1'), findsOneWidget);
+      expect(find.text('Countersign 1.3.1'), findsOneWidget);
       expect(find.text('Tienes la última versión.'), findsOneWidget);
       expect(h.requests, hasLength(1));
 
@@ -743,7 +743,7 @@ void main() {
       await tester.pumpWidget(
         app(UpdateSettingsSection(updates: h.controller)),
       );
-      expect(find.text('Hay una versión nueva (1.4.0)'), findsOneWidget);
+      expect(find.text('Versión 1.4.0'), findsOneWidget);
       expect(find.byKey(const ValueKey('update-start')), findsOneWidget);
     });
   });
