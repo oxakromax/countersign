@@ -47,6 +47,11 @@ func TestCommandsVaultRememberAndForget(t *testing.T) {
 			return RunBoveda(ctx, a, strings.NewReader(""), o, e)
 		}, args...)
 	}
+	bovedaIn := func(stdin string, args ...string) int {
+		return run(func(a []string, o, e *bytes.Buffer) int {
+			return RunBoveda(ctx, a, strings.NewReader(stdin), o, e)
+		}, args...)
+	}
 	olvidar := func(args ...string) int {
 		return run(func(a []string, o, e *bytes.Buffer) int {
 			return RunOlvidar(ctx, a, strings.NewReader(""), o, e)
@@ -98,7 +103,25 @@ func TestCommandsVaultRememberAndForget(t *testing.T) {
 	if strings.Contains(out.String()+errOut.String(), "valor-texto-cmd") {
 		t.Fatalf("un valor apareció en la salida")
 	}
+	setFake("exit 99\n") // --stdin must never fall back to a window
+	if code := bovedaIn("valor-tuberia-cmd\n", "agregar", "token-ci", "--stdin"); code != 0 {
+		t.Fatalf("agregar --stdin falló: code=%d err=%s", code, errOut.String())
+	}
+	if strings.Contains(out.String()+errOut.String(), "valor-tuberia-cmd") {
+		t.Fatalf("un valor de --stdin apareció en la salida")
+	}
+	for _, bad := range []string{"", "\n", "a\x00b", strings.Repeat("x", maxStdinValue+1), "\xff\xfe"} {
+		if code := bovedaIn(bad, "agregar", "token-malo", "--stdin"); code != exitUsage {
+			t.Fatalf("agregar --stdin con %q debió fallar con uso: code=%d", bad, code)
+		}
+	}
+	if code := bovedaIn(strings.Repeat("y", maxStdinValue)+"\r\n", "agregar", "token-largo", "--stdin"); code != 0 {
+		t.Fatalf("agregar --stdin del largo máximo falló: code=%d err=%s", code, errOut.String())
+	}
 	if code := boveda("listar"); code != 0 ||
+		!strings.Contains(out.String(), "token-ci (secreto)") ||
+		!strings.Contains(out.String(), "token-largo (secreto)") ||
+		strings.Contains(out.String(), "token-malo") ||
 		!strings.Contains(out.String(), "token-npm (secreto)") ||
 		!strings.Contains(out.String(), "usuario (texto)") {
 		t.Fatalf("listar no mostró nombre y tipo: %s", out.String())

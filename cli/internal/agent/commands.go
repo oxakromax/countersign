@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -9,6 +10,7 @@ import (
 	"os/signal"
 	"strings"
 	"syscall"
+	"unicode/utf8"
 )
 
 const (
@@ -394,26 +396,29 @@ func RunBoveda(ctx context.Context, args []string, stdin io.Reader, stdout, stde
 func runBovedaAgregar(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	name := ""
 	typ := typeSecret
+	fromStdin := false
 	for _, arg := range args {
 		switch {
 		case arg == "--texto":
 			typ = typeText
+		case arg == "--stdin":
+			fromStdin = true
 		case arg == "-h" || arg == "--help":
-			fmt.Fprintln(stdout, "Uso: csign boveda agregar NOMBRE [--texto]")
+			fmt.Fprintln(stdout, bovedaAgregarUso)
 			return exitOK
 		case strings.HasPrefix(arg, "-"):
-			fmt.Fprintln(stderr, "Error: uso: csign boveda agregar NOMBRE [--texto]")
+			fmt.Fprintln(stderr, "Error: uso: "+bovedaAgregarUso[len("Uso: "):])
 			return exitUsage
 		default:
 			if name != "" {
-				fmt.Fprintln(stderr, "Error: uso: csign boveda agregar NOMBRE [--texto]")
+				fmt.Fprintln(stderr, "Error: uso: "+bovedaAgregarUso[len("Uso: "):])
 				return exitUsage
 			}
 			name = arg
 		}
 	}
 	if name == "" || !savedNameRE.MatchString(name) {
-		fmt.Fprintln(stderr, "Error: uso: csign boveda agregar NOMBRE [--texto]")
+		fmt.Fprintln(stderr, "Error: uso: "+bovedaAgregarUso[len("Uso: "):])
 		return exitUsage
 	}
 	c, err := Dial(ctx)
@@ -421,7 +426,13 @@ func runBovedaAgregar(ctx context.Context, args []string, stdin io.Reader, stdou
 		return commandError(stderr, err)
 	}
 	var value string
-	if typ == typeText {
+	if fromStdin {
+		value, err = readValueStdin(stdin)
+		if err != nil {
+			fmt.Fprintln(stderr, "Error:", err)
+			return exitUsage
+		}
+	} else if typ == typeText {
 		value, err = readVisiblePrompt(ctx, stdin, stderr, "Valor: ", "Countersign: valor para "+name, "Escribe el valor para "+name)
 	} else {
 		value, err = readSecretPrompt(ctx, stdin, stderr, "Valor: ", "Countersign: valor para "+name)
@@ -436,20 +447,61 @@ func runBovedaAgregar(ctx context.Context, args []string, stdin io.Reader, stdou
 	return exitOK
 }
 
+const bovedaAgregarUso = "Uso: csign boveda agregar NOMBRE [--texto] [--stdin]"
+
+// maxStdinValue bounds a value read with --stdin so it fits the agent's
+// one-line request even after JSON escaping.
+const maxStdinValue = 2048
+
+// readValueStdin reads a value piped on stdin, dropping one trailing newline
+// (as `echo` or `printf '%s\n'` add). It refuses a terminal so the value is
+// never typed with echo, and refuses empty, oversized, NUL or invalid UTF-8.
+func readValueStdin(in io.Reader) (string, error) {
+	if f, ok := in.(*os.File); ok && isTerminal(f) {
+		return "", errors.New("--stdin necesita el valor por una tubería; sin --stdin se pide sin eco")
+	}
+	buf, err := io.ReadAll(io.LimitReader(in, maxStdinValue+3))
+	defer zeroBytes(buf)
+	if err != nil {
+		return "", errors.New("no se pudo leer la entrada estándar")
+	}
+	b := buf
+	if n := len(b); n > 0 && b[n-1] == '\n' {
+		b = b[:n-1]
+		if n := len(b); n > 0 && b[n-1] == '\r' {
+			b = b[:n-1]
+		}
+	}
+	switch {
+	case len(b) == 0:
+		return "", errors.New("la entrada estándar llegó vacía")
+	case len(b) > maxStdinValue:
+		return "", fmt.Errorf("el valor supera %d bytes", maxStdinValue)
+	case bytes.IndexByte(b, 0) >= 0 || !utf8.Valid(b):
+		return "", errors.New("el valor debe ser texto UTF-8 sin NUL")
+	}
+	return string(b), nil
+}
+
 func printBovedaHelp(w io.Writer) {
 	fmt.Fprint(w, `Uso: csign boveda <subcomando>
 
 Subcomandos:
   crear                      Crea la bóveda cifrada con un PIN (se pide dos veces).
-  agregar NOMBRE [--texto]   Agrega un valor secreto (o de texto con --texto).
+  agregar NOMBRE [--texto] [--stdin]
+                             Agrega un valor secreto (o de texto con --texto).
+                             Con --stdin lo lee de una tubería, para scripts y
+                             agentes: echo "$TOKEN" | csign boveda agregar n --stdin
   quitar NOMBRE...           Quita valores de la bóveda, también en el celular.
   sincronizar                Intercambia ahora los cambios con el celular.
   listar                     Lista solo los nombres y el tipo de cada valor.
 
 Con la bóveda abierta, los valores se copian cifrados al celular emparejado, que
-pide la huella para guardarlos. Del celular solo llegan los que la persona elige.
+los guarda sellados sin pedir huella; se abren con la huella la primera vez que
+se usan. Del celular solo llegan los que la persona elige.
 
-Los valores y el PIN se piden por la terminal sin eco o con zenity; nunca se
-muestran por pantalla ni se pasan como argumentos de línea de comandos.
+Los valores y el PIN se piden por la terminal sin eco o con zenity, o se leen de
+una tubería con --stdin; nunca se muestran por pantalla ni se pasan como
+argumentos de línea de comandos.
 `)
 }

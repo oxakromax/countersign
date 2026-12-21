@@ -273,9 +273,10 @@ Comandos:
   olvidar [--buzon BUZON]
       Borra los valores recordados por 'csign agente'.
 
-  boveda crear|agregar NOMBRE [--texto]|quitar NOMBRE...|listar|sincronizar
+  boveda crear|agregar NOMBRE [--texto] [--stdin]|quitar NOMBRE...|listar|sincronizar
       Administra la bóveda del escritorio, cifrada con un PIN. Lo que agregas o
       quitas también cambia en el celular, si activaste la sincronización ahí.
+      Con --stdin, 'agregar' lee el valor de una tubería (para scripts y agentes).
 
   version
       Muestra la versión instalada.

@@ -42,6 +42,17 @@ csign preguntar --motivo "deployment details" --texto REGION --texto DOMAIN
 
 `csign --help` lists every option.
 
+## Saved credentials
+
+- Always name a saved credential with `=@name` (`--env BW_PASSWORD=@bw_pass`, `--stdin=@ghcr`). The phone answers on
+  its own, with no fingerprint, only when **every** field names a saved credential with an automatic rule. A field
+  without `@name` always needs the fingerprint.
+- If the user says a credential is already on the phone or "pre-approved", don't ask for it in the chat: request it
+  with its `@name`.
+- To keep a value the user wants stored (a token a command just created, for example), pipe it straight from the
+  command that produces it, so it never passes through you: `gh auth token | csign boveda agregar gh-token --stdin`.
+  Do it only when the user asks. It fails if the name already exists or the desktop vault is locked; tell the user.
+
 ## Rules
 
 1. Never ask for a secret in the chat or write one in a command or file. `csign` doesn't accept literal values.
@@ -51,7 +62,7 @@ csign preguntar --motivo "deployment details" --texto REGION --texto DOMAIN
    never ask to approve one thing in order to do another.
 5. Don't try to print, save, encode or transform the secret. `csign` hides its exact value in the output, but it
    can't recognize a transformed version.
-6. With `@name`, use the one the user gave you or the one used before. For a new credential, suggest a short, clear
+6. With `@name`, use the one the user gave you, the one used before or one listed as saved. For a new credential, suggest a short, clear
    name (lowercase letters, digits, `.`, `_` or `-`): the user decides whether to save it.
 7. An approval is valid for that command, that one time.
 
