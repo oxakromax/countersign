@@ -5,13 +5,19 @@ import '../services/push_service.dart';
 import 'common.dart';
 import 'theme.dart';
 
-/// Tarjeta que pide permitir los avisos a pantalla completa. Solo aparece
-/// cuando el sistema los tiene bloqueados, y se vuelve a revisar al volver
-/// a la app (el ajuste se cambia fuera de ella).
+/// Pide permitir los avisos a pantalla completa. Por defecto es una tarjeta que
+/// solo aparece cuando el sistema los tiene bloqueados; con [alwaysVisible]
+/// es una fila fija (la de Ajustes) que dice si están permitidos. Se vuelve a
+/// revisar al volver a la app (el ajuste se cambia fuera de ella).
 class FullScreenNoticeCard extends StatefulWidget {
-  const FullScreenNoticeCard({super.key, required this.push});
+  const FullScreenNoticeCard({
+    super.key,
+    required this.push,
+    this.alwaysVisible = false,
+  });
 
   final PushService push;
+  final bool alwaysVisible;
 
   @override
   State<FullScreenNoticeCard> createState() => _FullScreenNoticeCardState();
@@ -62,11 +68,41 @@ class _FullScreenNoticeCardState extends State<FullScreenNoticeCard>
 
   @override
   Widget build(BuildContext context) {
+    final colors = CsColors.of(context);
+    final l10n = context.l10n;
+    if (widget.alwaysVisible) {
+      return CsCard(
+        key: const ValueKey('full-screen-row'),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              l10n.fullScreenNotificationsTitle,
+              style: CsType.rowTitle.copyWith(color: colors.text),
+            ),
+            const SizedBox(height: CsSpace.s4),
+            Text(
+              _allowed
+                  ? l10n.fullScreenStatusAllowed
+                  : l10n.fullScreenNotificationsMessage,
+              key: const ValueKey('full-screen-status'),
+              style: CsType.secondary.copyWith(color: colors.secondary),
+            ),
+            if (!_allowed) ...[
+              const SizedBox(height: CsSpace.s12),
+              OutlinedButton(
+                key: const ValueKey('full-screen-allow'),
+                onPressed: _busy ? null : _request,
+                child: Text(l10n.fullScreenAllowButton),
+              ),
+            ],
+          ],
+        ),
+      );
+    }
     if (_allowed) {
       return const SizedBox.shrink();
     }
-    final colors = CsColors.of(context);
-    final l10n = context.l10n;
     return Padding(
       padding: const EdgeInsets.only(bottom: CsSpace.s16),
       child: CsCard(

@@ -232,6 +232,18 @@ Future<void> scrollAndTap(WidgetTester tester, Finder finder) async {
   await tester.pumpAndSettle();
 }
 
+/// Abre el menú ⋮ del PC de prueba y elige "Desemparejar".
+Future<void> openUnpair(WidgetTester tester) async {
+  await scrollAndTap(
+    tester,
+    find.byKey(ValueKey('pc-menu-${testStoredPairing().mailbox}')),
+  );
+  await tester.tap(
+    find.byKey(ValueKey('unpair-${testStoredPairing().mailbox}')),
+  );
+  await tester.pumpAndSettle();
+}
+
 Future<void> pumpRequest(WidgetTester tester, ScreenHarness h) async {
   await pumpScreen(
     tester,
@@ -1222,17 +1234,14 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Ajustes'), findsWidgets);
     expect(find.text('PC de prueba'), findsOneWidget);
-    final unpair = find.byKey(
-      ValueKey('unpair-${testStoredPairing().mailbox}'),
-    );
-    await scrollAndTap(tester, unpair);
+    await openUnpair(tester);
     expect(find.text('¿Desemparejar este PC?'), findsOneWidget);
     expect(find.textContaining('credenciales guardadas'), findsOneWidget);
     await scrollAndTap(tester, find.text('Cancelar'));
     expect(h.controller.pairings, hasLength(1));
     expect(h.worker.deleteCalls, 0);
 
-    await scrollAndTap(tester, unpair);
+    await openUnpair(tester);
     await scrollAndTap(
       tester,
       find.byKey(const ValueKey('confirm-unpair-button')),
@@ -1242,6 +1251,128 @@ void main() {
     expect(h.security.deleteKeyCalls, 1);
     expect(find.text('No hay PCs emparejados'), findsOneWidget);
     expect(find.text('PC desemparejado.'), findsOneWidget);
+    await cleanup(tester, h.controller);
+  });
+
+  testWidgets('Ajustes separa PC emparejados y Aplicación, y abre la bóveda', (
+    tester,
+  ) async {
+    setViewport(tester, const Size(412, 915));
+    final h = await makeHarness();
+    h.push
+      ..fullScreen = false
+      ..grantOnRequest = false;
+    await pumpApp(tester, h.controller);
+    await tester.tap(find.byKey(const ValueKey('nav-ajustes')));
+    await tester.pumpAndSettle();
+    expect(find.text('PC emparejados'), findsOneWidget);
+    expect(find.text('Aplicación'), findsOneWidget);
+    // Desemparejar ya no es un botón suelto en la tarjeta.
+    expect(
+      find.byKey(ValueKey('unpair-${testStoredPairing().mailbox}')),
+      findsNothing,
+    );
+    // Fila fija de avisos a pantalla completa, con su estado y su botón.
+    final fullScreenRow = find.byKey(const ValueKey('full-screen-row'));
+    await tester.ensureVisible(fullScreenRow);
+    await tester.pumpAndSettle();
+    expect(fullScreenRow, findsOneWidget);
+    expect(find.byKey(const ValueKey('full-screen-allow')), findsOneWidget);
+    // La fila de bóveda abre la pantalla de la bóveda de ese PC.
+    final vaultRow = find.byKey(
+      ValueKey('vault-row-${testStoredPairing().mailbox}'),
+    );
+    await scrollAndTap(tester, vaultRow);
+    expect(find.textContaining('Bóveda de'), findsWidgets);
+    await cleanup(tester, h.controller);
+  });
+
+  testWidgets('Ajustes muestra "Permitido" cuando los avisos están activos', (
+    tester,
+  ) async {
+    setViewport(tester, const Size(412, 915));
+    final h = await makeHarness();
+    await pumpApp(tester, h.controller);
+    await tester.tap(find.byKey(const ValueKey('nav-ajustes')));
+    await tester.pumpAndSettle();
+    final status = find.byKey(const ValueKey('full-screen-status'));
+    await tester.ensureVisible(status);
+    expect(find.text('Permitido'), findsOneWidget);
+    expect(find.byKey(const ValueKey('full-screen-allow')), findsNothing);
+    await cleanup(tester, h.controller);
+  });
+
+  testWidgets('Barra inferior cuenta las solicitudes por responder', (
+    tester,
+  ) async {
+    setViewport(tester, const Size(412, 915));
+    final none = await makeHarness();
+    await pumpApp(tester, none.controller);
+    Badge badgeAt(String key) =>
+        tester.widget<Badge>(find.byKey(ValueKey(key)));
+    expect(badgeAt('nav-requests-badge').isLabelVisible, isFalse);
+    await cleanup(tester, none.controller);
+
+    final payload = await testPayload(
+      createdAt: baseNow,
+      expiresAt: baseNow + 125,
+    );
+    final envelope = await makeEnvelope(payload: payload);
+    final one = await makeHarness(envelopes: [envelope]);
+    await pumpApp(tester, one.controller);
+    final badge = badgeAt('nav-requests-badge');
+    expect(badge.isLabelVisible, isTrue);
+    expect((badge.label! as Text).data, '1');
+    await cleanup(tester, one.controller);
+  });
+
+  testWidgets('Ajustes lleva un punto cuando hay un emparejamiento pendiente', (
+    tester,
+  ) async {
+    setViewport(tester, const Size(412, 915));
+    final quiet = await makeHarness();
+    await pumpApp(tester, quiet.controller);
+    expect(
+      tester
+          .widget<Badge>(find.byKey(const ValueKey('nav-settings-badge')))
+          .isLabelVisible,
+      isFalse,
+    );
+    await cleanup(tester, quiet.controller);
+
+    final h = await makeHarness(
+      pendingPairings: [
+        PendingPairing(
+          mailbox: 'ECESExQVFhcYGRobHB0eHw',
+          workerUrl: testWorkerUrl,
+          pcName: testPcName,
+          pcSigPub: testPcPub,
+          root: testRoot,
+          pairToken: '7jEbHd_Lz-kfFYiILCb6yeIBYzapG67EwqYJLAkiqJc',
+          createdAt: baseNow,
+        ),
+      ],
+    );
+    await pumpApp(tester, h.controller);
+    expect(
+      tester
+          .widget<Badge>(find.byKey(const ValueKey('nav-settings-badge')))
+          .isLabelVisible,
+      isTrue,
+    );
+    await cleanup(tester, h.controller);
+  });
+
+  testWidgets('El botón de actualizar de Inicio vuelve a pedir solicitudes', (
+    tester,
+  ) async {
+    setViewport(tester, const Size(412, 915));
+    final h = await makeHarness();
+    await pumpApp(tester, h.controller);
+    final before = h.worker.getRequestsCalls;
+    await tester.tap(find.byKey(const ValueKey('home-refresh')));
+    await tester.pumpAndSettle();
+    expect(h.worker.getRequestsCalls, greaterThan(before));
     await cleanup(tester, h.controller);
   });
 
@@ -2555,10 +2686,7 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('nav-ajustes')));
     await tester.pumpAndSettle();
     h.security.failWrite = true;
-    final unpair = find.byKey(
-      ValueKey('unpair-${testStoredPairing().mailbox}'),
-    );
-    await scrollAndTap(tester, unpair);
+    await openUnpair(tester);
     await scrollAndTap(
       tester,
       find.byKey(const ValueKey('confirm-unpair-button')),
@@ -3327,10 +3455,7 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('nav-ajustes')));
     await tester.pumpAndSettle();
     h.security.failDeleteKey = true;
-    final unpair = find.byKey(
-      ValueKey('unpair-${testStoredPairing().mailbox}'),
-    );
-    await scrollAndTap(tester, unpair);
+    await openUnpair(tester);
     await scrollAndTap(
       tester,
       find.byKey(const ValueKey('confirm-unpair-button')),

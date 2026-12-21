@@ -376,6 +376,7 @@ class AppController extends ChangeNotifier {
         })
         .toList(growable: false);
   }
+
   Stream<PushTarget> get openTargets => _openTargetController.stream;
 
   bool get biometricUnavailable =>

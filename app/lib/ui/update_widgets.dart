@@ -96,7 +96,7 @@ class _UpdateBody extends StatelessWidget {
       children: [
         Text(
           l10n.updateBannerTitle(info.version),
-          style: CsType.title.copyWith(color: colors.text),
+          style: CsType.sectionTitle.copyWith(color: colors.text),
         ),
         if (updates.phase != UpdatePhase.available &&
             updates.phase != UpdatePhase.installerOpened) ...[
@@ -299,7 +299,6 @@ class _UpdateSettingsSectionState extends State<UpdateSettingsSection> {
           key: const ValueKey('update-settings'),
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const SizedBox(height: CsSpace.s16),
             CsCard(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -308,7 +307,7 @@ class _UpdateSettingsSectionState extends State<UpdateSettingsSection> {
                     header: true,
                     child: Text(
                       l10n.updateSettingsTitle,
-                      style: CsType.title.copyWith(color: colors.text),
+                      style: CsType.rowTitle.copyWith(color: colors.text),
                     ),
                   ),
                   if (version != null) ...[

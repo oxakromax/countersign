@@ -549,6 +549,16 @@
   "settingsDeleteFailed": "No se pudo borrar en este teléfono. No se canceló el emparejamiento.",
   "settingsPairAgain": "Vuelve a emparejar",
   "settingsTitle": "Ajustes",
+  "settingsPairedSection": "PC emparejados",
+  "settingsAppSection": "Aplicación",
+  "settingsVaultRow": "Bóveda · {status}",
+  "@settingsVaultRow": {
+    "placeholders": {
+      "status": {
+        "type": "String"
+      }
+    }
+  },
   "settingsIntro": "Los datos de cada emparejamiento y sus credenciales viven solo en este celular.",
   "settingsPendingPairingsTitle": "Emparejamientos sin confirmar",
   "settingsPendingPairingHint": "Sin confirmar. Escribe el código en el PC o comprueba si ya lo aceptó.",
@@ -563,6 +573,7 @@
   "fullScreenNotificationsTitle": "Avisos a pantalla completa",
   "fullScreenNotificationsMessage": "Con el celular bloqueado, una solicitud nueva enciende la pantalla y se abre sola. Android pide que lo permitas aparte.",
   "fullScreenAllowButton": "Permitir",
+  "fullScreenStatusAllowed": "Permitido",
   "pairInvalidQr": "El código QR no es válido o no es de Countersign.",
   "pairFailedRetry": "No se pudo emparejar. Inténtalo de nuevo.",
   "pairCodeExpired": "El código QR venció. Genera uno nuevo en el PC.",
