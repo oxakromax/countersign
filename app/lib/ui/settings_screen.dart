@@ -188,7 +188,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             title: Text(
               controller.requiresRepair
                   ? l10n.settingsPairAgain
-                  : l10n.settingsTitlePc,
+                  : l10n.settingsTitle,
             ),
           ),
           body: controller.requiresRepair

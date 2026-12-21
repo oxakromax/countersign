@@ -187,13 +187,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     }
   }
 
-  String _countLabel(AppLocalizations l10n, int count) {
-    if (count == 0) {
-      return l10n.homeRequestsTitle;
-    }
-    return l10n.homeRequestCount(count);
-  }
-
   String _inputSummary(AppLocalizations l10n, PendingRequest pending) {
     final payload = pending.payload;
     if (payload.inputs.isEmpty) {
@@ -219,107 +212,39 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         final colors = CsColors.of(context);
         final l10n = context.l10n;
         final now = controller.nowSeconds();
-        final visiblePending = controller.pending
-            .where((pending) {
-              if (now >= pending.expiresAt) {
-                return false;
-              }
-              final finalState = controller.finalStateFor(
-                pending.mailbox,
-                pending.id,
-              );
-              if (finalState != null) {
-                return finalState == RequestFinalState.unconfirmed;
-              }
-              return !controller.isAnswered(pending.mailbox, pending.id);
-            })
-            .toList(growable: false);
+        final visiblePending = controller.visiblePending;
+        final vaultNews = controller.vaultNews;
         return Scaffold(
           appBar: AppBar(
-            title: Text(
-              controller.requiresRepair
-                  ? l10n.homeRequestsTitle
-                  : _countLabel(l10n, visiblePending.length),
-            ),
+            title: Text(l10n.homeRequestsTitle),
+            actions: [
+              if (!controller.requiresRepair)
+                CsIconButton(
+                  key: const ValueKey('home-refresh'),
+                  icon: Icons.refresh,
+                  label: l10n.homeRefresh,
+                  onPressed: () => unawaited(controller.refresh()),
+                ),
+              const SizedBox(width: CsSpace.s8),
+            ],
           ),
           body: controller.requiresRepair
               ? RepairView(controller: controller)
               : Column(
                   children: [
-                    if (widget.updates != null)
-                      UpdateBanner(updates: widget.updates!),
                     if (controller.offline)
-                      Padding(
-                        padding: const EdgeInsets.fromLTRB(
-                          CsSpace.screenPadding,
-                          0,
-                          CsSpace.screenPadding,
-                          CsSpace.s8,
-                        ),
-                        child: WarningNotice(
-                          icon: Icons.cloud_off,
-                          message: l10n.homeOfflineRetrying,
-                          rounded: false,
-                          liveRegion: true,
-                        ),
+                      WarningNotice(
+                        icon: Icons.cloud_off,
+                        message: l10n.homeOfflineRetrying,
+                        fullBleed: true,
+                        liveRegion: true,
                       )
                     else if (controller.hasSyncError)
-                      Padding(
-                        padding: const EdgeInsets.fromLTRB(
-                          CsSpace.screenPadding,
-                          0,
-                          CsSpace.screenPadding,
-                          CsSpace.s8,
-                        ),
-                        child: WarningNotice(
-                          icon: Icons.error_outline,
-                          message: l10n.homeSyncError,
-                          rounded: false,
-                          liveRegion: true,
-                        ),
-                      ),
-                    if (controller.biometricUnavailable)
-                      Padding(
-                        padding: const EdgeInsets.fromLTRB(
-                          CsSpace.screenPadding,
-                          0,
-                          CsSpace.screenPadding,
-                          CsSpace.s8,
-                        ),
-                        child: WarningNotice(
-                          icon: Icons.fingerprint,
-                          title: l10n.homeFingerprintUnavailableTitle,
-                          message: l10n.homeFingerprintUnavailableMessage,
-                        ),
-                      ),
-                    if (controller.pendingPairings.isNotEmpty)
-                      Padding(
-                        padding: const EdgeInsets.fromLTRB(
-                          CsSpace.screenPadding,
-                          0,
-                          CsSpace.screenPadding,
-                          CsSpace.s8,
-                        ),
-                        child: WarningNotice(
-                          key: const ValueKey('home-pending-pairing'),
-                          icon: Icons.hourglass_top,
-                          title: l10n.homePendingPairingTitle,
-                          message: l10n.homePendingPairingMessage(
-                            escapeUntrusted(
-                              controller.pendingPairings
-                                  .map((p) => p.pcName)
-                                  .join(', '),
-                            ),
-                          ),
-                          action: widget.onOpenPc == null
-                              ? null
-                              : TextButton(
-                                  key: const ValueKey('open-pc-pending'),
-                                  onPressed: widget.onOpenPc,
-                                  child: Text(l10n.homeGoToPc),
-                                ),
-                          liveRegion: true,
-                        ),
+                      WarningNotice(
+                        icon: Icons.error_outline,
+                        message: l10n.homeSyncError,
+                        fullBleed: true,
+                        liveRegion: true,
                       ),
                     Expanded(
                       child: RefreshIndicator(
@@ -328,18 +253,11 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                           physics: const AlwaysScrollableScrollPhysics(),
                           padding: const EdgeInsets.fromLTRB(
                             CsSpace.screenPadding,
-                            CsSpace.s4,
+                            CsSpace.s8,
                             CsSpace.screenPadding,
                             CsSpace.s24,
                           ),
                           children: [
-                            if (controller.pairings.isNotEmpty)
-                              FullScreenNoticeCard(push: controller.push),
-                            for (final news in controller.vaultNews)
-                              VaultCard(
-                                controller: controller,
-                                pairing: news.pairing,
-                              ),
                             if (controller.pairings.isEmpty &&
                                 controller.pendingPairings.isEmpty)
                               _EmptyHome(
@@ -373,13 +291,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                                 icon: Icons.cloud_off,
                                 title: l10n.homeCheckFailedTitle,
                                 message: l10n.homeCheckFailedMessage,
-                                footer: l10n.homeLastConnection(
-                                  formatLastConnection(
-                                    controller.lastConnectedAt,
-                                    now,
-                                    l10n,
-                                  ),
-                                ),
                               )
                             else if (visiblePending.isEmpty)
                               _EmptyHome(
@@ -392,15 +303,11 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                                         .join(', '),
                                   ),
                                 ),
-                                footer: l10n.homeLastConnection(
-                                  formatLastConnection(
-                                    controller.lastConnectedAt,
-                                    now,
-                                    l10n,
-                                  ),
-                                ),
                               )
-                            else
+                            else ...[
+                              CsSectionLabel(
+                                l10n.homePendingCount(visiblePending.length),
+                              ),
                               for (final pending in visiblePending) ...[
                                 _PendingCard(
                                   pending: pending,
@@ -416,15 +323,69 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                                 ),
                                 const SizedBox(height: CsSpace.s12),
                               ],
-                            if (controller.pairings.isNotEmpty &&
-                                visiblePending.isEmpty) ...[
-                              const SizedBox(height: CsSpace.s20),
-                              Center(
-                                child: Text(
-                                  l10n.homePullToRefresh,
-                                  style: CsType.secondary.copyWith(
-                                    color: colors.secondary,
+                            ],
+                            if (controller.biometricUnavailable)
+                              Padding(
+                                padding: const EdgeInsets.only(
+                                  bottom: CsSpace.s12,
+                                ),
+                                child: WarningNotice(
+                                  icon: Icons.fingerprint,
+                                  title: l10n.homeFingerprintUnavailableTitle,
+                                  message:
+                                      l10n.homeFingerprintUnavailableMessage,
+                                ),
+                              ),
+                            if (controller.pendingPairings.isNotEmpty)
+                              Padding(
+                                padding: const EdgeInsets.only(
+                                  bottom: CsSpace.s12,
+                                ),
+                                child: WarningNotice(
+                                  key: const ValueKey('home-pending-pairing'),
+                                  icon: Icons.hourglass_top,
+                                  title: l10n.homePendingPairingTitle,
+                                  message: l10n.homePendingPairingMessage(
+                                    escapeUntrusted(
+                                      controller.pendingPairings
+                                          .map((p) => p.pcName)
+                                          .join(', '),
+                                    ),
                                   ),
+                                  action: widget.onOpenPc == null
+                                      ? null
+                                      : TextButton(
+                                          key: const ValueKey(
+                                            'open-pc-pending',
+                                          ),
+                                          onPressed: widget.onOpenPc,
+                                          child: Text(l10n.homeGoToPc),
+                                        ),
+                                  liveRegion: true,
+                                ),
+                              ),
+                            if (widget.updates != null)
+                              UpdateBanner(updates: widget.updates!),
+                            for (final news in vaultNews)
+                              VaultCard(
+                                controller: controller,
+                                pairing: news.pairing,
+                              ),
+                            if (controller.pairings.isNotEmpty)
+                              FullScreenNoticeCard(push: controller.push),
+                            if (controller.pairings.isNotEmpty) ...[
+                              const SizedBox(height: CsSpace.s8),
+                              Text(
+                                l10n.homeLastConnection(
+                                  formatLastConnection(
+                                    controller.lastConnectedAt,
+                                    now,
+                                    l10n,
+                                  ),
+                                ),
+                                key: const ValueKey('home-last-connection'),
+                                style: CsType.secondary.copyWith(
+                                  color: colors.secondary,
                                 ),
                               ),
                             ],
@@ -445,24 +406,19 @@ class _EmptyHome extends StatelessWidget {
     required this.icon,
     required this.title,
     required this.message,
-    this.footer,
     this.action,
   });
 
   final IconData icon;
   final String title;
   final String message;
-  final String? footer;
   final Widget? action;
 
   @override
   Widget build(BuildContext context) {
     final colors = CsColors.of(context);
     return Padding(
-      padding: const EdgeInsets.symmetric(
-        horizontal: CsSpace.s8,
-        vertical: CsSpace.s32,
-      ),
+      padding: const EdgeInsets.symmetric(vertical: CsSpace.s32),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -477,13 +433,6 @@ class _EmptyHome extends StatelessWidget {
           ),
           const SizedBox(height: CsSpace.s8),
           Text(message, style: CsType.body.copyWith(color: colors.secondary)),
-          if (footer != null) ...[
-            const SizedBox(height: CsSpace.s12),
-            Text(
-              footer!,
-              style: CsType.secondary.copyWith(color: colors.secondary),
-            ),
-          ],
           if (action != null) ...[const SizedBox(height: CsSpace.s20), action!],
         ],
       ),
@@ -515,6 +464,56 @@ class _PendingCard extends StatelessWidget {
     final command = payload.command.map(escapeUntrusted).join(' ');
     final pcName = escapeUntrusted(pending.pairing.pcName);
     final requester = escapeUntrusted(payload.requester);
+    final largeText = MediaQuery.textScalerOf(context).scale(14) > 18;
+    final who = Text.rich(
+      TextSpan(
+        children: [
+          TextSpan(
+            text: pcName,
+            style: CsType.label.copyWith(color: colors.text),
+          ),
+          TextSpan(
+            text: ' · ${l10n.requestClaimsToBe} ',
+            style: CsType.secondary.copyWith(color: colors.secondary),
+          ),
+          TextSpan(
+            text: requester,
+            style: CsType.label.copyWith(color: colors.text),
+          ),
+        ],
+      ),
+    );
+    final Widget timer = unconfirmed
+        ? Text(
+            l10n.homeUnconfirmed,
+            key: ValueKey('unconfirmed-${pending.id}'),
+            style: CsType.sectionTitle.copyWith(color: colors.warningText),
+          )
+        : Semantics(
+            label: l10n.homeTimeRemainingSemantic(
+              spokenRemaining(remaining, l10n),
+            ),
+            child: ExcludeSemantics(
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    Icons.schedule,
+                    size: 16,
+                    color: remaining < 60 ? colors.bad : colors.secondary,
+                  ),
+                  const SizedBox(width: CsSpace.s4),
+                  Flexible(
+                    child: Text(
+                      l10n.homeExpiresIn(formatRemaining(remaining)),
+                      key: ValueKey('countdown-${pending.id}'),
+                      style: CsType.countdownFor(colors, remaining),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          );
     return CsCard(
       onTap: onTap,
       semanticLabel: unconfirmed
@@ -527,91 +526,63 @@ class _PendingCard extends StatelessWidget {
               pcName,
               escapeUntrustedReason(payload.reason),
             ),
-      child: Column(
+      child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Wrap(
-            spacing: CsSpace.s8,
-            runSpacing: CsSpace.s4,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              Text.rich(
-                TextSpan(
-                  children: [
-                    TextSpan(
-                      text: pcName,
-                      style: CsType.secondary.copyWith(
-                        color: colors.text,
-                        fontWeight: FontWeight.w500,
-                      ),
-                    ),
-                    TextSpan(
-                      text: ' · ${l10n.requestClaimsToBe} ',
-                      style: CsType.secondary.copyWith(color: colors.secondary),
-                    ),
-                    TextSpan(
-                      text: requester,
-                      style: CsType.secondary.copyWith(
-                        color: colors.text,
-                        fontWeight: FontWeight.w500,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              if (unconfirmed)
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (largeText) ...[
+                  who,
+                  const SizedBox(height: CsSpace.s4),
+                  timer,
+                ] else
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.center,
+                    children: [
+                      Expanded(child: who),
+                      const SizedBox(width: CsSpace.s8),
+                      timer,
+                    ],
+                  ),
+                const SizedBox(height: CsSpace.s8),
                 Text(
-                  l10n.homeUnconfirmed,
-                  key: ValueKey('unconfirmed-${pending.id}'),
-                  style: CsType.secondary.copyWith(
-                    color: colors.warningText,
-                    fontWeight: FontWeight.w700,
-                  ),
-                )
-              else
-                Semantics(
-                  label: l10n.homeTimeRemainingSemantic(
-                    spokenRemaining(remaining, l10n),
-                  ),
-                  child: Text(
-                    l10n.homeExpiresIn(formatRemaining(remaining)),
-                    key: ValueKey('countdown-${pending.id}'),
-                    style: CsType.secondary.copyWith(
-                      color: colors.secondary,
-                      fontFamily: CsType.mono,
-                      fontWeight: FontWeight.w500,
-                    ),
-                  ),
+                  payload.reason.isEmpty
+                      ? l10n.homeNoReason
+                      : escapeUntrustedReason(payload.reason),
+                  textDirection: TextDirection.ltr,
+                  style: CsType.cardTitle.copyWith(color: colors.text),
                 ),
-            ],
-          ),
-          const SizedBox(height: CsSpace.s4),
-          Text(
-            payload.reason.isEmpty
-                ? l10n.homeNoReason
-                : escapeUntrustedReason(payload.reason),
-            textDirection: TextDirection.ltr,
-            style: CsType.cardTitle.copyWith(color: colors.text),
-          ),
-          if (payload.command.isNotEmpty) ...[
-            const SizedBox(height: CsSpace.s4),
-            UntrustedText(
-              command,
-              style: CsType.monoBody.copyWith(color: colors.secondary),
+                if (payload.command.isNotEmpty) ...[
+                  const SizedBox(height: CsSpace.s4),
+                  UntrustedText(
+                    command,
+                    style: CsType.monoBody.copyWith(color: colors.secondary),
+                  ),
+                ],
+                if (payload.host != pending.pairing.pcName) ...[
+                  const SizedBox(height: CsSpace.s6),
+                  Text(
+                    l10n.homeHostMismatch(
+                      escapeUntrusted(payload.host),
+                      pcName,
+                    ),
+                    key: ValueKey('card-host-mismatch-${pending.id}'),
+                    style: CsType.secondary.copyWith(color: colors.warningText),
+                  ),
+                ],
+                const SizedBox(height: CsSpace.s8),
+                Text(
+                  unconfirmed ? l10n.homeResponseUncertain : summary,
+                  style: CsType.secondary.copyWith(color: colors.secondary),
+                ),
+              ],
             ),
-          ],
-          if (payload.host != pending.pairing.pcName) ...[
-            const SizedBox(height: CsSpace.s6),
-            Text(
-              l10n.homeHostMismatch(escapeUntrusted(payload.host), pcName),
-              key: ValueKey('card-host-mismatch-${pending.id}'),
-              style: CsType.secondary.copyWith(color: colors.warningText),
-            ),
-          ],
-          const SizedBox(height: CsSpace.s8),
-          Text(
-            unconfirmed ? l10n.homeResponseUncertain : summary,
-            style: CsType.secondary.copyWith(color: colors.secondary),
+          ),
+          const SizedBox(width: CsSpace.s8),
+          ExcludeSemantics(
+            child: Icon(Icons.chevron_right, color: colors.secondary),
           ),
         ],
       ),

@@ -649,7 +649,7 @@ Future<AppController> pumpScenario(
         brightness: brightness,
         textScale: textScale,
       );
-      await tester.tap(find.byKey(const ValueKey('nav-pc')));
+      await tester.tap(find.byKey(const ValueKey('nav-ajustes')));
       await tester.pumpAndSettle();
       return h.controller;
     case 'estado_aprobada':
@@ -920,7 +920,7 @@ Future<AppController> pumpScenario(
         brightness: brightness,
         textScale: textScale,
       );
-      await tester.tap(find.byKey(const ValueKey('nav-pc')));
+      await tester.tap(find.byKey(const ValueKey('nav-ajustes')));
       await tester.pumpAndSettle();
       return h.controller;
     case 'solicitud_host_distinto':

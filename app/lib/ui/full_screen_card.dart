@@ -84,7 +84,8 @@ class _FullScreenNoticeCardState extends State<FullScreenNoticeCard>
               style: CsType.secondary.copyWith(color: colors.secondary),
             ),
             const SizedBox(height: CsSpace.s12),
-            FilledButton.tonal(
+            OutlinedButton(
+              key: const ValueKey('full-screen-allow'),
               onPressed: _busy ? null : _request,
               child: Text(l10n.fullScreenAllowButton),
             ),

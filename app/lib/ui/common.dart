@@ -126,7 +126,7 @@ class WarningNotice extends StatelessWidget {
     this.title,
     this.action,
     this.liveRegion = false,
-    this.rounded = true,
+    this.fullBleed = false,
   });
 
   final IconData icon;
@@ -134,7 +134,10 @@ class WarningNotice extends StatelessWidget {
   final String message;
   final Widget? action;
   final bool liveRegion;
-  final bool rounded;
+
+  /// A todo el ancho de la pantalla, sin esquinas ni bordes laterales: solo
+  /// la línea de abajo. Es para avisos fijos pegados a la barra superior.
+  final bool fullBleed;
 
   @override
   Widget build(BuildContext context) {
@@ -142,12 +145,19 @@ class WarningNotice extends StatelessWidget {
     final content = Container(
       decoration: BoxDecoration(
         color: colors.warningBackground,
-        border: Border.all(color: colors.warningBorder),
-        borderRadius: rounded
-            ? BorderRadius.circular(CsSpace.radiusField)
-            : BorderRadius.zero,
+        border: fullBleed
+            ? Border(bottom: BorderSide(color: colors.warningBorder))
+            : Border.all(color: colors.warningBorder),
+        borderRadius: fullBleed
+            ? BorderRadius.zero
+            : BorderRadius.circular(CsSpace.radiusField),
       ),
-      padding: const EdgeInsets.all(CsSpace.s14),
+      padding: fullBleed
+          ? const EdgeInsets.symmetric(
+              horizontal: CsSpace.screenPadding,
+              vertical: CsSpace.s14,
+            )
+          : const EdgeInsets.all(CsSpace.s14),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [

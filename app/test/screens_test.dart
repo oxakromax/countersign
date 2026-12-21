@@ -252,7 +252,7 @@ void main() {
     expect(find.byKey(const ValueKey('empty-pair-button')), findsOneWidget);
     expect(find.byKey(const ValueKey('nav-solicitudes')), findsOneWidget);
     expect(find.byKey(const ValueKey('nav-credenciales')), findsOneWidget);
-    expect(find.byKey(const ValueKey('nav-pc')), findsOneWidget);
+    expect(find.byKey(const ValueKey('nav-ajustes')), findsOneWidget);
     expect(tester.takeException(), isNull);
     await cleanup(tester, empty.controller);
 
@@ -315,7 +315,7 @@ void main() {
       final envelope = await makeEnvelope(payload: payload);
       final h = await makeHarness(envelopes: [envelope]);
       await pumpApp(tester, h.controller);
-      expect(find.text('1 solicitud'), findsOneWidget);
+      expect(find.text('1 por responder'), findsOneWidget);
       expect(find.textContaining('NPM_TOKEN'), findsNothing);
       expect(find.text('Pide 1 secreto'), findsOneWidget);
       expect(find.text('Vence en 2:05'), findsOneWidget);
@@ -1217,9 +1217,9 @@ void main() {
     setViewport(tester, const Size(412, 915));
     final h = await makeHarness();
     await pumpApp(tester, h.controller);
-    await tester.tap(find.byKey(const ValueKey('nav-pc')));
+    await tester.tap(find.byKey(const ValueKey('nav-ajustes')));
     await tester.pumpAndSettle();
-    expect(find.text('PC'), findsWidgets);
+    expect(find.text('Ajustes'), findsWidgets);
     expect(find.text('PC de prueba'), findsOneWidget);
     final unpair = find.byKey(
       ValueKey('unpair-${testStoredPairing().mailbox}'),
@@ -2551,7 +2551,7 @@ void main() {
     setViewport(tester, const Size(412, 915));
     final h = await makeHarness();
     await pumpApp(tester, h.controller);
-    await tester.tap(find.byKey(const ValueKey('nav-pc')));
+    await tester.tap(find.byKey(const ValueKey('nav-ajustes')));
     await tester.pumpAndSettle();
     h.security.failWrite = true;
     final unpair = find.byKey(
@@ -3314,7 +3314,7 @@ void main() {
     setViewport(tester, const Size(412, 915));
     final h = await makeHarness();
     await pumpApp(tester, h.controller);
-    await tester.tap(find.byKey(const ValueKey('nav-pc')));
+    await tester.tap(find.byKey(const ValueKey('nav-ajustes')));
     await tester.pumpAndSettle();
     h.security.failDeleteKey = true;
     final unpair = find.byKey(

@@ -385,8 +385,9 @@
   "credentialDetailDuration": "Duración",
   "credentialDetailEnable": "Activar",
   "homeRequestsTitle": "Solicitudes",
-  "homeRequestCount": "{count, plural, =1{1 solicitud} other{{count} solicitudes}}",
-  "@homeRequestCount": {
+  "homeRefresh": "Actualizar",
+  "homePendingCount": "{count, plural, =1{1 por responder} other{{count} por responder}}",
+  "@homePendingCount": {
     "placeholders": {
       "count": {
         "type": "int"
@@ -416,7 +417,7 @@
   "homeFingerprintUnavailableTitle": "Huella no disponible",
   "homeFingerprintUnavailableMessage": "Puedes rechazar solicitudes, pero para aprobar necesitas configurar una huella.",
   "homePendingPairingTitle": "Emparejamiento sin confirmar",
-  "homePendingPairingMessage": "Con {names} falta confirmar el código en el PC. Compruébalo o bórralo en la pestaña PC.",
+  "homePendingPairingMessage": "Con {names} falta confirmar el código en el PC. Compruébalo o bórralo en Ajustes.",
   "@homePendingPairingMessage": {
     "placeholders": {
       "names": {
@@ -424,12 +425,12 @@
       }
     }
   },
-  "homeGoToPc": "Ir a PC",
+  "homeGoToPc": "Ir a Ajustes",
   "homePairYourPc": "Empareja tu PC",
   "homePairYourPcMessage": "Escanea el código QR que muestra tu PC para empezar a recibir solicitudes.",
   "homePairPcButton": "Emparejar PC",
-  "homePendingPairingEmptyMessage": "Todavía no hay un PC emparejado. Comprueba o borra el emparejamiento pendiente en la pestaña PC.",
-  "homeReviewInPc": "Revisar en PC",
+  "homePendingPairingEmptyMessage": "Todavía no hay un PC emparejado. Comprueba o borra el emparejamiento pendiente en Ajustes.",
+  "homeReviewInPc": "Revisar en Ajustes",
   "homeCheckFailedTitle": "No se pudo comprobar",
   "homeCheckFailedMessage": "No se pudieron consultar las solicitudes. Revisa la conexión y desliza hacia abajo para reintentar.",
   "homeLastConnection": "Última conexión: {when}",
@@ -449,7 +450,6 @@
       }
     }
   },
-  "homePullToRefresh": "Desliza hacia abajo para actualizar",
   "homeUnconfirmedRequestSemantic": "Solicitud sin confirmar de {requester}: {reason}",
   "@homeUnconfirmedRequestSemantic": {
     "placeholders": {
@@ -537,7 +537,7 @@
   "settingsDeleteKeyDeleteFailed": "No se pudieron borrar las llaves del teléfono. No se borró.",
   "settingsDeleteFailed": "No se pudo borrar en este teléfono. No se canceló el emparejamiento.",
   "settingsPairAgain": "Vuelve a emparejar",
-  "settingsTitlePc": "PC",
+  "settingsTitle": "Ajustes",
   "settingsIntro": "Los datos de cada emparejamiento y sus credenciales viven solo en este celular.",
   "settingsPendingPairingsTitle": "Emparejamientos sin confirmar",
   "settingsPendingPairingHint": "Sin confirmar. Escribe el código en el PC o comprueba si ya lo aceptó.",
@@ -548,7 +548,7 @@
   "settingsPairAnotherPc": "Emparejar otro PC",
   "shellRequests": "Solicitudes",
   "shellCredentials": "Credenciales",
-  "shellPc": "PC",
+  "shellSettings": "Ajustes",
   "fullScreenNotificationsTitle": "Avisos a pantalla completa",
   "fullScreenNotificationsMessage": "Con el celular bloqueado, una solicitud nueva enciende la pantalla y se abre sola. Android pide que lo permitas aparte.",
   "fullScreenAllowButton": "Permitir",

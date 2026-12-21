@@ -934,7 +934,7 @@ class _RequestScreenState extends State<RequestScreen>
                   child: WarningNotice(
                     icon: Icons.cloud_off,
                     message: l10n.requestOfflineRetrying,
-                    rounded: false,
+                    fullBleed: true,
                     liveRegion: true,
                   ),
                 ),
