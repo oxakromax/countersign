@@ -397,9 +397,18 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Widget _titleBar(BuildContext context) {
-    return AppBar(
-      automaticallyImplyLeading: false,
-      title: Text(_title(_section)),
+    // Sobre una lista centrada, el título empieza donde empieza la lista.
+    final overList = switch (_section) {
+      HomeSection.requests => false,
+      HomeSection.vault => controller.vaultOpen,
+      HomeSection.thisPc => true,
+    };
+    return LayoutBuilder(
+      builder: (context, constraints) => AppBar(
+        automaticallyImplyLeading: false,
+        titleSpacing: overList ? readingMargin(constraints.maxWidth) : null,
+        title: Text(_title(_section)),
+      ),
     );
   }
 

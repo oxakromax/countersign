@@ -190,17 +190,8 @@ class _VaultClosedViewState extends State<VaultClosedView> {
 
   @override
   Widget build(BuildContext context) {
-    return ReadingBox(
-      maxWidth: CsSpace.formWidth + 2 * CsSpace.screenPadding,
-      padding: const EdgeInsets.fromLTRB(
-        CsSpace.screenPadding,
-        CsSpace.s8,
-        CsSpace.screenPadding,
-        CsSpace.s24,
-      ),
-      child: SingleChildScrollView(
-        child: _showCreate ? _createForm(context) : _unlockForm(context),
-      ),
+    return CenteredPane(
+      child: _showCreate ? _createForm(context) : _unlockForm(context),
     );
   }
 
@@ -237,19 +228,13 @@ class _VaultClosedViewState extends State<VaultClosedView> {
             ),
           ),
           const SizedBox(height: CsSpace.s16),
-          Align(
-            alignment: Alignment.centerRight,
-            child: FilledButton(
-              key: const ValueKey('unlock-button'),
-              onPressed: _unlocking ? null : _unlock,
-              child: Text(
-                _unlocking ? l10n.homeOpening : l10n.homeUnlockButton,
-              ),
-            ),
+          FilledButton(
+            key: const ValueKey('unlock-button'),
+            onPressed: _unlocking ? null : _unlock,
+            child: Text(_unlocking ? l10n.homeOpening : l10n.homeUnlockButton),
           ),
           const SizedBox(height: CsSpace.s4),
-          Align(
-            alignment: Alignment.centerLeft,
+          Center(
             child: TextButton(
               key: const ValueKey('show-create'),
               onPressed: _unlocking ? null : _startCreate,

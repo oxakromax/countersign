@@ -402,20 +402,14 @@ class RequestScreenState extends State<RequestScreen> {
         children: [
           Expanded(
             child: SingleChildScrollView(
-              padding: const EdgeInsets.fromLTRB(
-                CsSpace.screenPadding,
-                CsSpace.s16,
-                CsSpace.screenPadding,
-                CsSpace.s24,
-              ),
-              child: Align(
-                alignment: Alignment.topLeft,
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(
-                    maxWidth: CsSpace.maxBodyWidth,
-                  ),
-                  child: summary,
+              child: ReadingWidth(
+                padding: const EdgeInsets.fromLTRB(
+                  CsSpace.screenPadding,
+                  CsSpace.s16,
+                  CsSpace.screenPadding,
+                  CsSpace.s24,
                 ),
+                child: summary,
               ),
             ),
           ),
@@ -455,28 +449,22 @@ class RequestScreenState extends State<RequestScreen> {
       children: [
         Expanded(
           child: SingleChildScrollView(
-            padding: const EdgeInsets.fromLTRB(
-              CsSpace.screenPadding,
-              CsSpace.s16,
-              CsSpace.screenPadding,
-              CsSpace.s24,
-            ),
-            child: Align(
-              alignment: Alignment.topLeft,
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(
-                  maxWidth: CsSpace.maxBodyWidth,
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    summary,
-                    if (request.inputs.isNotEmpty) ...[
-                      const SizedBox(height: CsSpace.s20),
-                      _inputsSection(context),
-                    ],
+            child: ReadingWidth(
+              padding: const EdgeInsets.fromLTRB(
+                CsSpace.screenPadding,
+                CsSpace.s16,
+                CsSpace.screenPadding,
+                CsSpace.s24,
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  summary,
+                  if (request.inputs.isNotEmpty) ...[
+                    const SizedBox(height: CsSpace.s20),
+                    _inputsSection(context),
                   ],
-                ),
+                ],
               ),
             ),
           ),
@@ -487,22 +475,16 @@ class RequestScreenState extends State<RequestScreen> {
             color: colors.background,
             border: Border(top: BorderSide(color: colors.line)),
           ),
-          padding: const EdgeInsets.fromLTRB(
-            CsSpace.screenPadding,
-            CsSpace.s12,
-            CsSpace.screenPadding,
-            CsSpace.s16,
-          ),
           child: SafeArea(
             top: false,
-            child: Align(
-              alignment: Alignment.centerRight,
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(
-                  maxWidth: CsSpace.maxBodyWidth,
-                ),
-                child: _actions(context, inColumn: false),
+            child: ReadingWidth(
+              padding: const EdgeInsets.fromLTRB(
+                CsSpace.screenPadding,
+                CsSpace.s12,
+                CsSpace.screenPadding,
+                CsSpace.s16,
               ),
+              child: _actions(context, inColumn: false),
             ),
           ),
         ),
@@ -942,45 +924,39 @@ class _ResultView extends StatelessWidget {
         .clamp(maxScaleFactor: 1.5)
         .scale(28);
     final circle = iconSize + 28;
-    return SingleChildScrollView(
-      padding: const EdgeInsets.all(CsSpace.screenPadding),
-      child: Align(
-        alignment: Alignment.topLeft,
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: CsSpace.maxBodyWidth),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Container(
-                width: circle,
-                height: circle,
-                decoration: BoxDecoration(
-                  color: colors.selection,
-                  shape: BoxShape.circle,
-                ),
-                child: Icon(icon, size: iconSize, color: color),
-              ),
-              const SizedBox(height: CsSpace.s16),
-              Text(
-                title,
-                key: const ValueKey('request-result-title'),
-                style: CsType.reason.copyWith(color: colors.text),
-              ),
-              const SizedBox(height: CsSpace.s8),
-              Text(
-                message,
-                key: const ValueKey('request-result-message'),
-                style: CsType.body.copyWith(color: colors.secondary),
-              ),
-              const SizedBox(height: CsSpace.s24),
-              OutlinedButton(
-                key: const ValueKey('request-close'),
-                onPressed: onClose,
-                child: Text(l10n.requestBackButton),
-              ),
-            ],
+    return CenteredPane(
+      child: Column(
+        children: [
+          Container(
+            width: circle,
+            height: circle,
+            decoration: BoxDecoration(
+              color: colors.selection,
+              shape: BoxShape.circle,
+            ),
+            child: Icon(icon, size: iconSize, color: color),
           ),
-        ),
+          const SizedBox(height: CsSpace.s16),
+          Text(
+            title,
+            key: const ValueKey('request-result-title'),
+            textAlign: TextAlign.center,
+            style: CsType.reason.copyWith(color: colors.text),
+          ),
+          const SizedBox(height: CsSpace.s8),
+          Text(
+            message,
+            key: const ValueKey('request-result-message'),
+            textAlign: TextAlign.center,
+            style: CsType.body.copyWith(color: colors.secondary),
+          ),
+          const SizedBox(height: CsSpace.s24),
+          OutlinedButton(
+            key: const ValueKey('request-close'),
+            onPressed: onClose,
+            child: Text(l10n.requestBackButton),
+          ),
+        ],
       ),
     );
   }

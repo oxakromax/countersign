@@ -318,6 +318,15 @@ final List<Scenario> scenarios = <Scenario>[
     largeText: true,
   ),
   Scenario(
+    'boveda_bloqueada_estrecha',
+    (scene) async {
+      await connect(scene, onlineStatus());
+      return homeOf(scene);
+    },
+    drive: (tester, scene) => openVaultTab(tester),
+    size: const Size(558, 820),
+  ),
+  Scenario(
     'boveda_crear_pin',
     (scene) async {
       scene.api.unlockError = const AgentException('no_vault');

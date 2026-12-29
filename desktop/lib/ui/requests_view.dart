@@ -43,15 +43,12 @@ class RequestsView extends StatelessWidget {
           VerticalDivider(width: 1, color: colors.line),
           Expanded(
             child: active == null
-                ? Center(
-                    child: Padding(
-                      padding: const EdgeInsets.all(CsSpace.screenPadding),
-                      child: EmptyState(
-                        icon: Icons.touch_app_outlined,
-                        title: l10n.requestsChoose,
-                        titleKey: const ValueKey('choose-request'),
-                        detail: l10n.requestsChooseDetail,
-                      ),
+                ? CenteredPane(
+                    child: EmptyState(
+                      icon: Icons.touch_app_outlined,
+                      title: l10n.requestsChoose,
+                      titleKey: const ValueKey('choose-request'),
+                      detail: l10n.requestsChooseDetail,
                     ),
                   )
                 : RequestScreen(
@@ -67,34 +64,30 @@ class RequestsView extends StatelessWidget {
     if (pending.isEmpty) {
       final unpaired =
           controller.agentOnline && controller.status.paired == false;
-      return ReadingList(
-        children: [
-          EmptyState(
-            icon: Icons.inbox_outlined,
-            title: l10n.homeNoPending,
-            titleKey: const ValueKey('no-pending'),
-            detail: l10n.requestsEmptyDetail,
-            action: unpaired
-                ? Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        l10n.requestsPairInvite,
-                        style: CsType.secondary.copyWith(
-                          color: colors.secondary,
-                        ),
-                      ),
-                      const SizedBox(height: CsSpace.s12),
-                      OutlinedButton(
-                        key: const ValueKey('pair-open-empty'),
-                        onPressed: () => showPairingDialog(context, controller),
-                        child: Text(l10n.thisPcPairButton),
-                      ),
-                    ],
-                  )
-                : null,
-          ),
-        ],
+      return CenteredPane(
+        child: EmptyState(
+          icon: Icons.inbox_outlined,
+          title: l10n.homeNoPending,
+          titleKey: const ValueKey('no-pending'),
+          detail: l10n.requestsEmptyDetail,
+          action: unpaired
+              ? Column(
+                  children: [
+                    Text(
+                      l10n.requestsPairInvite,
+                      textAlign: TextAlign.center,
+                      style: CsType.secondary.copyWith(color: colors.secondary),
+                    ),
+                    const SizedBox(height: CsSpace.s12),
+                    OutlinedButton(
+                      key: const ValueKey('pair-open-empty'),
+                      onPressed: () => showPairingDialog(context, controller),
+                      child: Text(l10n.thisPcPairButton),
+                    ),
+                  ],
+                )
+              : null,
+        ),
       );
     }
     return ReadingList(

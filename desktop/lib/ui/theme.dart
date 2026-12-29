@@ -162,9 +162,11 @@ class CsSpace {
   static const double navTarget = 48;
   static const double appBarHeight = 56;
 
-  /// Columna de lectura: el contenido no pasa de aquí aunque la ventana sea
-  /// más ancha.
-  static const double maxBodyWidth = 720;
+  /// El contenido llena la ventana hasta este ancho; con más, se centra.
+  static const double maxBodyWidth = 1040;
+
+  /// Contenido corto y centrado: el PIN de la bóveda, los estados vacíos.
+  static const double paneWidth = 520;
 
   /// Formularios cortos (PIN, crear bóveda, código).
   static const double formWidth = 420;

@@ -1,3 +1,5 @@
+import 'dart:ui' show PointerDeviceKind;
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -625,5 +627,142 @@ void main() {
     expect(pin.focusNode!.hasFocus, isTrue);
     expect(pin.obscureText, isTrue);
     await disposeHome(tester);
+  });
+
+  group('sin hueco a un lado', () {
+    /// Espacio libre a cada lado de [finder] dentro del área de contenido.
+    (double, double) gaps(WidgetTester tester, Finder finder, double left) {
+      final rect = tester.getRect(finder);
+      final width =
+          tester.view.physicalSize.width / tester.view.devicePixelRatio;
+      return (rect.left - left, width - rect.right);
+    }
+
+    double contentLeft(WidgetTester tester) {
+      final rail = find.byType(NavigationRail);
+      return rail.evaluate().isEmpty ? 0 : tester.getRect(rail).right + 1;
+    }
+
+    for (final width in <double>[420, 558, 800, 1100, 1920]) {
+      testWidgets('ventana de $width', (tester) async {
+        tester.view.physicalSize = Size(width, 865);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        final controller = CsignController(api: FakeAgentApi());
+        addTearDown(controller.dispose);
+        await pumpHome(tester, controller, size: Size(width, 865));
+
+        await goToSection(tester, 'Bóveda');
+        final card = find.ancestor(
+          of: find.byKey(const ValueKey('unlock-pin')),
+          matching: find.byType(CsCard),
+        );
+        var (left, right) = gaps(tester, card, contentLeft(tester));
+        expect(left, moreOrLessEquals(right, epsilon: 1));
+        if (width <= 558) {
+          expect(left, CsSpace.screenPadding);
+        }
+
+        await goToSection(tester, 'Este PC');
+        final list = find.byType(CsCard).first;
+        (left, right) = gaps(tester, list, contentLeft(tester));
+        expect(left, moreOrLessEquals(right, epsilon: 1));
+        if (width <= 1100) {
+          expect(left, CsSpace.screenPadding);
+        }
+        final title = find.descendant(
+          of: find.byType(AppBar),
+          matching: find.text('Este PC'),
+        );
+        expect(
+          tester.getRect(title).left,
+          moreOrLessEquals(tester.getRect(list).left, epsilon: 1),
+        );
+        await disposeHome(tester);
+      });
+    }
+
+    testWidgets('bóveda abierta y solicitud a 1920', (tester) async {
+      tester.view.physicalSize = const Size(1920, 865);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final api = FakeAgentApi()
+        ..statusValue = const AgentStatus(
+          vaultOpen: true,
+          remembered: 0,
+          saved: <String>[],
+        )
+        ..entries = <VaultEntry>[
+          const VaultEntry(name: 'npm-token', type: inputTypeSecret),
+        ];
+      final controller = CsignController(api: api);
+      addTearDown(controller.dispose);
+      controller.handleWatchMessage(WatchStatusEvent(api.statusValue));
+      await pumpHome(tester, controller, size: const Size(1920, 865));
+      await tester.pump();
+
+      await goToSection(tester, 'Bóveda');
+      final card = find.byKey(const ValueKey('vault-entry-npm-token'));
+      final (left, right) = gaps(tester, card, contentLeft(tester));
+      expect(left, moreOrLessEquals(right, epsilon: 1));
+      final cardLeft = tester.getRect(card).left;
+      final title = find.descendant(
+        of: find.byType(AppBar),
+        matching: find.text('Bóveda'),
+      );
+      expect(
+        tester.getRect(title).left,
+        moreOrLessEquals(cardLeft, epsilon: 1),
+      );
+      final header = find.text('Entradas de la bóveda');
+      expect(
+        tester.getRect(header).left,
+        moreOrLessEquals(cardLeft, epsilon: 1),
+      );
+
+      controller.handleWatchMessage(WatchPendingEvent(pending('a', 'Uno')));
+      controller.openRequest('a');
+      await goToSection(tester, 'Solicitudes');
+      await tester.pump();
+      // El comando y los botones terminan en el mismo borde, y el hueco es
+      // igual a los dos lados del detalle.
+      final command = tester.getRect(
+        find
+            .ancestor(
+              of: find.byKey(const ValueKey('request-command')),
+              matching: find.byType(CsCard),
+            )
+            .first,
+      );
+      final approve = tester.getRect(
+        find.byKey(const ValueKey('request-approve')),
+      );
+      final detailLeft = contentLeft(tester) + CsSpace.masterWidth + 1;
+      expect(
+        command.left - detailLeft,
+        moreOrLessEquals(1920 - command.right, epsilon: 1),
+      );
+      expect(approve.right, moreOrLessEquals(command.right, epsilon: 1));
+      await disposeHome(tester);
+    });
+
+    testWidgets('la rueda del mouse sirve a los lados del PIN', (tester) async {
+      final controller = CsignController(api: FakeAgentApi());
+      addTearDown(controller.dispose);
+      await pumpHome(tester, controller, size: const Size(700, 320));
+      controller.showVault();
+      // Al tomar el foco, el campo se desplaza solo hasta quedar a la vista.
+      await tester.pumpAndSettle();
+      final pin = find.byKey(const ValueKey('unlock-pin'));
+      final before = tester.getRect(pin).top;
+      final mouse = TestPointer(1, PointerDeviceKind.mouse);
+      final pane = tester.getRect(find.byType(CenteredPane));
+      final beside = Offset(pane.left + 8, pane.center.dy);
+      await tester.sendEventToBinding(mouse.hover(beside));
+      await tester.sendEventToBinding(mouse.scroll(const Offset(0, -40)));
+      await tester.pump();
+      expect(tester.getRect(pin).top, greaterThan(before));
+      await disposeHome(tester);
+    });
   });
 }

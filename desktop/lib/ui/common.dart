@@ -42,34 +42,28 @@ class UntrustedText extends StatelessWidget {
 double scaledIcon(BuildContext context, double size) =>
     MediaQuery.textScalerOf(context).clamp(maxScaleFactor: 1.5).scale(size);
 
-/// Lista con scroll cuyo contenido no pasa de [maxWidth] y queda a la
-/// izquierda; la barra de desplazamiento sigue en el borde de la ventana.
+/// Margen lateral para que el contenido llene [available] y, si sobra más
+/// allá de [CsSpace.maxBodyWidth], quede centrado y no pegado a un lado.
+double readingMargin(double available) {
+  final centered = (available - CsSpace.maxBodyWidth) / 2;
+  return centered > CsSpace.screenPadding ? centered : CsSpace.screenPadding;
+}
+
+/// Lista con scroll con los márgenes de [readingMargin]; la barra de
+/// desplazamiento sigue en el borde de la ventana.
 class ReadingList extends StatelessWidget {
-  const ReadingList({
-    super.key,
-    required this.children,
-    this.maxWidth = CsSpace.maxBodyWidth,
-    this.padding = const EdgeInsets.fromLTRB(
-      CsSpace.screenPadding,
-      CsSpace.s8,
-      CsSpace.screenPadding,
-      CsSpace.s24,
-    ),
-  });
+  const ReadingList({super.key, required this.children, this.top = CsSpace.s8});
 
   final List<Widget> children;
-  final double maxWidth;
-  final EdgeInsets padding;
+  final double top;
 
   @override
   Widget build(BuildContext context) {
     return LayoutBuilder(
       builder: (context, constraints) {
-        final extra = constraints.maxWidth - padding.horizontal - maxWidth;
+        final margin = readingMargin(constraints.maxWidth);
         return ListView(
-          padding: padding.copyWith(
-            right: padding.right + (extra > 0 ? extra : 0),
-          ),
+          padding: EdgeInsets.fromLTRB(margin, top, margin, CsSpace.s24),
           children: children,
         );
       },
@@ -77,37 +71,65 @@ class ReadingList extends StatelessWidget {
   }
 }
 
-/// Contenido fijo (sin scroll) con el mismo ancho y margen que [ReadingList].
-class ReadingBox extends StatelessWidget {
-  const ReadingBox({
-    super.key,
-    required this.child,
-    this.maxWidth = CsSpace.maxBodyWidth,
-    this.padding = const EdgeInsets.fromLTRB(
-      CsSpace.screenPadding,
-      CsSpace.s8,
-      CsSpace.screenPadding,
-      CsSpace.s24,
-    ),
-  });
+/// Pone [child] con los mismos márgenes laterales que [ReadingList], para que
+/// los bordes coincidan. [padding] es el que lleva cuando no hay que centrar.
+class ReadingWidth extends StatelessWidget {
+  const ReadingWidth({super.key, required this.padding, required this.child});
 
-  final Widget child;
-  final double maxWidth;
   final EdgeInsets padding;
+  final Widget child;
 
   @override
   Widget build(BuildContext context) {
-    return Align(
-      alignment: Alignment.topLeft,
-      child: ConstrainedBox(
-        constraints: BoxConstraints(maxWidth: maxWidth),
-        child: Padding(padding: padding, child: child),
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final extra =
+            readingMargin(constraints.maxWidth) - CsSpace.screenPadding;
+        return Padding(
+          padding: padding + EdgeInsets.symmetric(horizontal: extra),
+          child: SizedBox(width: double.infinity, child: child),
+        );
+      },
+    );
+  }
+}
+
+/// Contenido corto y único en la sección (el PIN, un estado vacío): centrado
+/// en los dos ejes, hasta [CsSpace.paneWidth], y con scroll si no cabe.
+class CenteredPane extends StatelessWidget {
+  const CenteredPane({super.key, required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    // El scroll ocupa todo el ancho: la rueda del mouse sirve también a los
+    // lados del contenido.
+    return LayoutBuilder(
+      builder: (context, constraints) => SingleChildScrollView(
+        child: ConstrainedBox(
+          constraints: BoxConstraints(minHeight: constraints.maxHeight),
+          child: Center(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(
+                CsSpace.screenPadding,
+                CsSpace.s8,
+                CsSpace.screenPadding,
+                CsSpace.s24,
+              ),
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: CsSpace.paneWidth),
+                child: SizedBox(width: double.infinity, child: child),
+              ),
+            ),
+          ),
+        ),
       ),
     );
   }
 }
 
-/// Estado vacío: ícono, título y detalle, a la izquierda como el resto.
+/// Estado vacío: ícono, título y detalle, centrados.
 class EmptyState extends StatelessWidget {
   const EmptyState({
     super.key,
@@ -133,19 +155,21 @@ class EmptyState extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: CsSpace.s24),
       child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+        crossAxisAlignment: CrossAxisAlignment.center,
         children: [
           Icon(icon, size: iconSize, color: colors.secondary),
           const SizedBox(height: CsSpace.s12),
           Text(
             title,
             key: titleKey,
+            textAlign: TextAlign.center,
             style: CsType.cardHeading.copyWith(color: colors.text),
           ),
           if (detail != null) ...[
             const SizedBox(height: CsSpace.s4),
             Text(
               detail!,
+              textAlign: TextAlign.center,
               style: CsType.secondary.copyWith(color: colors.secondary),
             ),
           ],
@@ -204,10 +228,12 @@ class AgentDownBanner extends StatelessWidget {
           Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              SelectableText(
-                startCommand,
-                key: const ValueKey('agent-hint'),
-                style: CsType.monoSmall.copyWith(color: colors.warningText),
+              Flexible(
+                child: SelectableText(
+                  startCommand,
+                  key: const ValueKey('agent-hint'),
+                  style: CsType.monoSmall.copyWith(color: colors.warningText),
+                ),
               ),
               IconButton(
                 key: const ValueKey('agent-hint-copy'),
