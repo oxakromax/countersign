@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'l10n/l10n.dart';
 import 'state/csign_controller.dart';
 import 'ui/home_screen.dart';
+import 'ui/numpad_digits.dart';
 import 'ui/theme.dart';
 
 class CsApp extends StatefulWidget {
@@ -41,6 +42,8 @@ class _CsAppState extends State<CsApp> {
       theme: buildCsTheme(Brightness.light),
       darkTheme: buildCsTheme(Brightness.dark),
       themeMode: ThemeMode.system,
+      builder: (context, child) =>
+          NumpadDigits(child: child ?? const SizedBox.shrink()),
       home: HomeScreen(controller: controller),
     );
   }
